@@ -94,7 +94,7 @@ test('Sesi: cipta/sahkan; tamper, tamat dan revoke ditolak', async () => {
   installCaches();
   const e = env();
   const { value, payload } = await createSession(e, { email: 'a@b.com', tv: 3 });
-  assert.equal(payload.exp - payload.iat, 12 * 3600);
+  assert.equal(payload.exp - payload.iat, 30 * 24 * 3600);
   assert.equal((await verifySession(e, value)).sub, 'a@b.com');
 
   const [body, sig] = value.split('.');
@@ -151,7 +151,7 @@ test('Login: superadmin berjaya, cookie HttpOnly, sub diikat, LoginLog ok', asyn
     assert.equal(res.headers.get('Location'), '/');
     assert.ok(cookie);
     const sc = res.headers.get('Set-Cookie');
-    assert.match(sc, /HttpOnly/); assert.match(sc, /Secure/); assert.match(sc, /SameSite=Lax/); assert.match(sc, /Max-Age=43200/);
+    assert.match(sc, /HttpOnly/); assert.match(sc, /Secure/); assert.match(sc, /SameSite=Lax/); assert.match(sc, /Max-Age=2592000/);
     const staff = gas.spreadsheet.getSheetByName('Staff').rows()[0];
     assert.equal(staff.google_sub, '111');
     assert.ok(staff.last_login_at);

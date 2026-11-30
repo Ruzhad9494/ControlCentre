@@ -27,7 +27,7 @@ Sumber: review kod 9 repo pada 19/11/2026 (doc "Voltake Portal: Review 9 Sistem 
 
 ## 3. Product Goal
 
-1. Satu login Google untuk semua modul. Staf login sekali sehari (sesi 12 jam), bukan sekali setiap sistem.
+1. Satu login Google untuk semua modul. Staf login sekali setiap 30 hari (atau sehingga log keluar sendiri), bukan sekali setiap sistem.
 2. Kosongkan risiko kebocoran yang dikenal pasti: tiada CSV awam, tiada password dalam kod, semua semakan role di server. Diukur dengan checklist keselamatan IPD seksyen 6 lulus 100% sebelum go-live setiap modul.
 3. Tambah atau buang akses staf di satu tempat (sheet Access), berkuat kuasa dalam masa 10 minit di semua modul.
 4. Satu PWA yang boleh di-install di desktop, Android dan iOS, dengan app shell yang dimuat dalam bawah 3 saat di 4G.
@@ -61,7 +61,7 @@ Nota: Voltrack ada 5 role modul (disahkan 19/11/2026): `commercial` = Commercial
 
 | ID | Feature | Penerangan | Role | Keutamaan | Hasil yang dijangka |
 |----|---------|-----------|------|-----------|--------------------|
-| F-01 | Login Google (SSO) | Google Sign-In dengan mana-mana akaun Google (Gmail peribadi atau syarikat). Hanya emel yang ada dalam allowlist sheet VP-Access (didaftar Admin) boleh masuk. Sesi 12 jam dalam cookie HttpOnly | R-01 hingga R-11 | Wajib | Login sekali, semua modul terbuka |
+| F-01 | Login Google (SSO) | Google Sign-In dengan mana-mana akaun Google (Gmail peribadi atau syarikat). Hanya emel yang ada dalam allowlist sheet VP-Access (didaftar Admin) boleh masuk. Sesi 30 hari dalam cookie HttpOnly (asal 12 jam; ditukar 30/11/2026) | R-01 hingga R-11 | Wajib | Login sekali, semua modul terbuka |
 | F-02 | Dashboard modul | Grid kad modul ikut role, macam mockup | R-01 hingga R-11 | Wajib | Staf hanya nampak modul yang dia ada akses |
 | F-03 | Urus akses & allowlist | Satu skrin untuk daftar emel staf (onboard), rekod designation, tandakan modul & role setiap staf secara manual, tamatkan akses (offboard). Setiap perubahan direkod (siapa, bila, dari apa ke apa) | R-01 | Wajib | Admin kawal sepenuhnya siapa nampak apa; tiada peraturan tersembunyi |
 | F-04 | PWA | Manifest, service worker, ikon, panduan install iOS/Android | Semua | Wajib | Satu ikon "Voltake" boleh di-install |
@@ -246,3 +246,4 @@ Hanya soalan yang masih terbuka. Yang dah dijawab ada di 9.1.
 | 21/11/2026 | Arahan pemilik: (1) semakan semua report berbanding sistem lama dan dibetulkan supaya sama (GWR PDF, borang Mohon Kerja, Senarai Kerja Compliance, PDF/CSV ClaimPro, CSV AMS, senarai PDF ClaimReport; butiran dalam `docs/rujukan-sistem-lama.md`); logo report = logo "Voltake Energy Services" lama dan boleh diganti; (2) logo V Voltake sebagai logo utama semua sistem (PWA, favicon, kepala, log masuk); (3) tema baharu ikut gambar rujukan pemilik: font Manrope, kepala terapung dengan navigasi pil, tab pil, kad bucu besar, hero navy, log masuk gelap dengan kad kaca (`docs/04-DBD.md` seksyen 0). |
 | 21/11/2026 | Arahan pemilik: kad modul di dashboard hanya untuk modul yang staf diberi akses (sudah begitu sejak Fasa 1; disahkan dengan ujian technician); gambar profil staf (menu profil, disimpan peribadi dalam Drive, action system `getPhoto` / `setPhoto` melalui `/auth/photo`); logo report baharu "Voltake Energy Services" yang dibekalkan pemilik; kaki halaman "© Copyright by Voltake Core" di seluruh PWA; URL ikon / favicon ditukar (`?v=2`) supaya pelayar dan PWA ambil logo V baharu. |
 | 21/11/2026 | Fasa 3: backup mingguan BSD 8 dibina (sebelum ini belum ada), audit perkongsian Drive, runbook, penilaian Supabase (kekal Sheets). Domain disyorkan `portal.voltake.com` (subdomain CNAME di DNS Wix; laman Wix tak terjejas) menggantikan cadangan asal `cc.voltake.com`; kod tak bergantung pada nama domain |
+| 30/11/2026 | Arahan pemilik: sesi login 30 hari (asal 12 jam), atau sehingga staf log keluar sendiri. Staf tamat / telefon hilang masih disekat dalam 10 minit melalui `status` & `token_version` (Admin > Paksa log keluar). Domain `portal.voltake.com` aktif; halaman awam `/privasi/` untuk skrin persetujuan Google |

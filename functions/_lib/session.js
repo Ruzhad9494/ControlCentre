@@ -1,14 +1,17 @@
 // functions/_lib/session.js - cookie sesi HMAC (TRD 5.1 langkah 6, 5.3; IPD 1.4).
 //
 // cookie vp_session = base64url(JSON payload) + "." + base64url(HMAC_SHA256(SESSION_SECRET, base64url(payload)))
-// payload = { sub: email, sid, tv, iat, exp }   (saat Unix; exp = iat + 12 jam)
+// payload = { sub: email, sid, tv, iat, exp }   (saat Unix; exp = iat + 30 hari)
+// 30 hari (keputusan pemilik 30/11/2026, asal 12 jam): staf tak perlu login semula setiap hari.
+// Staf berhenti / telefon hilang tetap tersekat dalam <= 10 minit melalui status & token_version
+// yang disemak setiap request (guard.js), bukan bergantung pada cookie tamat.
 // Role TIDAK disimpan dalam cookie.
 
 import { b64urlEncode, b64urlDecode, hmacSha256, safeEqual, utf8, fromUtf8, randomId, parseCookies } from './util.js';
 import { cacheGet, cachePut } from './cache.js';
 
 export const SESSION_COOKIE = 'vp_session';
-export const SESSION_TTL_SEC = 12 * 3600;
+export const SESSION_TTL_SEC = 30 * 24 * 3600;
 const MIN_SECRET = 32;
 
 function secretOf(env) {

@@ -109,7 +109,7 @@ Nota: mockup letak semua modul terus bawah `apps/`. Struktur ini kekal sama, cum
    - `status` ≠ `aktif`: tolak, LoginLog `tamat`
    - **Ikat `sub`**: Google `sub` ialah ID akaun yang tak berubah. Login pertama: simpan `sub` ke `Staff.google_sub`. Login seterusnya: `sub` mesti sama. Jika berbeza (contoh akaun Gmail dipadam dan emel dicipta semula oleh orang lain), tolak dan LoginLog `sub_tak_padan`; Admin perlu sahkan identiti dan reset `google_sub` (Q-13)
    - pulangkan `{staff_id, nama, department, status, token_version, roles: {claimpro:["staff"], gwr:["engineer"], ...}}`
-6. Function cipta sesi: `payload = {sub: email, sid: uuid, tv, iat, exp: iat+12h}`, `cookie = base64url(payload) + "." + HMAC_SHA256(SESSION_SECRET, payload)`. Set `vp_session` dengan `HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=43200`.
+6. Function cipta sesi: `payload = {sub: email, sid: uuid, tv, iat, exp: iat+30 hari}`, `cookie = base64url(payload) + "." + HMAC_SHA256(SESSION_SECRET, payload)`. Set `vp_session` dengan `HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=2592000` (30 hari; asal 12 jam, ditukar atas permintaan pemilik 30/11/2026).
 7. Roles **tak** disimpan dalam cookie. Ia dibaca dari Access (dengan cache 10 minit di edge) supaya perubahan akses cepat berkuat kuasa.
 
 ### 5.2 Setiap panggilan API
@@ -128,7 +128,7 @@ Nota: mockup letak semua modul terus bawah `apps/`. Struktur ini kekal sama, cum
 4. Apps Script dideploy sebagai web app "Execute as: systems@voltake.com, Who has access: Anyone". Ini perlu kerana Pages Function bukan pengguna Google. Keselamatan datang dari: URL tak pernah sampai ke browser, dan setiap request tanpa `sig` sah ditolak sebelum sentuh data.
 
 ### 5.3 Logout & revoke (F-06)
-- `/auth/logout`: padam cookie, tambah `sid` ke senarai revoke (Cache API, TTL 12 jam).
+- `/auth/logout`: padam cookie, tambah `sid` ke senarai revoke (Cache API, TTL baki hayat sesi).
 - Staf berhenti: R-01/R-02 tukar `status` ke `tamat` di VP-Access (atau naikkan `token_version`). Berkuat kuasa dalam ≤ 10 minit (TTL cache edge).
 
 ### 5.4 Onboard & offboard dengan akaun peribadi
@@ -161,7 +161,7 @@ Dipetakan kepada 7 Teknik Sekuriti (checklist cybersecurity-pdpa).
 |---|---|---|
 | 1 | Tiada "Publish to Web" | Dilarang sepenuhnya. Semua data lalu `/api`. Dashboard baca melalui action `list` yang dah ditapis di server. Semakan Fasa 0: unpublish semua CSV lama |
 | 2 | Password hash | Tiada password langsung (Google SSO + allowlist emel + ikatan `sub`). Tiada tab password dalam mana-mana Sheet |
-| 3 | Session token + TTL | Cookie HMAC 12 jam, HttpOnly; revoke melalui `sid` + `token_version` |
+| 3 | Session token + TTL | Cookie HMAC 30 hari, HttpOnly; `status` + `token_version` disemak setiap request (cache 10 minit), revoke melalui `sid` + `token_version` |
 | 4 | Role di server | Dua lapis: kasar di Pages Function, halus di Apps Script setiap action. UI sorok butang hanya untuk kemas |
 | 5 | Rate limit | Login: 10 percubaan / 5 minit / IP. Public form: Turnstile + 10 / 10 minit / IP. API: 120 request / minit / user |
 | 6 | Escape & sanitize | `textContent` sahaja untuk data (helper `shared/lib/escape.js`); `sanitizeForSheet()` untuk nilai bermula `= + - @`; CSP ketat dalam `_headers` |
