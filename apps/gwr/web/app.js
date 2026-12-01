@@ -83,7 +83,8 @@ async function drawOutbox() {
   outboxBar.className = jobs.length ? 'gw-outbox' : '';
   if (!jobs.length) return;
   const fail = jobs.filter((j) => j.status === 'gagal');
-  outboxBar.append(
+  // append() dari escape.js langkau null (Element.append native tulis teks "null")
+  append(outboxBar,
     el('div', { class: 'row-between' }, el('strong', null, icon('wifi-off'), ` ${jobs.length} report menunggu dihantar`),
       el('button', { class: 'btn btn-sm', type: 'button', onclick: (e) => busy(e.currentTarget, () => sendOutbox(true)) }, icon('refresh-cw'), 'Hantar sekarang')),
     el('p', { class: 'caption', style: 'margin:4px 0' }, 'Selamat walaupun telefon ditutup. Dihantar sendiri bila internet pulih dan app dibuka.'),
