@@ -268,7 +268,8 @@ function createGas({ props = {}, spreadsheetName = 'VP-STG-Access', userEmail = 
       formatDate,
       DigestAlgorithm: { SHA_256: 'sha256' },
       Charset: { UTF_8: 'utf8' },
-      computeDigest: (alg, text) => toJavaBytes(nodeCrypto.createHash(alg).update(String(text), 'utf8').digest()),
+      // GAS sebenar terima String atau Byte[] (contoh hash isi fail)
+      computeDigest: (alg, v) => toJavaBytes(nodeCrypto.createHash(alg).update(Array.isArray(v) ? fromJava(v) : Buffer.from(String(v), 'utf8')).digest()),
       newBlob: (bytes, mime, name) => new MockBlob(bytes, mime, name),
       getUuid: () => nodeCrypto.randomUUID(),
       zip: (blobs, name) => new MockBlob('PK-ZIP\n' + JSON.stringify(blobs.map((b) => b.name)), 'application/zip', name),

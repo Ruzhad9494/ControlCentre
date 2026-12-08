@@ -15,6 +15,8 @@ import { icon, toast, openModal, busy, badge, emptyState, renderModuleNav } from
 import { prepareFile } from '/shared/lib/fileprep.js';
 import { openFileViewer, b64ToBytes, downloadBytes } from '/shared/ui/fileviewer.js';
 import { buildXlsx, XLSX_MIME } from '/shared/lib/xlsx.js';
+import { C, kpi, kpiRow, donut, rankBars } from '/shared/ui/charts.js';
+import { newReport, brandHeader, brandFooters, table } from '/shared/lib/pdfreport.js';
 
 const MODULE = 'ams';
 const PAGE_SIZE = 20;
@@ -30,7 +32,6 @@ const myName = () => ctx.me?.staff?.nama || '';
 
 // Palet status (rujukan carta, disahkan): baik / amaran / serius / kritikal + neutral. Warna tak pernah berdiri
 // sendiri: setiap segmen ada label, bilangan dan peratus dalam legenda.
-const C = { good: '#0aac23', warning: '#fbb315', serious: '#f18a59', critical: '#dc3c3d', neutral: '#94a3b8', blue: '#0B4FE6' };
 const CAL_KIND = { 'Telah Luput': 'danger', 'Lagi Seminggu': 'warning', 'Lagi Sebulan': 'warning', 'Masih Aktif': 'success', 'Tiada Data': '' };
 const PINJAM_KIND = { Tersedia: 'success', Dipinjam: 'info', 'Menunggu pengesahan': 'warning' };
 const AUDIT_KIND = { Baik: 'success', Rosak: 'warning', Hilang: 'danger' };
@@ -248,49 +249,6 @@ async function route() {
 }
 
 // ------------------------------------------------------------------ papan pemuka
-const SVG_NS = 'http://www.w3.org/2000/svg';
-const svg = (tag, attrs = {}, ...kids) => { const n = document.createElementNS(SVG_NS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); kids.forEach((k) => n.append(k)); return n; };
-
-/** Donut status: segmen dengan jarak 2px, jumlah di tengah, legenda (label + bilangan + %) boleh diklik. */
-function donut({ title, segs, centre }) {
-  const total = segs.reduce((n, s) => n + s.n, 0);
-  const R = 74, W = 22, CIRC = 2 * Math.PI * R;
-  const g = svg('g', { transform: 'rotate(-90 100 100)' });
-  g.append(svg('circle', { cx: 100, cy: 100, r: R, fill: 'none', stroke: '#E6EDF7', 'stroke-width': W }));
-  const live = segs.filter((s) => s.n > 0);
-  const gap = live.length > 1 ? 2 : 0;
-  let off = 0;
-  const arcs = new Map();
-  for (const s of live) {
-    const len = (s.n / total) * CIRC;
-    const c = svg('circle', { cx: 100, cy: 100, r: R, fill: 'none', stroke: s.color, 'stroke-width': W, 'stroke-dasharray': `${Math.max(len - gap, 0.5)} ${CIRC}`, 'stroke-dashoffset': String(-off), class: 'am-arc' });
-    c.append(svg('title', {}, `${s.label}: ${s.n} (${Math.round((s.n / total) * 100)}%)`));
-    g.append(c);
-    arcs.set(s.label, c);
-    off += len;
-  }
-  const chart = svg('svg', { viewBox: '0 0 200 200', class: 'am-donut', role: 'img', 'aria-label': `${title}: ` + segs.map((s) => `${s.label} ${s.n}`).join(', ') },
-    g, svg('text', { x: 100, y: 98, 'text-anchor': 'middle', class: 'am-donut-v' }, String(total)), svg('text', { x: 100, y: 120, 'text-anchor': 'middle', class: 'am-donut-l' }, centre));
-  const legend = el('ul', { class: 'am-legend' }, segs.map((s) => {
-    const pct = total ? Math.round((s.n / total) * 100) : 0;
-    const inner = [el('span', { class: 'sw', style: `background:${s.color}` }), el('span', { class: 'lbl' }, s.label), el('span', { class: 'n num' }, String(s.n)), el('span', { class: 'p num' }, pct + '%')];
-    const item = s.href ? el('a', { href: s.href }, inner) : el('span', null, inner);
-    const li = el('li', null, item);
-    const arc = arcs.get(s.label);
-    if (arc) {
-      li.addEventListener('mouseenter', () => arc.classList.add('hl'));
-      li.addEventListener('mouseleave', () => arc.classList.remove('hl'));
-    }
-    return li;
-  }));
-  return el('section', { class: 'card stack am-chart' }, el('h3', null, title), el('div', { class: 'am-donut-wrap' }, chart, legend));
-}
-
-function kpi(label, value, { tone = '', href, sub } = {}) {
-  const inner = [el('div', { class: 'label' }, label), el('div', { class: 'v num' }, String(value)), sub ? el('div', { class: 'sub' }, sub) : null];
-  return href ? el('a', { class: 'am-kpi ' + tone, href }, inner) : el('div', { class: 'am-kpi ' + tone }, inner);
-}
-
 async function renderDashboard(v, force = false) {
   const d = await loadAssets(force);
   const A = d.aset;
@@ -327,13 +285,12 @@ async function renderDashboard(v, force = false) {
   const locs = {};
   A.forEach((a) => { const k = a.lokasi || 'TIDAK DINYATAKAN'; locs[k] = (locs[k] || 0) + 1; });
   const locRows = Object.entries(locs).sort((a, b) => b[1] - a[1]);
-  const maxLoc = locRows.length ? locRows[0][1] : 1;
 
   append(clear(v),
     el('div', { class: 'row-between' },
       el('div', null, el('h2', { style: 'margin:0' }, 'Papan pemuka'), el('p', { class: 'caption', style: 'margin:2px 0 0' }, 'Analisis kalibrasi, audit & pinjaman aset')),
       el('div', { class: 'row' }, refresh, isAdmin() ? el('a', { class: 'btn btn-sm', href: '#/aset/baru' }, icon('plus'), 'Tambah aset') : null)),
-    el('div', { class: 'am-kpis' },
+    kpiRow(
       kpi('Jumlah aset', A.length, { href: '#/aset' }),
       kpi('Aktif & sah', cal.aktif, { tone: 'good', href: '#/aset?cal=Masih%20Aktif' }),
       kpi('Hampir luput', cal.bulan + cal.minggu, { tone: 'warn', href: '#/aset?cal=Hampir%20Luput', sub: `${d.amaran_hari} hari` }),
@@ -365,13 +322,9 @@ async function renderDashboard(v, force = false) {
         el('p', { class: 'caption', style: 'margin:0' }, 'Kalibrasi telah luput atau hampir luput. Tekan aset untuk butiran.'),
         actHost,
         isAdmin() && action.length ? el('a', { class: 'btn btn-secondary btn-sm', href: '#/kalibrasi', style: 'justify-self:start' }, icon('wrench'), 'Kalibrasi semula') : null)),
-    el('section', { class: 'card stack' }, el('h3', { style: 'margin:0' }, 'Aset ikut lokasi'),
-      locRows.length ? el('ul', { class: 'am-bars' }, locRows.slice(0, 12).map(([loc, c]) => el('li', null,
-        el('a', { href: '#/aset?lokasi=' + encodeURIComponent(loc) },
-          el('span', { class: 'lbl' }, icon('map-pin'), ' ', loc),
-          el('span', { class: 'bar' }, el('span', { style: `width:${Math.max(3, Math.round((c / maxLoc) * 100))}%` })),
-          el('span', { class: 'n num' }, String(c)))))) : el('p', { class: 'muted' }, 'Tiada aset.'),
-      locRows.length > 12 ? el('a', { href: '#/aset' }, `Lihat semua lokasi (${locRows.length})`) : null));
+    rankBars({ title: 'Aset ikut lokasi', max: 12, empty: 'Tiada aset.',
+      rows: locRows.map(([loc, c]) => ({ label: loc, n: c, href: '#/aset?lokasi=' + encodeURIComponent(loc) })),
+      more: locRows.length > 12 ? el('a', { href: '#/aset' }, `Lihat semua lokasi (${locRows.length})`) : null }));
 }
 
 // ------------------------------------------------------------------ S-40 senarai aset
@@ -398,42 +351,15 @@ function downloadXlsx(rows) {
   toast(`${rows.length} aset dimuat turun sebagai Excel.`, 'success');
 }
 
-let jsPdfP = null;
-function loadJsPdf() {
-  const load = (src) => new Promise((resolve, reject) => {
-    const s = document.createElement('script');
-    s.src = src; s.onload = resolve; s.onerror = () => reject(new Error('Gagal memuat pustaka PDF. Semak sambungan dan cuba lagi.'));
-    document.head.append(s);
-  });
-  if (!jsPdfP) {
-    jsPdfP = (async () => {
-      if (!(window.jspdf && window.jspdf.jsPDF)) { await load('/shared/vendor/jspdf.umd.min.js'); await load('/shared/vendor/jspdf.plugin.autotable.min.js'); }
-      return window.jspdf.jsPDF;
-    })().catch((e) => { jsPdfP = null; throw e; });
-  }
-  return jsPdfP;
-}
-async function logoDataUrl() {
-  try {
-    const r = await fetch('/shared/ui/report-logo.png');
-    const b = await r.blob();
-    return await new Promise((res) => { const f = new FileReader(); f.onload = () => res(f.result); f.onerror = () => res(null); f.readAsDataURL(b); });
-  } catch { return null; }
-}
 async function downloadPdf(rows, tapis) {
-  const [J, logo] = await Promise.all([loadJsPdf(), logoDataUrl()]);
-  const doc = new J({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-  const W = doc.internal.pageSize.getWidth();
-  if (logo) doc.addImage(logo, 'PNG', 10, 8, 16, 15);
-  doc.setFontSize(15); doc.setTextColor(11, 23, 52); doc.text('Senarai Aset', logo ? 30 : 10, 15);
-  doc.setFontSize(9); doc.setTextColor(90, 105, 130);
-  doc.text(`Voltake Energy Services · Dijana ${formatDate(todayIso())} oleh ${myName() || '-'} · ${rows.length} aset${tapis ? ' · Tapisan: ' + tapis : ''}`, logo ? 30 : 10, 21);
-  doc.autoTable({
-    startY: 27, head: [EXPORT_COLS.map(([h]) => h)], body: rows.map((a) => exportRow(a).map(String)), theme: 'striped',
-    headStyles: { fillColor: [11, 79, 230], fontSize: 7, cellPadding: 1.6 }, styles: { fontSize: 6.8, cellPadding: 1.4, overflow: 'linebreak' },
+  const { doc, logo } = await newReport({ orientation: 'landscape' });
+  const y = brandHeader(doc, logo, { title: 'Senarai Aset', x: 8, lines: [`Dijana ${formatDate(todayIso())} oleh ${myName() || '-'} · ${rows.length} aset${tapis ? ' · Tapisan: ' + tapis : ''}`] });
+  table(doc, {
+    startY: y, head: [EXPORT_COLS.map(([h]) => h)], body: rows.map((a) => exportRow(a).map(String)),
+    headStyles: { fontSize: 7, cellPadding: 1.6 }, styles: { fontSize: 6.8, cellPadding: 1.4, overflow: 'linebreak' },
     columnStyles: { 0: { cellWidth: 8 }, 14: { cellWidth: 36 } }, margin: { left: 8, right: 8 },
-    didDrawPage: () => { doc.setFontSize(7); doc.setTextColor(140); doc.text(`© Copyright by Voltake Core · Halaman ${doc.internal.getNumberOfPages()}`, W - 8, doc.internal.pageSize.getHeight() - 5, { align: 'right' }); },
   });
+  brandFooters(doc, 'Senarai Aset');
   doc.save(`Senarai_Aset_${stamp()}.pdf`);
   toast(`${rows.length} aset dimuat turun sebagai PDF.`, 'success');
 }

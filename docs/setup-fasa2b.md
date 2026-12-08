@@ -178,3 +178,45 @@ Cadangan: **tiada migrasi**. Staf habiskan tuntutan yang masih terbuka dalam sis
 | Admin HR boleh lulus tuntutan staf HR lain | `department` staf tu bukan `HR`; betulkan di Admin > Staf |
 | Kotak `ketua` tiada di skrin Akses modul | Langkah 8a belum dibuat |
 | Head of HR tak boleh lulus tuntutan sendiri | Head of HR diberi `admin`, bukan `ketua` |
+
+---
+
+## Kemas kini 08/12/2026 (review ClaimPro)
+
+**Apa yang berubah**
+
+| Perkara | Ringkasan |
+|---|---|
+| Pelulus ganti | `superadmin` portal boleh lulus/tolak, rekod bayaran dan buka laporan, termasuk tuntutan staf HR. **Tak boleh** lulus tuntutan sendiri (tuntutan superadmin diluluskan Head of HR atau Admin HR). |
+| Auto-sah 14 hari | Tuntutan **Lulus** yang syarikat dah rekod bayaran **penuh** (ada bukti) dan staf tak sahkan dalam 14 hari selepas bayaran direkod, ditukar ke **Dibayar** oleh kerja harian 9:00 pagi. Staf diemel, sejarah tunjuk "Sistem (automatik)". Bayaran separa atau tanpa bukti **tidak** disahkan automatik. Tempoh diubah di tab Settings `auto_sah_hari` (0 = matikan). |
+| Resit pendua | Setiap resit disimpan bersama cap jari (SHA-256). Fail yang sama tak boleh digunakan dalam dua tuntutan Dihantar/Lulus/Dibayar (mana-mana staf). Draf dan Ditolak tak dikira. Pelulus juga nampak amaran **kemungkinan pendua** bila staf sama hantar tarikh + jenis + amaun yang sama. |
+| Papan pemuka | Laporan > **Papan pemuka** (HR): KPI, garis masa, kategori, status bayaran, 10 staf teratas, tapis Mula/Akhir. **Tuntutan saya** (staf): carta yang sama untuk tuntutan sendiri. |
+| Resit | Dua butang: **Pilih fail(s) / gambar** (galeri, boleh banyak, termasuk PDF) dan **Buka kamera**. Resit dipapar terus dalam popup (gambar dan PDF). |
+| Bayaran pukal | Laporan > **Semakan pukal bayaran**: satu baris setiap staf (Kasar, Dibayar, Baki, Status), tab Ada baki / Selesai / Semua, **Bayar** (satu slip untuk semua tuntutan staf itu yang ada baki) dan **Butiran** (pilih tuntutan tertentu), PDF dan CSV. |
+| Laporan | PDF kini ada logo rasmi, tajuk biru jenama dan kaki "© Copyright by Voltake Core" + nombor halaman. Butang **Excel** ditambah (CSV format lama kekal). |
+
+**Langkah (Apps Script projek VP-ClaimPro)**
+
+1. Paste semula 4 fail dari repo: `apps/claimpro/gas/Actions.gs`, `Notify.gs`, `Schema.gs`, `Setup.gs`. Fail lain tak berubah.
+2. Run **`setupSystem`**. Logger patut tunjuk `Claims +receipt_hashes,received_auto` dan `Settings +auto_sah_hari`. Tiada trigger baharu (auto-sah berjalan dalam `dailyReminders`).
+3. Run **`backfillReceiptHashes`** sekali, supaya resit dalam tuntutan sedia ada juga disemak. Kalau Logger kata "BELUM SELESAI", Run sekali lagi.
+4. **Deploy > Manage deployments > Edit > Version: New version > Deploy.** URL kekal sama, tiada perubahan Cloudflare.
+5. Superadmin tak perlu diberi role `admin`/`ketua` lagi untuk jadi pelulus ganti. Kalau awak tak mahu superadmin melulus, beritahu saya.
+
+**Uji selepas deploy**
+
+| # | Langkah | Jangkaan |
+|---|---|---|
+| 25 | Staf: Tuntutan saya | 4 KPI, garis masa, kategori, donut status bayaran; tapis Mula/Akhir mengubah angka |
+| 26 | Staf: Tuntutan baru > **Buka kamera** di telefon | Kamera belakang terbuka; gambar masuk ke senarai resit |
+| 27 | Hantar tuntutan baharu dengan **fail resit yang sama** seperti tuntutan lain | Ditolak: "Resit ini telah digunakan dalam tuntutan ..." |
+| 28 | Superadmin: Kelulusan > lulus tuntutan staf HR | Berjaya. Tuntutan superadmin sendiri: butang Lulus tiada |
+| 29 | HR: Laporan > Semakan pukal bayaran > **Bayar** pada satu staf, muat naik slip | Staf keluar dari tab Ada baki, masuk Selesai; staf dapat emel |
+| 30 | HR: Laporan > PDF untuk pengurusan / Excel | PDF ada logo dan kaki rasmi; Excel 2 sheet (Tuntutan, Ringkasan staf) |
+| 31 | (Pilihan) Dalam Sheet, ubah `paid_recorded_at` satu tuntutan Lulus berbayar penuh ke 15 hari lalu, Run `dailyReminders` | Status jadi Dibayar, `received_auto` = TRUE, staf dapat emel "disahkan automatik" |
+
+| Gejala | Punca biasa |
+|---|---|
+| "Sheet ClaimPro belum dikemas kini (receipt_hashes)" bila simpan tuntutan | Langkah 2 belum dibuat |
+| Superadmin nampak "Hanya Admin ClaimPro" | Pelayar masih guna fail lama: tutup tab dan buka semula portal |
+| Resit lama boleh digunakan semula | Langkah 3 (`backfillReceiptHashes`) belum dibuat |

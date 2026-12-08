@@ -9,7 +9,13 @@
  *   - `admin` TIDAK boleh lulus tuntutan sendiri; hanya `ketua` boleh
  *   - tuntutan staf department HR hanya boleh diluluskan `ketua` (Admin HR tak lulus tuntutan rakan sendiri)
  *   - HANYA staf pemilik boleh sahkan terima bayaran (Lulus -> Dibayar). Admin/ketua tak boleh tukar ke Dibayar
- *   - `superadmin` portal TIDAK automatik pelulus: beri role `admin`/`ketua` di S-05 (direkod dalam AccessChangeLog)
+ *   - `superadmin` portal = pelulus ganti Head of HR (keputusan pemilik 08/12/2026, supaya tuntutan staf HR tak
+ *     tersangkut bila Head of HR bercuti): boleh lulus semua tuntutan termasuk staf HR, KECUALI tuntutan sendiri
+ *     (tuntutan superadmin diluluskan Head of HR / Admin HR)
+ * Auto-sah (keputusan pemilik 08/12/2026): tuntutan Lulus yang syarikat dah bayar PENUH dan staf tak sahkan dalam
+ *   Settings.auto_sah_hari (lalai 14) hari selepas bayaran direkod, ditukar ke Dibayar oleh kerja harian (Notify.gs).
+ * Resit pendua: setiap resit disimpan bersama cap jari SHA-256 (lajur receipt_hashes). Fail yang sama tak boleh
+ *   digunakan dalam dua tuntutan aktif. Tuntutan staf sama + tarikh + jenis + amaun sama ditanda "kemungkinan pendua".
  * Ubah/padam (ikut sistem lama, keputusan pemilik 20/11/2026): lihat editMode_.
  * Skop data: staf nampak tuntutan sendiri sahaja; admin/ketua nampak semua. Emel staf tak didedah (paparan nama + no. pekerja).
  */
@@ -51,6 +57,7 @@ function routeClaimPro_(req) {
   authorize_(ACTION_ROLES, req.action, user);
   var ss = SpreadsheetApp.openById(prop_('SPREADSHEET_ID'));
   var p = req.payload || {};
+  CP_AUTO_DAYS = autoSahDays_(ss);
   switch (req.action) {
     case 'listClaimTypes':  return listClaimTypes_(ss, user, p);
     case 'saveClaimType':   return saveClaimType_(ss, user, p);
@@ -63,7 +70,7 @@ function routeClaimPro_(req) {
     case 'listPending':     return listPending_(ss, user);
     case 'decideClaim':     return decideClaim_(ss, user, p);
     case 'recordPayment':   return recordPayment_(ss, user, p);
-    case 'listToPay':       return listToPay_(ss, user);
+    case 'listToPay':       return listToPay_(ss, user, p);
     case 'claimReport':     return claimReport_(ss, user, p);
   }
   throw httpError_(400, 'Action tidak dikenali');
@@ -73,10 +80,19 @@ function routeClaimPro_(req) {
 
 function hasRoleCp_(user, role) { return (user.roles || []).indexOf(role) >= 0; }
 function isKetua_(user) { return hasRoleCp_(user, 'ketua'); }
-/** Pelulus ClaimPro: Admin HR atau Head of HR. */
-function hasAdmin_(user) { return hasRoleCp_(user, 'admin') || isKetua_(user); }
+function isSuperCp_(user) { return hasRoleCp_(user, 'superadmin'); }
+/** Pelulus ClaimPro: Admin HR, Head of HR, atau superadmin (pelulus ganti Head of HR). */
+function hasAdmin_(user) { return hasRoleCp_(user, 'admin') || isKetua_(user) || isSuperCp_(user); }
 
-/** Pelulus ClaimPro sebenar (`admin` atau `ketua`). `superadmin` sahaja TIDAK cukup (asingan tugas). */
+/** Hari auto-sah (Settings.auto_sah_hari). 0 = dimatikan. Dibaca sekali setiap permintaan (routeClaimPro_). */
+var CP_AUTO_DAYS = 14;
+function autoSahDays_(ss) {
+  var v = settingsMap_(ss).auto_sah_hari;
+  var n = v === undefined || v === '' ? 14 : parseInt(v, 10);
+  return isFinite(n) && n >= 0 ? n : 14;
+}
+
+/** Pelulus ClaimPro (`admin`, `ketua` atau `superadmin`). */
 function requireAdmin_(user, action) {
   if (!hasAdmin_(user)) {
     audit_(user.email, 'FORBIDDEN', action, '');
@@ -205,6 +221,20 @@ function diffText_(before, c, fileCount) {
   return parts.join('; ') || 'tiada perubahan medan';
 }
 
+/** Bayaran syarikat PENUH direkod (bukti ada, jumlah >= amaun). */
+function paidInFull_(r) {
+  return String(r.paid_proof_file_id || '') !== '' && r.paid_amount_rm !== '' && r.paid_amount_rm !== null && r.paid_amount_rm !== undefined &&
+    Number(r.paid_amount_rm) >= round2_(r.amaun_rm) - 0.001;
+}
+
+/** Tarikh (YYYY-MM-DD) tuntutan Lulus akan disahkan automatik, atau '' jika tak layak / dimatikan. */
+function autoSahDate_(r, days) {
+  if (!days || String(r.status) !== 'Lulus' || !paidInFull_(r)) return '';
+  var base = Date.parse(isoStr_(r.paid_recorded_at) || (dateStr_(r.paid_date) ? dateStr_(r.paid_date) + 'T00:00:00+08:00' : ''));
+  if (isNaN(base)) return '';
+  return Utilities.formatDate(new Date(base + days * 864e5), VP_TZ, 'yyyy-MM-dd');
+}
+
 /** Bentuk awam. TIADA emel staf, TIADA ID fail Drive. */
 function claimPublic_(r, user) {
   var mine = String(r.staff_email) === String(user.email);
@@ -245,6 +275,8 @@ function claimPublic_(r, user) {
     ubah_sebagai_admin: editMode_(r, user) === 'admin',
     boleh_sahkan: mine && status === 'Lulus',
     hari_lulus: status === 'Lulus' && !isNaN(ap) ? Math.floor((Date.now() - ap) / 864e5) : null,
+    sah_auto: truthy_(r.received_auto),
+    auto_sah_pada: autoSahDate_(r, CP_AUTO_DAYS),
     dikemas_kini: isoStr_(r.updated_at)
   };
 }
@@ -330,7 +362,7 @@ function approvalsFor_(ss, claim) {
   return readTable_(sheet_(ss, 'Approvals')).rows.filter(function (a) { return String(a.claim_id) === String(claim.claim_id); })
     .sort(function (a, b) { return isoStr_(a.ts).localeCompare(isoStr_(b.ts)); })
     .map(function (a) {
-      var who = String(a.oleh_email) === String(claim.staff_email) ? textVal_(claim.staff_name) : (String(a.oleh_email) === String(claim.approved_by) ? textVal_(claim.approved_by_name) : 'Admin');
+      var who = String(a.oleh_email) === 'system' ? 'Sistem (automatik)' : String(a.oleh_email) === String(claim.staff_email) ? textVal_(claim.staff_name) : (String(a.oleh_email) === String(claim.approved_by) ? textVal_(claim.approved_by_name) : 'Admin');
       return { dari: String(a.dari_status), ke: String(a.ke_status), oleh: who, ts: isoStr_(a.ts), catatan: textVal_(a.catatan) };
     });
 }
@@ -344,6 +376,7 @@ function getClaim_(ss, user, p) {
   }
   var out = claimPublic_(r, user);
   out.sejarah = approvalsFor_(ss, r);
+  if (hasAdmin_(user)) out.pendua = possibleDupes_(dupIndex_(readTable_(sheet_(ss, 'Claims')).rows), r);
   return out;
 }
 
@@ -425,6 +458,14 @@ function saveClaim_(ss, user, p) {
   if (keptBefore.length + uploads.length > MAX_FILES_PER_CLAIM) throw httpError_(400, 'Maksimum ' + MAX_FILES_PER_CLAIM + ' fail satu tuntutan');
   if (status !== 'Draf' && c.type.perlu_resit && keptBefore.length + uploads.length === 0) throw httpError_(400, 'Sekurang-kurangnya satu resit diperlukan untuk jenis "' + c.jenis + '"');
   if (mode === 'admin') amountCheck(pre);
+  var newHashes = uploads.map(fileHash_);
+  var finalHashes = function (r) {
+    var ids = r ? fileIds_(r.receipt_file_id) : [];
+    var hs = hashList_(r && r.receipt_hashes);
+    return keep(ids.map(function (_, i) { return hs[i] || ''; })).concat(newHashes);
+  };
+  // Semakan awal (sebelum simpan ke Drive); diulang dalam kunci
+  checkDupReceipts_(readTable_(sh).rows, id, finalHashes(pre), user);
   if (!id) id = nextId_(ss, 'CLM', 5);
 
   var newIds = uploads.map(function (u) { return storeFile_(u, id, 'resit'); });
@@ -434,7 +475,7 @@ function saveClaim_(ss, user, p) {
   lock.waitLock(10000);
   try {
     var t = readTable_(sh);
-    columnsReady_(t, ['sesi_makan']);
+    columnsReady_(t, ['sesi_makan', 'receipt_hashes']);
     var cur = findClaim_(t, id);
     if (pre && (!cur || String(cur.status) !== String(pre.status) || editMode_(cur, user) !== mode)) {
       throw httpError_(409, 'Tuntutan telah berubah. Muat semula halaman.');
@@ -447,11 +488,13 @@ function saveClaim_(ss, user, p) {
     checkAnnual_(t.rows, cur ? String(cur.staff_email) : user.email, c, id);
     removed = curIds.filter(function (f) { return kept.indexOf(f) < 0; });
     var ids = kept.concat(newIds);
+    var hashes = finalHashes(cur);
+    checkDupReceipts_(t.rows, id, hashes, user);
     if (cur) diff = diffText_(cur, c, ids.length);
     var now = nowIso_();
     var fields = {
       tarikh: c.tarikh, jenis: c.jenis, pax: c.pax, sesi_makan: c.sesi_makan, keterangan: c.keterangan, amaun_rm: c.amaun_rm,
-      receipt_file_id: ids.join(','), updated_at: now, updated_by: user.email
+      receipt_file_id: ids.join(','), receipt_hashes: hashes.join(','), updated_at: now, updated_by: user.email
     };
     if (mode === 'owner') {
       fields.staff_id = String(user.staff_id || '');
@@ -564,18 +607,73 @@ function getFile_(ss, user, p) {
 function cannotApproveReason_(claim, user) {
   if (isKetua_(user)) return '';   // Head of HR: semua, termasuk tuntutan sendiri
   if (String(claim.staff_email) === String(user.email)) return 'Tuntutan sendiri hanya boleh diluluskan Head of HR';
-  if (String(claim.department) === 'HR') return 'Tuntutan staf HR hanya boleh diluluskan Head of HR';
+  if (isSuperCp_(user)) return '';  // superadmin: pelulus ganti Head of HR (termasuk staf HR), bukan tuntutan sendiri
+  if (String(claim.department) === 'HR') return 'Tuntutan staf HR hanya boleh diluluskan Head of HR atau superadmin';
   return '';
+}
+
+// ---------------------------------------------------------------- resit pendua
+
+/** Cap jari SHA-256 (hex) isi fail. Fail sama = hash sama, walau nama fail berbeza. */
+function fileHash_(parsed) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, parsed.bytes)
+    .map(function (b) { return ('0' + ((b + 256) % 256).toString(16)).slice(-2); }).join('');
+}
+function hashList_(v) { return String(v === null || v === undefined ? '' : v).split(',').map(function (x) { return x.trim(); }); }
+
+/**
+ * Halang resit yang SAMA (isi fail) digunakan dua kali: dalam tuntutan ini sendiri, atau dalam tuntutan lain yang
+ * masih aktif (Dihantar/Lulus/Dibayar, mana-mana staf). Draf dan Ditolak tak dikira supaya staf boleh buat semula.
+ * Tuntutan staf lain: ID tak didedahkan kepada staf (hanya kepada admin).
+ */
+function checkDupReceipts_(rows, selfId, hashes, user) {
+  var list = hashes.filter(String);
+  list.forEach(function (h, i) { if (list.indexOf(h) !== i) throw httpError_(400, 'Resit yang sama dimuat naik dua kali dalam tuntutan ini'); });
+  if (!list.length) return;
+  rows.forEach(function (r) {
+    if (isDeleted_(r) || !String(r.claim_id) || String(r.claim_id) === String(selfId || '')) return;
+    if (COUNTED_STATUS.indexOf(String(r.status)) < 0) return;
+    var hit = hashList_(r.receipt_hashes).filter(function (h) { return h && list.indexOf(h) >= 0; });
+    if (!hit.length) return;
+    var own = String(r.staff_email) === String(user.email);
+    audit_(user.email, 'DUPLICATE_RECEIPT', String(selfId || 'baru'), 'resit sama dengan ' + r.claim_id);
+    throw httpError_(409, own
+      ? 'Resit ini telah digunakan dalam tuntutan anda ' + r.claim_id + ' (' + String(r.status) + '). Satu resit hanya untuk satu tuntutan.'
+      : hasAdmin_(user)
+        ? 'Resit ini telah digunakan dalam tuntutan ' + r.claim_id + ' (' + textVal_(r.staff_name) + ').'
+        : 'Resit ini telah digunakan dalam tuntutan lain. Hubungi HR jika ini kesilapan.');
+  });
+}
+
+/** Kunci "kemungkinan pendua": staf + tarikh + jenis + amaun sama. */
+function dupKey_(r) {
+  return [String(r.staff_email), dateStr_(r.tarikh), textVal_(r.jenis).toLowerCase(), round2_(r.amaun_rm).toFixed(2)].join('|');
+}
+/** Indeks kunci -> [claim_id] bagi tuntutan aktif (bukan Draf/Ditolak/dipadam). */
+function dupIndex_(rows) {
+  var idx = {};
+  rows.forEach(function (r) {
+    if (isDeleted_(r) || !String(r.claim_id) || COUNTED_STATUS.indexOf(String(r.status)) < 0) return;
+    var k = dupKey_(r);
+    (idx[k] = idx[k] || []).push(String(r.claim_id));
+  });
+  return idx;
+}
+function possibleDupes_(idx, r) {
+  return (idx[dupKey_(r)] || []).filter(function (x) { return x !== String(r.claim_id); });
 }
 
 function listPending_(ss, user) {
   requireAdmin_(user, 'listPending');
-  var rows = readTable_(sheet_(ss, 'Claims')).rows.filter(function (r) { return !isDeleted_(r) && String(r.claim_id) && String(r.status) === 'Dihantar'; });
+  var all = readTable_(sheet_(ss, 'Claims')).rows;
+  var idx = dupIndex_(all);
+  var rows = all.filter(function (r) { return !isDeleted_(r) && String(r.claim_id) && String(r.status) === 'Dihantar'; });
   rows.sort(function (a, b) { return isoStr_(a.submitted_at).localeCompare(isoStr_(b.submitted_at)); });
   return rows.slice(0, 500).map(function (r) {
     var out = claimPublic_(r, user);
     out.sebab_tak_boleh = cannotApproveReason_(r, user);
     out.boleh_lulus = out.sebab_tak_boleh === '';
+    out.pendua = possibleDupes_(idx, r);
     return out;
   });
 }
@@ -794,15 +892,28 @@ function confirmReceived_(ss, user, p) {
 
 // ---------------------------------------------------------------- senarai bayaran & laporan (F-52, F-53)
 
-/** "Lulus, belum dibayar/disahkan": untuk HR buat pindahan wang di luar sistem, dan semak yang tersangkut. */
-function listToPay_(ss, user) {
+/**
+ * "Lulus, belum dibayar/disahkan": untuk HR buat pindahan wang di luar sistem, dan semak yang tersangkut.
+ * payload pilihan: { semua: true (termasuk Dibayar, untuk tab Selesai/Semua), dari?, hingga? (tarikh perbelanjaan) }
+ */
+function listToPay_(ss, user, p) {
   requireAdmin_(user, 'listToPay');
-  var rows = readTable_(sheet_(ss, 'Claims')).rows.filter(function (r) { return !isDeleted_(r) && String(r.claim_id) && String(r.status) === 'Lulus'; });
+  p = p || {};
+  var dari = String(p.dari || ''), hingga = String(p.hingga || '');
+  if ((dari && !validDate_(dari)) || (hingga && !validDate_(hingga))) throw httpError_(400, 'Tarikh penapis mesti format YYYY-MM-DD');
+  var want = p.semua === true ? ['Lulus', 'Dibayar'] : ['Lulus'];
+  var rows = readTable_(sheet_(ss, 'Claims')).rows.filter(function (r) {
+    if (isDeleted_(r) || !String(r.claim_id) || want.indexOf(String(r.status)) < 0) return false;
+    if (dari && dateStr_(r.tarikh) < dari) return false;
+    if (hingga && dateStr_(r.tarikh) > hingga) return false;
+    return true;
+  });
   rows.sort(function (a, b) { return isoStr_(a.approved_at).localeCompare(isoStr_(b.approved_at)); });
-  var list = rows.slice(0, 1000).map(function (r) { return claimPublic_(r, user); });
+  var list = rows.slice(0, 3000).map(function (r) { return claimPublic_(r, user); });
+  var lulus = list.filter(function (c) { return c.status === 'Lulus'; });
   return {
-    jumlah_rm: round2_(list.reduce(function (a, c) { return a + c.amaun_rm; }, 0)),
-    tanpa_bukti_bayar: list.filter(function (c) { return !c.ada_bukti_bayar; }).length,
+    jumlah_rm: round2_(lulus.reduce(function (a, c) { return a + c.amaun_rm; }, 0)),
+    tanpa_bukti_bayar: lulus.filter(function (c) { return !c.ada_bukti_bayar; }).length,
     tuntutan: list
   };
 }

@@ -33,3 +33,20 @@
 .file-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; text-align: left; }
 .file-list li { display: flex; align-items: center; gap: var(--sp-2); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-ctl); padding: 4px 4px 4px 10px; min-height: var(--tap); flex-wrap: wrap; }
 .file-list li .grow { min-width: 0; overflow-wrap: anywhere; }
+
+/* ======================================================== 08/12/2026: selari dengan AMS (carta dari shared/ui/charts.js) */
+.cp-pick { display: flex; gap: var(--sp-2); justify-content: center; flex-wrap: wrap; }
+.cp-pick .btn { flex: 1 1 180px; max-width: 260px; }
+.cp-filters { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.cp-filters > * { min-width: 0; }
+.cp-seg { display: inline-flex; padding: 3px; gap: 3px; border-radius: 999px; background: var(--mist); border: 1px solid var(--border); }
+.cp-seg-b { border: 0; background: transparent; font: inherit; font-size: 13px; font-weight: 700; color: var(--muted); padding: 7px 14px; border-radius: 999px; cursor: pointer; min-height: 36px; }
+.cp-seg-b[aria-pressed="true"] { background: var(--navy); color: #fff; }
+.cp-pay td.num, .cp-pay th:nth-child(n+2):nth-child(-n+5) { text-align: right; }
+.cp-sub > td { background: var(--mist); padding: var(--sp-3); }
+.cp-mini td.num { text-align: right; }
+.cp-mini th:nth-child(n+4):nth-child(-n+6) { text-align: right; }
+@media (max-width: 767px) {
+  .cp-sub > td { display: block; }
+  .cp-pay .actions .row { justify-content: flex-start !important; }
+}

@@ -12,7 +12,10 @@ var CLAIM_HEADERS = [
   'received_date', 'received_amount_rm', 'received_proof_file_id', 'beza_bayaran', 'peringatan_at',
   // Bukti bayaran SYARIKAT (direkod Admin HR / Head of HR sebagai evidence; tambahan 20/11/2026).
   // Tidak menukar status: staf tetap sahkan terima (Lulus -> Dibayar).
-  'paid_proof_file_id', 'paid_by', 'paid_by_name', 'paid_date', 'paid_amount_rm', 'paid_recorded_at'
+  'paid_proof_file_id', 'paid_by', 'paid_by_name', 'paid_date', 'paid_amount_rm', 'paid_recorded_at',
+  // 08/12/2026: cap jari SHA-256 setiap resit (sejajar dengan receipt_file_id, untuk semakan resit pendua) dan
+  // tanda tuntutan yang disahkan automatik oleh sistem (staf tak sahkan dalam auto_sah_hari selepas bayaran penuh)
+  'receipt_hashes', 'received_auto'
 ];
 
 var SCHEMA = {
@@ -48,6 +51,7 @@ var SETTINGS_SEED = [
   ['admin_notify_emails', '', 'Emel penerima "tuntutan baru" & "beza bayaran" (pisah dengan koma). Contoh peti emel HR'],
   ['head_report_email', '', 'Penerima laporan bulanan beza bayaran (Head of HR)'],
   ['reminder_hari', '14', 'Peringatan emel kepada staf bila claim Lulus belum disahkan selepas N hari'],
+  ['auto_sah_hari', '14', 'Tuntutan Lulus yang syarikat dah bayar PENUH disahkan automatik (Dibayar) jika staf tak sahkan dalam N hari selepas bayaran direkod. 0 = matikan'],
   ['kadar_makan_siang', '10', 'Had makan sesi siang, RM setiap pax (sistem lama: MEAL_RATE_SIANG)'],
   ['kadar_makan_malam', '15', 'Had makan sesi malam, RM setiap pax (sistem lama: MEAL_RATE_MALAM)'],
   ['kadar_makan_kedua', '25', 'Had makan siang + malam, RM setiap pax (sistem lama: MEAL_RATE_BOTH)']

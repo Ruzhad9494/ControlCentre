@@ -18,7 +18,12 @@ const U = {
 const today = () => new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
 const daysAgo = (n) => new Date(Date.now() + 8 * 3600e3 - n * 864e5).toISOString().slice(0, 10);
 
-const FORM = { tarikh: daysAgo(1), jenis: 'Perjalanan', pax: 2, keterangan: 'Makan tengah hari site', amaun_rm: 48.5, resit: { data: PNG_B64 } };
+// Resit unik setiap kali (bait rawak di hujung fail): sistem kini menolak resit yang SAMA dalam dua tuntutan aktif
+let seq = 0;
+const uniq = (b64) => Buffer.concat([Buffer.from(b64, 'base64'), Buffer.from(`#${++seq}-${Math.random()}`)]).toString('base64');
+const png = () => uniq(PNG_B64);
+const pdf = () => uniq(PDF_B64);
+const FORM = { tarikh: daysAgo(1), jenis: 'Perjalanan', pax: 2, keterangan: 'Makan tengah hari site', amaun_rm: 48.5, get resit() { return { data: png() }; } };
 
 async function call(gas, user, action, payload) {
   const body = JSON.stringify(await signEnvelope(CLAIMPRO_SECRET, action, payload, user));
@@ -50,12 +55,117 @@ test('Role: tanpa role / viewer / bukan admin ditolak ikut action', async () => 
   }
 });
 
-test('Superadmin portal BUKAN admin ClaimPro (asingan tugas): tak boleh lulus/laporan', async () => {
+test('Superadmin = pelulus ganti Head of HR (08/12/2026): boleh lulus staf HR & laporan, TAK boleh lulus tuntutan sendiri', async () => {
   const gas = setupClaimProGas();
   const id = await submitted(gas);
-  assert.equal((await call(gas, U.sup, 'decideClaim', { claim_id: id, keputusan: 'Lulus' })).status, 403);
-  assert.equal((await call(gas, U.sup, 'listPending', {})).status, 403);
-  assert.equal((await call(gas, U.sup, 'claimReport', {})).status, 403);
+  const hrClaim = await submitted(gas, U.hr);
+  const own = await submitted(gas, U.sup);
+  const pend = ok(await call(gas, U.sup, 'listPending', {}));
+  assert.deepEqual(pend.map((c) => [c.claim_id, c.boleh_lulus]).sort(), [[id, true], [hrClaim, true], [own, false]].sort());
+  assert.match(pend.find((c) => c.claim_id === own).sebab_tak_boleh, /sendiri/);
+  assert.equal(ok(await call(gas, U.sup, 'decideClaim', { claim_id: hrClaim, keputusan: 'Lulus' })).status, 'Lulus', 'staf HR');
+  assert.equal(ok(await call(gas, U.sup, 'decideClaim', { claim_id: id, keputusan: 'Lulus' })).status, 'Lulus');
+  assert.equal((await call(gas, U.sup, 'decideClaim', { claim_id: own, keputusan: 'Lulus' })).status, 403, 'tuntutan sendiri');
+  assert.equal((await call(gas, U.head, 'decideClaim', { claim_id: hrClaim, keputusan: 'Lulus' })).status, 409, 'sudah diputuskan');
+  assert.equal(ok(await call(gas, U.head, 'decideClaim', { claim_id: own, keputusan: 'Lulus' })).status, 'Lulus', 'Head of HR lulus tuntutan superadmin');
+  ok(await call(gas, U.sup, 'claimReport', {}));
+  ok(await call(gas, U.sup, 'listToPay', {}));
+  const r = await call(gas, U.hr, 'decideClaim', { claim_id: await submitted(gas, U.hr2), keputusan: 'Lulus' });
+  assert.equal(r.status, 403);
+  assert.match(r.error, /Head of HR atau superadmin/);
+});
+
+test('Resit pendua: fail sama ditolak dalam tuntutan aktif lain (mana-mana staf); Draf/Ditolak tak dikira; ID tak didedah kepada staf lain', async () => {
+  const gas = setupClaimProGas();
+  const same = png();
+  const a = ok(await call(gas, U.ali, 'saveClaim', { ...FORM, resit: { data: same }, hantar: true }));
+  let r = await call(gas, U.ali, 'saveClaim', { ...FORM, amaun_rm: 12, resit: { data: same }, hantar: true });
+  assert.equal(r.status, 409);
+  assert.match(r.error, new RegExp(`tuntutan anda ${a.claim_id}`));
+  r = await call(gas, U.abu, 'saveClaim', { ...FORM, resit: { data: same } });
+  assert.equal(r.status, 409, 'staf lain juga dihalang, walau draf');
+  assert.ok(!r.error.includes(a.claim_id), 'ID tuntutan staf lain tak didedah');
+  assert.equal(gas.drive.files.size, 1, 'fail pendua tak disimpan ke Drive');
+  assert.equal((await call(gas, U.ali, 'saveClaim', { ...FORM, resit: [{ data: same.slice(0) }, { data: same }] })).status, 400, 'dua kali dalam satu tuntutan');
+  const audit = gas.spreadsheet.getSheetByName('AuditLog').rows().filter((x) => x.tindakan === 'DUPLICATE_RECEIPT');
+  assert.equal(audit.length, 2);
+  // Tuntutan asal ditolak -> resit boleh digunakan semula dalam tuntutan baharu
+  ok(await call(gas, U.hr, 'decideClaim', { claim_id: a.claim_id, keputusan: 'Ditolak', sebab: 'Tarikh salah' }));
+  const b = ok(await call(gas, U.ali, 'saveClaim', { ...FORM, resit: { data: same }, hantar: true }));
+  // ...tapi tuntutan Ditolak itu tak boleh dihantar semula selagi resitnya digunakan tuntutan lain
+  r = await call(gas, U.ali, 'saveClaim', { ...FORM, claim_id: a.claim_id, resit: undefined, hantar: true });
+  assert.equal(r.status, 409);
+  assert.match(r.error, new RegExp(b.claim_id));
+  // Admin nampak ID + nama
+  r = await call(gas, U.hr, 'saveClaim', { ...FORM, resit: { data: same } });
+  assert.match(r.error, new RegExp(`${b.claim_id} \\(Ali Technician\\)`));
+  const sh = gas.spreadsheet.getSheetByName('Claims');
+  assert.match(sh.rows().find((x) => x.claim_id === b.claim_id).receipt_hashes, /^[0-9a-f]{64}$/);
+});
+
+test('Kemungkinan pendua: staf + tarikh + jenis + amaun sama ditanda untuk pelulus (bukan untuk staf)', async () => {
+  const gas = setupClaimProGas();
+  const a = await submitted(gas, U.ali);
+  const b = await submitted(gas, U.ali);
+  const c = await submitted(gas, U.ali, { amaun_rm: 10 });
+  const d = await submitted(gas, U.abu);
+  const pend = ok(await call(gas, U.hr, 'listPending', {}));
+  const by = Object.fromEntries(pend.map((x) => [x.claim_id, x.pendua]));
+  assert.deepEqual([by[a], by[b], by[c], by[d]], [[b], [a], [], []]);
+  assert.deepEqual(ok(await call(gas, U.hr, 'getClaim', { claim_id: a })).pendua, [b]);
+  assert.equal(ok(await call(gas, U.ali, 'getClaim', { claim_id: a })).pendua, undefined);
+});
+
+test('Auto-sah 14 hari: hanya bayaran PENUH; separa/tanpa bukti kekal Lulus; emel staf; Approvals oleh Sistem; 0 = matikan', async () => {
+  const gas = setupClaimProGas();
+  const full = await submitted(gas, U.ali);
+  const part = await submitted(gas, U.abu);
+  const nopay = await submitted(gas, U.ali, { amaun_rm: 20 });
+  const fresh = await submitted(gas, U.abu, { amaun_rm: 30 });
+  for (const id of [full, part, nopay, fresh]) ok(await call(gas, U.hr, 'decideClaim', { claim_id: id, keputusan: 'Lulus' }));
+  const B = { bukti: { data: PDF_B64 } };
+  ok(await call(gas, U.hr, 'recordPayment', { claim_id: full, ...B }));
+  ok(await call(gas, U.hr, 'recordPayment', { claim_id: part, jumlah_dibayar_rm: 20, ...B }));
+  ok(await call(gas, U.hr, 'recordPayment', { claim_id: fresh, ...B }));
+  const sh = gas.spreadsheet.getSheetByName('Claims');
+  const h = sh.header();
+  const row = (id) => sh.data.find((x, i) => i > 0 && x[h.indexOf('claim_id')] === id);
+  for (const id of [full, part]) {
+    row(id)[h.indexOf('paid_recorded_at')] = new Date(Date.now() - 15 * 864e5).toISOString();
+    row(id)[h.indexOf('paid_date')] = daysAgo(15);
+  }
+  const c0 = ok(await call(gas, U.ali, 'getClaim', { claim_id: full }));
+  assert.equal(c0.auto_sah_pada, daysAgo(1), 'tarikh auto-sah dipapar kepada staf');
+  assert.equal(ok(await call(gas, U.abu, 'getClaim', { claim_id: part })).auto_sah_pada, '', 'separa tak layak');
+  setSetting(gas, 'auto_sah_hari', '0');
+  assert.equal(gas.ctx.autoConfirmPaid_(gas.spreadsheet), 0, 'dimatikan');
+  setSetting(gas, 'auto_sah_hari', '14');
+  const mails = gas.mails.length;
+  gas.ctx.dailyReminders();
+  const after = Object.fromEntries([full, part, nopay, fresh].map((id) => [id, row(id)[h.indexOf('status')]]));
+  assert.deepEqual(after, { [full]: 'Dibayar', [part]: 'Lulus', [nopay]: 'Lulus', [fresh]: 'Lulus' });
+  const c = ok(await call(gas, U.ali, 'getClaim', { claim_id: full }));
+  assert.equal(c.sah_auto, true);
+  assert.equal(c.received_amount_rm, 48.5);
+  assert.equal(c.received_date, daysAgo(15));
+  assert.equal(c.beza_bayaran, false);
+  assert.equal(c.sejarah.at(-1).oleh, 'Sistem (automatik)');
+  assert.ok(gas.mails.slice(mails).some((m) => m.to === 'ali@gmail.com' && /disahkan automatik/.test(m.subject)));
+  assert.equal(gas.ctx.autoConfirmPaid_(gas.spreadsheet), 0, 'tidak berulang');
+});
+
+test('listToPay semua:true termasuk Dibayar (tab Selesai/Semua) + tapis tarikh; jumlah kekal untuk Lulus sahaja', async () => {
+  const gas = setupClaimProGas();
+  const a = await submitted(gas, U.ali);
+  const b = await submitted(gas, U.ali, { tarikh: '2025-01-05', amaun_rm: 10 });
+  for (const id of [a, b]) ok(await call(gas, U.hr, 'decideClaim', { claim_id: id, keputusan: 'Lulus' }));
+  ok(await call(gas, U.ali, 'confirmReceived', { claim_id: b, received_date: today(), received_amount_rm: 10 }));
+  assert.deepEqual(ok(await call(gas, U.hr, 'listToPay', {})).tuntutan.map((c) => c.claim_id), [a]);
+  const all = ok(await call(gas, U.hr, 'listToPay', { semua: true }));
+  assert.deepEqual(all.tuntutan.map((c) => c.claim_id).sort(), [a, b].sort());
+  assert.equal(all.jumlah_rm, 48.5);
+  assert.deepEqual(ok(await call(gas, U.hr, 'listToPay', { semua: true, dari: '2025-01-01', hingga: '2025-12-31' })).tuntutan.map((c) => c.claim_id), [b]);
+  assert.equal((await call(gas, U.hr, 'listToPay', { dari: '05/01/2025' })).status, 400);
 });
 
 test('Hantar tuntutan: ID CLM-YYYY-NNNNN, identiti dari sesi, resit disimpan di Receipts/YYYY-MM, Approvals + emel admin', async () => {
@@ -113,7 +223,7 @@ test('Fail: magic bytes disahkan (EXE bernama .jpg ditolak), 10MB, HEIC & PDF di
   assert.equal((await call(gas, U.ali, 'saveClaim', { ...FORM, resit: { data: big }, hantar: true })).status, 400, '>10MB');
   const heic = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypheic'), Buffer.alloc(40, 0)]).toString('base64');
   ok(await call(gas, U.ali, 'saveClaim', { ...FORM, resit: { data: heic }, hantar: true }));
-  ok(await call(gas, U.ali, 'saveClaim', { ...FORM, resit: { data: PDF_B64 }, hantar: true }));
+  ok(await call(gas, U.ali, 'saveClaim', { ...FORM, resit: { data: pdf() }, hantar: true }));
   assert.equal(gas.drive.files.size, 2, 'tiada fail tertinggal dari percubaan ditolak');
 });
 
@@ -122,7 +232,7 @@ test('Draf: simpan, tambah resit, buang resit tertentu (fail dibuang dari Drive)
   const d = ok(await call(gas, U.ali, 'saveClaim', FORM));
   assert.equal(d.status, 'Draf');
   const first = gas.spreadsheet.getSheetByName('Claims').rows()[0].receipt_file_id;
-  const d2 = ok(await call(gas, U.ali, 'saveClaim', { ...FORM, claim_id: d.claim_id, amaun_rm: 60, resit: { data: PDF_B64 } }));
+  const d2 = ok(await call(gas, U.ali, 'saveClaim', { ...FORM, claim_id: d.claim_id, amaun_rm: 60, resit: { data: pdf() } }));
   assert.equal(d2.amaun_rm, 60);
   assert.equal(d2.bil_resit, 2, 'resit baharu DITAMBAH (sehingga 10, ikut sistem lama)');
   const d2b = ok(await call(gas, U.ali, 'saveClaim', { ...FORM, claim_id: d.claim_id, amaun_rm: 60, resit: undefined, buang_resit: [0] }));
@@ -155,7 +265,7 @@ test('Cara lama: staf boleh betulkan/padam tuntutan Dihantar dan Ditolak; dikunc
 
   // Ditolak -> dibetulkan -> hantar semula; kelulusan lama dikosongkan
   ok(await call(gas, U.hr, 'decideClaim', { claim_id: id, keputusan: 'Ditolak', sebab: 'Resit tak jelas' }));
-  const back = ok(await call(gas, U.ali, 'saveClaim', { ...FORM, claim_id: id, resit: { data: PDF_B64 }, hantar: true }));
+  const back = ok(await call(gas, U.ali, 'saveClaim', { ...FORM, claim_id: id, resit: { data: pdf() }, hantar: true }));
   assert.equal(back.status, 'Dihantar');
   assert.equal(back.sebab_tolak, '');
   assert.equal(back.approved_by_name, '');
@@ -480,7 +590,7 @@ const setSetting = (gas, key, value) => {
 
 test('Lama: Makan & Minum wajib pilih sesi; had = kadar sesi x pax (RM10 siang, RM15 malam, RM25 kedua)', async () => {
   const gas = setupClaimProGas();
-  const M = { ...FORM, jenis: 'Makan & Minum', pax: 2, hantar: true };
+  const M = { ...FORM, jenis: 'Makan & Minum', pax: 2, hantar: true, get resit() { return { data: png() }; } };
   let r = await call(gas, U.ali, 'saveClaim', { ...M, amaun_rm: 10 });
   assert.equal(r.status, 400);
   assert.match(r.error, /sesi makan/);
@@ -501,7 +611,7 @@ test('Lama: Makan & Minum wajib pilih sesi; had = kadar sesi x pax (RM10 siang, 
 
 test('Lama: Perubatan had tahunan RM350 setiap staf ikut tahun; Draf & Ditolak tak dikira; baki dipapar', async () => {
   const gas = setupClaimProGas();
-  const P = { ...FORM, jenis: 'Perubatan', pax: 1, hantar: true };
+  const P = { ...FORM, jenis: 'Perubatan', pax: 1, hantar: true, get resit() { return { data: png() }; } };
   const year = daysAgo(1).slice(0, 4);
   ok(await call(gas, U.ali, 'saveClaim', { ...P, amaun_rm: 200 }));
   ok(await call(gas, U.ali, 'saveClaim', { ...P, amaun_rm: 50, hantar: false }));            // draf: tak dikira
@@ -529,15 +639,15 @@ test('Lama: pax wajib nombor bulat 1-100; amaun maksimum RM50,000', async () => 
 test('Lama: sehingga 10 resit setiap tuntutan; baca ikut indeks; WEBP diterima', async () => {
   const gas = setupClaimProGas();
   const webp = Buffer.concat([Buffer.from('RIFF'), Buffer.from([0, 0, 0, 0]), Buffer.from('WEBPVP8 '), Buffer.alloc(20, 0)]).toString('base64');
-  const c = ok(await call(gas, U.ali, 'saveClaim', { ...FORM, resit: [{ data: PNG_B64 }, { data: PDF_B64 }, { data: webp }], hantar: true }));
+  const c = ok(await call(gas, U.ali, 'saveClaim', { ...FORM, resit: [{ data: png() }, { data: pdf() }, { data: webp }], hantar: true }));
   assert.equal(c.bil_resit, 3);
   assert.equal(ok(await call(gas, U.ali, 'getFile', { claim_id: c.claim_id, jenis: 'resit', index: 1 })).mime, 'application/pdf');
   assert.equal(ok(await call(gas, U.hr, 'getFile', { claim_id: c.claim_id, jenis: 'resit', index: 2 })).mime, 'image/webp');
   assert.equal((await call(gas, U.ali, 'getFile', { claim_id: c.claim_id, jenis: 'resit', index: 3 })).status, 404);
-  const many = Array.from({ length: 11 }, () => ({ data: PNG_B64 }));
+  const many = Array.from({ length: 11 }, () => ({ data: png() }));
   assert.equal((await call(gas, U.ali, 'saveClaim', { ...FORM, resit: many })).status, 400);
   const d = ok(await call(gas, U.ali, 'saveClaim', { ...FORM, resit: many.slice(0, 9) }));
-  assert.equal((await call(gas, U.ali, 'saveClaim', { ...FORM, claim_id: d.claim_id, resit: [{ data: PNG_B64 }, { data: PNG_B64 }] })).status, 400, 'jumlah melebihi 10');
+  assert.equal((await call(gas, U.ali, 'saveClaim', { ...FORM, claim_id: d.claim_id, resit: [{ data: png() }, { data: png() }] })).status, 400, 'jumlah melebihi 10');
 });
 
 test('Sheet lama (tanpa lajur baharu): mesej jelas 503; setupSystem tambah lajur & Settings; syncOldClaimRules betulkan jenis', async () => {

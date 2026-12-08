@@ -86,9 +86,57 @@ function notifyBeza_(ss, claim) {
 
 // ---------------------------------------------------------------- kerja berjadual
 
-/** Harian 9:00: peringatan kepada staf bila claim Lulus belum disahkan selepas N hari (F-52). Ulang setiap 7 hari. */
+/**
+ * Auto-sah (keputusan pemilik 08/12/2026): tuntutan Lulus yang syarikat dah rekod bayaran PENUH (bukti ada) dan staf
+ * tak sahkan dalam Settings.auto_sah_hari hari (lalai 14) selepas bayaran direkod -> Dibayar.
+ * Jumlah & tarikh diterima = jumlah & tarikh bayaran syarikat; received_auto = TRUE; direkod dalam Approvals,
+ * AuditLog dan staf diemel. Bayaran SEPARA atau tanpa bukti bayaran TIDAK disahkan automatik (masih ada baki).
+ * Dipanggil oleh dailyReminders (tiada trigger baharu). Pulang bilangan tuntutan disahkan.
+ */
+function autoConfirmPaid_(ss) {
+  var s = settingsMap_(ss);
+  var days = s.auto_sah_hari === undefined || s.auto_sah_hari === '' ? 14 : parseInt(s.auto_sah_hari, 10);
+  if (!isFinite(days) || days <= 0) return 0;
+  var sh = sheet_(ss, 'Claims');
+  var today = todayIso_();
+  var done = [];
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var t = readTable_(sh);
+    if (t.header.indexOf('received_auto') < 0) { Logger.log('autoConfirmPaid_: lajur received_auto tiada, jalankan setupSystem()'); return 0; }
+    t.rows.forEach(function (r) {
+      if (isDeleted_(r) || !String(r.claim_id)) return;
+      var due = autoSahDate_(r, days);
+      if (!due || due > today) return;
+      var amount = round2_(r.paid_amount_rm);
+      var fields = {
+        status: 'Dibayar', received_date: dateStr_(r.paid_date) || today, received_amount_rm: amount, received_proof_file_id: '',
+        beza_bayaran: amount !== round2_(r.amaun_rm) ? 'TRUE' : 'FALSE', received_auto: 'TRUE', updated_at: nowIso_(), updated_by: 'system'
+      };
+      updateRowObj_(sh, t.header, r._row, fields);
+      addApproval_(ss, String(r.claim_id), 'Lulus', 'Dibayar', 'system',
+        'Disahkan automatik: staf tidak sahkan dalam ' + days + ' hari selepas bayaran syarikat RM ' + amount.toFixed(2) + ' direkod');
+      done.push(Object.assign({}, r, fields));
+    });
+  } finally {
+    lock.releaseLock();
+  }
+  done.forEach(function (c) {
+    audit_('system', 'AUTO_CONFIRM', String(c.claim_id), 'diterima=' + c.received_amount_rm + '; selepas ' + days + ' hari');
+    mail_(c.staff_email, '[Voltake ClaimPro] Tuntutan ' + c.claim_id + ' disahkan automatik',
+      'Tuntutan ' + textVal_(c.jenis) + ' RM ' + Number(c.amaun_rm).toFixed(2) + ' anda telah ditanda Dibayar secara automatik kerana syarikat merekod bayaran RM ' +
+      Number(c.received_amount_rm).toFixed(2) + ' pada ' + dateStr_(c.paid_date) + ' dan tiada pengesahan dalam ' + days + ' hari.\n\n' +
+      'Jika anda BELUM terima bayaran ini, hubungi HR segera.\nLihat di: ' + portalLink_(s, '#/c/' + encodeURIComponent(String(c.claim_id))) + MAIL_FOOT);
+  });
+  Logger.log('autoConfirmPaid_: ' + done.length + ' tuntutan disahkan automatik');
+  return done.length;
+}
+
+/** Harian 9:00: auto-sah dahulu, kemudian peringatan kepada staf bila claim Lulus belum disahkan selepas N hari (F-52). Ulang setiap 7 hari. */
 function dailyReminders() {
   var ss = SpreadsheetApp.openById(prop_('SPREADSHEET_ID'));
+  try { autoConfirmPaid_(ss); } catch (e) { Logger.log('autoConfirmPaid_ gagal: ' + e); }
   var s = settingsMap_(ss);
   var days = parseInt(s.reminder_hari, 10) || 14;
   var sh = sheet_(ss, 'Claims');

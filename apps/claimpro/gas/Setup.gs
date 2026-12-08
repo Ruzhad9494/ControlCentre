@@ -97,11 +97,42 @@ function syncOldClaimRules() {
   return log;
 }
 
+/**
+ * backfillReceiptHashes: Run dari editor SELEPAS setupSystem (kemas kini 08/12/2026), supaya resit dalam tuntutan
+ * SEDIA ADA juga disemak untuk pendua. Baca setiap fail resit di Drive dan simpan cap jari SHA-256.
+ * Selamat diulang: tuntutan yang dah lengkap dilangkau. Berhenti sendiri selepas ~4.5 minit; Run semula jika
+ * Logger kata "belum selesai".
+ */
+function backfillReceiptHashes() {
+  var ss = SpreadsheetApp.openById(prop_('SPREADSHEET_ID'));
+  var sh = sheet_(ss, 'Claims');
+  var t = readTable_(sh);
+  if (t.header.indexOf('receipt_hashes') < 0) throw new Error('Jalankan setupSystem() dahulu untuk tambah lajur receipt_hashes.');
+  var start = Date.now(), done = 0, left = 0, missing = 0;
+  t.rows.forEach(function (r) {
+    if (isDeleted_(r) || !String(r.claim_id)) return;
+    var ids = fileIds_(r.receipt_file_id);
+    var hs = hashList_(r.receipt_hashes);
+    if (!ids.length || ids.every(function (_, i) { return hs[i]; })) return;
+    if (Date.now() - start > 270000) { left++; return; }
+    var out = ids.map(function (fid, i) {
+      if (hs[i]) return hs[i];
+      try { return fileHash_({ bytes: DriveApp.getFileById(fid).getBlob().getBytes() }); } catch (e) { missing++; return ''; }
+    });
+    updateRowObj_(sh, t.header, r._row, { receipt_hashes: out.join(',') });
+    done++;
+  });
+  var msg = 'backfillReceiptHashes: ' + done + ' tuntutan dikemas kini' + (missing ? ', ' + missing + ' fail tak dapat dibaca' : '') +
+    (left ? '. BELUM SELESAI: ' + left + ' tuntutan lagi, Run semula.' : '. Selesai.');
+  Logger.log(msg);
+  return msg;
+}
+
 /** Elak Sheets tukar ID/nombor panjang jadi nombor saintifik atau tarikh. */
 function formatTextColumns_(ss) {
   var sh = ss.getSheetByName('Claims');
   var header = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
-  ['claim_id', 'staff_id', 'receipt_file_id', 'received_proof_file_id', 'paid_proof_file_id'].forEach(function (f) {
+  ['claim_id', 'staff_id', 'receipt_file_id', 'received_proof_file_id', 'paid_proof_file_id', 'receipt_hashes'].forEach(function (f) {
     var col = header.indexOf(f) + 1;
     if (col) sh.getRange(2, col, Math.max(sh.getMaxRows() - 1, 1), 1).setNumberFormat('@');
   });

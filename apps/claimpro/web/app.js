@@ -8,14 +8,17 @@ import { el, clear, append } from '/shared/lib/escape.js';
 import { formatRM, formatDate, formatDateTime, todayIso } from '/shared/lib/format.js';
 import { icon, toast, openModal, confirmDialog, busy, badge, emptyState, renderModuleNav } from '/shared/ui/components.js';
 import { prepareFile, MAX_FILES } from '/claimpro/receipt.js';
-import { exportReportPdf, exportStaffPdf, groupByStaff, oldFormatCsv } from '/claimpro/pdf.js';
+import { exportReportPdf, exportStaffPdf, exportPayPdf, groupByStaff, oldFormatCsv, amounts, payStatus, reportXlsx, XLSX_MIME } from '/claimpro/pdf.js';
+import { C, kpi, kpiRow, donut, rankBars, columns, timeline, rmShort } from '/shared/ui/charts.js';
+import { viewRemoteFile, downloadBytes } from '/shared/ui/fileviewer.js';
 
 const MODULE = 'claimpro';
 const main = document.getElementById('main');
 let ctx;
 let view;
 
-const isAdmin = () => ctx.roles.includes('admin') || ctx.roles.includes('ketua');
+// superadmin = pelulus ganti Head of HR (08/12/2026); server tetap menyemak setiap tindakan
+const isAdmin = () => ctx.superadmin || ['admin', 'ketua', 'superadmin'].some((r) => (ctx.roles || []).includes(r));
 const STATUS_KIND = { Draf: '', Dihantar: 'info', Lulus: 'success', Ditolak: 'danger', Dibayar: 'success' };
 const SESI_LABEL = { siang: 'Siang', malam: 'Malam', 'siang+malam': 'Siang + Malam' };
 const REMIND_DAYS = 14;
@@ -39,37 +42,36 @@ const loadTypes = (tahun) => call('listClaimTypes', tahun ? { tahun } : {});
 // ------------------------------------------------------------------ fail
 const FILE_TITLE = { resit: 'Resit', bukti: 'Bukti terima (staf)', bayaran: 'Bukti bayaran syarikat' };
 
-async function viewFile(claimId, jenis, index = 0) {
-  try {
-    const f = await call('getFile', { claim_id: claimId, jenis, index });
-    const bytes = Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0));
-    const url = URL.createObjectURL(new Blob([bytes], { type: f.mime }));
-    const isImg = /^image\/(jpeg|png|webp)$/.test(f.mime);
-    const download = () => { const a = el('a', { href: url, download: f.nama }); document.body.append(a); a.click(); a.remove(); };
-    openModal({
-      title: FILE_TITLE[jenis] + (jenis === 'resit' ? ' ' + (index + 1) : ''),
-      wide: true,
-      body: isImg
-        ? el('img', { src: url, alt: FILE_TITLE[jenis] + ' ' + claimId, class: 'share-img' })
-        : el('p', null, f.mime === 'application/pdf' ? 'Fail PDF. Tekan Muat turun untuk buka.' : 'Format ini tak boleh dipapar dalam pelayar. Tekan Muat turun.'),
-      onClose: () => setTimeout(() => URL.revokeObjectURL(url), 1000),
-      actions: [{ label: 'Tutup', class: 'btn-secondary' }, { label: 'Muat turun', onClick: () => download() }],
-    });
-  } catch (e) {
-    if (e.status !== 401) toast(e.message, 'danger');
+/** Papar resit / bukti terus dalam popup (gambar & PDF dilukis), dengan Muat turun. */
+function viewFile(claimId, jenis, index = 0) {
+  return viewRemoteFile(call, { claim_id: claimId, jenis, index }, `${FILE_TITLE[jenis]}${jenis === 'resit' ? ' ' + (index + 1) : ''} · ${claimId}`);
+}
+
+/** Dua cara: pilih fail/gambar dari galeri, atau buka kamera terus (capture). */
+function pickButtons(onFiles, { multiple = false, label = 'Resit' } = {}) {
+  const gallery = el('input', { type: 'file', accept: 'image/*,application/pdf', class: 'sr-only', 'aria-label': label + ': pilih fail', ...(multiple ? { multiple: true } : {}) });
+  const camera = el('input', { type: 'file', accept: 'image/*', capture: 'environment', class: 'sr-only', 'aria-label': label + ': kamera' });
+  const pickBtn = el('button', { class: 'btn btn-secondary', type: 'button' }, icon('image'), multiple ? 'Pilih fail(s) / gambar' : 'Pilih fail / gambar');
+  const camBtn = el('button', { class: 'btn btn-secondary', type: 'button' }, icon('camera'), 'Buka kamera');
+  pickBtn.addEventListener('click', () => gallery.click());
+  camBtn.addEventListener('click', () => camera.click());
+  for (const input of [gallery, camera]) {
+    input.addEventListener('change', () => { const files = [...(input.files || [])]; input.value = ''; if (files.length) onFiles(files); });
   }
+  return { node: el('div', { class: 'cp-pick' }, pickBtn, camBtn, gallery, camera), set disabled(v) { pickBtn.disabled = v; camBtn.disabled = v; } };
 }
 
 /** Satu fail (bukti bayaran / bukti terima). Pulang { node, get() }. */
 function filePicker({ label, hint }) {
   let prepared = null;
-  const input = el('input', { type: 'file', accept: 'image/*,application/pdf', class: 'sr-only', 'aria-label': label });
   const status = el('div', { class: 'caption' });
   const preview = el('div');
   const box = el('div', { class: 'file-pick' });
-  const pick = el('button', { class: 'btn btn-secondary', type: 'button' }, icon('plus'), 'Pilih fail / ambil gambar');
   const rm = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', hidden: true }, icon('x'), 'Buang');
-  pick.addEventListener('click', () => input.click());
+  const pick = pickButtons(async ([f]) => {
+    try { prepared = await prepareFile(f); } catch (e) { toast(e.message, 'danger'); }
+    draw();
+  }, { label });
   const draw = () => {
     clear(status);
     clear(preview);
@@ -80,14 +82,8 @@ function filePicker({ label, hint }) {
       if (/^image\/(jpeg|png|webp)$/.test(prepared.mime)) preview.append(el('img', { src: URL.createObjectURL(prepared.blob), alt: 'Preview ' + label }));
     } else status.append(hint || 'Belum ada fail.');
   };
-  input.addEventListener('change', async () => {
-    const f = input.files && input.files[0];
-    if (!f) return;
-    try { prepared = await prepareFile(f); } catch (e) { toast(e.message, 'danger'); input.value = ''; }
-    draw();
-  });
-  rm.addEventListener('click', () => { prepared = null; input.value = ''; draw(); });
-  append(box, el('div', { class: 'stack' }, el('div', { class: 'row', style: 'justify-content:center' }, pick, rm), status, preview), input);
+  rm.addEventListener('click', () => { prepared = null; draw(); });
+  append(box, el('div', { class: 'stack' }, el('div', { class: 'row', style: 'justify-content:center' }, pick.node, rm), status, preview));
   draw();
   return { node: box, get: () => prepared };
 }
@@ -99,19 +95,23 @@ function filePicker({ label, hint }) {
 function receiptPicker({ claimId, existing = 0, onChange }) {
   const added = [];
   const removed = new Set();
-  const input = el('input', { type: 'file', accept: 'image/*,application/pdf', multiple: true, class: 'sr-only', 'aria-label': 'Resit' });
   const list = el('ul', { class: 'file-list' });
   const status = el('div', { class: 'caption' });
   const box = el('div', { class: 'file-pick' });
-  const pick = el('button', { class: 'btn btn-secondary', type: 'button' }, icon('plus'), 'Ambil gambar / pilih fail');
-  pick.addEventListener('click', () => input.click());
+  const pick = pickButtons(async (files) => {
+    for (const f of files) {
+      if (count() >= MAX_FILES) { toast(`Maksimum ${MAX_FILES} fail satu tuntutan.`, 'warning'); break; }
+      try { added.push(await prepareFile(f)); } catch (e) { toast(`${f.name}: ${e.message}`, 'danger'); }
+    }
+    draw();
+  }, { multiple: true });
   const count = () => existing - removed.size + added.length;
   const draw = () => {
     clear(list);
     for (let i = 0; i < existing; i++) {
       if (removed.has(i)) continue;
       list.append(el('li', null, icon('receipt'), el('span', { class: 'grow' }, `Resit ${i + 1} (tersimpan)`),
-        el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => viewFile(claimId, 'resit', i) }, 'Lihat'),
+        el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => viewFile(claimId, 'resit', i) }, icon('external-link'), 'Lihat'),
         el('button', { class: 'btn btn-ghost btn-sm', type: 'button', 'aria-label': `Buang resit ${i + 1}`, onclick: () => { removed.add(i); draw(); } }, icon('x'))));
     }
     added.forEach((p, i) => {
@@ -120,19 +120,11 @@ function receiptPicker({ claimId, existing = 0, onChange }) {
     });
     box.classList.toggle('has', count() > 0);
     pick.disabled = count() >= MAX_FILES;
-    clear(status).append(count() ? `${count()} daripada maksimum ${MAX_FILES} fail.` : 'Ambil gambar resit atau pilih fail (JPG, PNG, HEIC, WEBP, PDF; maksimum 10MB sefail, 10 fail).');
+    clear(status).append(count() ? `${count()} daripada maksimum ${MAX_FILES} fail. Resit yang sama tak boleh digunakan dalam dua tuntutan.`
+      : 'Pilih fail/gambar dari galeri, atau buka kamera untuk tangkap resit (JPG, PNG, HEIC, WEBP, PDF; maksimum 10MB sefail, 10 fail).');
     onChange && onChange();
   };
-  input.addEventListener('change', async () => {
-    const files = [...(input.files || [])];
-    input.value = '';
-    for (const f of files) {
-      if (count() >= MAX_FILES) { toast(`Maksimum ${MAX_FILES} fail satu tuntutan.`, 'warning'); break; }
-      try { added.push(await prepareFile(f)); } catch (e) { toast(`${f.name}: ${e.message}`, 'danger'); }
-    }
-    draw();
-  });
-  append(box, el('div', { class: 'stack' }, list, el('div', { class: 'row', style: 'justify-content:center' }, pick), status), input);
+  append(box, el('div', { class: 'stack' }, list, pick.node, status));
   draw();
   return { node: box, files: () => [...added], removedIdx: () => [...removed], count };
 }
@@ -156,7 +148,7 @@ async function route() {
     else if (h.startsWith('#/e/')) await renderForm(decodeURIComponent(h.slice(4)));
     else if (h.startsWith('#/c/')) await renderDetail(decodeURIComponent(h.slice(4)));
     else if (h.startsWith('#/lulus')) await renderApprovals();
-    else if (h.startsWith('#/laporan')) await renderReports(h.split('/')[2] || 'laporan');
+    else if (h.startsWith('#/laporan')) await renderReports(h.split('/')[2] || 'dashboard');
     else await renderMine();
   } catch (e) {
     if (e.status !== 401) append(clear(view), el('div', { class: 'alert alert-danger' }, e.message));
@@ -167,6 +159,13 @@ async function route() {
 function paidBadge(c) {
   if (!c.ada_bukti_bayar) return null;
   return badge(c.separa ? `Separa dibayar ${formatRM(c.bayar_jumlah_rm)}` : 'Bayaran direkod', c.separa ? 'warning' : 'info');
+}
+
+/** Amaran untuk pelulus: tuntutan lain staf sama dengan tarikh, jenis dan amaun sama. */
+function dupAlert(c) {
+  return el('div', { class: 'alert alert-warning' }, icon('triangle-alert'), 'Kemungkinan pendua: ',
+    c.pendua.map((id, i) => [i ? ', ' : '', el('a', { href: '#/c/' + encodeURIComponent(id) }, id)]),
+    ' (staf, tarikh, jenis dan amaun sama). Semak resit sebelum lulus.');
 }
 
 function claimCard(c, { actions } = {}) {
@@ -180,46 +179,165 @@ function claimCard(c, { actions } = {}) {
         el('div', { class: 'chips', style: 'justify-content:flex-end' }, badge(c.status, STATUS_KIND[c.status]), paidBadge(c)))),
     el('p', { class: 'desc' }, c.keterangan),
     c.status === 'Ditolak' ? el('div', { class: 'alert alert-danger' }, 'Ditolak: ', c.sebab_tolak) : null,
+    c.pendua?.length ? dupAlert(c) : null,
     c.boleh_sahkan ? el('div', { class: 'alert ' + (overdue ? 'alert-warning' : 'alert-info') },
-      c.ada_bukti_bayar ? `Syarikat merekod bayaran ${formatRM(c.bayar_jumlah_rm)} pada ${formatDate(c.bayar_tarikh)}. Selepas semak akaun bank, sila sahkan.`
+      c.ada_bukti_bayar ? `Syarikat merekod bayaran ${formatRM(c.bayar_jumlah_rm)} pada ${formatDate(c.bayar_tarikh)}. Selepas semak akaun bank, sila sahkan.${c.auto_sah_pada ? ` Jika tiada pengesahan, sistem sahkan automatik pada ${formatDate(c.auto_sah_pada)}.` : ''}`
         : overdue ? `Diluluskan ${c.hari_lulus} hari lalu. Dah terima bayaran? Sila sahkan.` : 'Diluluskan. Selepas terima bayaran, sila sahkan.') : null,
     actions ? el('div', { class: 'row' }, actions) : null);
 }
 
+// ------------------------------------------------------------------ carta (staf & admin)
+const BULAN = ['Jan', 'Feb', 'Mac', 'Apr', 'Mei', 'Jun', 'Jul', 'Ogo', 'Sep', 'Okt', 'Nov', 'Dis'];
+const yearStart = () => todayIso().slice(0, 4) + '-01-01';
+const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+const rmFmt = (n) => formatRM(n);
+const APPROVED = ['Lulus', 'Dibayar'];
+
+/** Senarai bulan YYYY-MM dari dari..hingga (maksimum 36). Tanpa dari: 12 bulan terakhir data. */
+function monthKeys(dari, hingga, claims) {
+  const end = (hingga || todayIso()).slice(0, 7);
+  let start = (dari || '').slice(0, 7);
+  if (!start) start = claims.reduce((m, c) => (c.tarikh && c.tarikh.slice(0, 7) < m ? c.tarikh.slice(0, 7) : m), end);
+  const out = [];
+  let [y, m] = start.split('-').map(Number);
+  const [ey, em] = end.split('-').map(Number);
+  if ((ey - y) * 12 + (em - m) >= 36) { y = ey - 3; m = em + 1; if (m > 12) { m -= 12; y++; } }
+  while (out.length < 36) {
+    const k = `${y}-${String(m).padStart(2, '0')}`;
+    if (k > end) break;
+    out.push(k);
+    m++; if (m > 12) { m = 1; y++; }
+  }
+  return out;
+}
+const monthLabel = (k, multiYear) => BULAN[Number(k.slice(5)) - 1] + (multiYear ? ' ' + k.slice(2, 4) : '');
+
+/** Ringkasan tuntutan untuk carta. Kasar/dibayar/baki hanya untuk tuntutan diluluskan (Lulus + Dibayar). */
+function summarize(claims, dari, hingga) {
+  const appr = claims.filter((c) => APPROVED.includes(c.status));
+  const t = { kasar: 0, dibayar: 0, baki: 0, n: appr.length, tunggu: 0, nTunggu: 0, ditolak: 0 };
+  const st = { selesai: 0, separa: 0, belum: 0 };
+  const keys = monthKeys(dari, hingga, claims);
+  const mk = new Map(keys.map((k) => [k, { kasar: 0, dibayar: 0 }]));
+  const jenis = new Map();
+  const staf = new Map();
+  for (const c of claims) {
+    if (c.status === 'Dihantar') { t.tunggu = r2(t.tunggu + c.amaun_rm); t.nTunggu++; }
+    if (c.status === 'Ditolak') t.ditolak++;
+  }
+  for (const c of appr) {
+    const a = amounts(c);
+    t.kasar = r2(t.kasar + a.kasar); t.dibayar = r2(t.dibayar + a.dibayar); t.baki = r2(t.baki + a.baki);
+    st[payStatus(a).key]++;
+    const m = mk.get((c.tarikh || '').slice(0, 7));
+    if (m) { m.kasar = r2(m.kasar + a.kasar); m.dibayar = r2(m.dibayar + a.dibayar); }
+    jenis.set(c.jenis, r2((jenis.get(c.jenis) || 0) + a.kasar));
+    const sk = `${c.staff_name}|${c.staff_id}`;
+    const g = staf.get(sk) || { label: c.staff_name, sub: c.department, n: 0 };
+    g.n = r2(g.n + a.kasar);
+    staf.set(sk, g);
+  }
+  const multiYear = keys.length && keys[0].slice(0, 4) !== keys.at(-1).slice(0, 4);
+  return {
+    t, st,
+    labels: keys.map((k) => monthLabel(k, multiYear)),
+    kasarM: keys.map((k) => mk.get(k).kasar), dibayarM: keys.map((k) => mk.get(k).dibayar),
+    jenis: [...jenis.entries()].map(([label, n]) => ({ label, n })).sort((a, b) => b.n - a.n),
+    staf: [...staf.values()].sort((a, b) => b.n - a.n),
+  };
+}
+
+/** Penapis Mula / Akhir + Tapis + Segar semula (ikut sistem lama). */
+function rangeBar({ dari, hingga, onApply, onRefresh }) {
+  const a = inp({ type: 'date', value: dari || '', max: todayIso() });
+  const b = inp({ type: 'date', value: hingga || '', max: todayIso() });
+  const go = el('button', { class: 'btn btn-secondary', type: 'button' }, icon('search'), 'Tapis');
+  const rf = el('button', { class: 'btn btn-ghost', type: 'button', 'aria-label': 'Segar semula' }, icon('refresh-cw'), 'Segar semula');
+  const apply = () => {
+    if (a.value && b.value && a.value > b.value) { toast('Tarikh Mula mesti sebelum Akhir.', 'warning'); return; }
+    busy(go, () => onApply(a.value, b.value));
+  };
+  go.addEventListener('click', apply);
+  rf.addEventListener('click', () => busy(rf, () => onRefresh(a.value, b.value)));
+  return el('div', { class: 'vc-range' }, field('Mula', a), field('Akhir', b), go, rf);
+}
+const tempohText = (dari, hingga) => (dari || hingga ? `${dari ? formatDate(dari) : 'awal'} hingga ${hingga ? formatDate(hingga) : 'kini'}` : 'Semua tarikh');
+
+/** Carta papan pemuka. who: 'staf' (tuntutan sendiri) | 'admin'. */
+function dashCharts(S, who, dari) {
+  const ytd = dari === yearStart() ? ' (YTD)' : '';
+  const kpis = who === 'admin'
+    ? kpiRow(
+      kpi('Jumlah kasar', rmFmt(S.t.kasar), { sub: `${S.t.n} tuntutan diluluskan` }),
+      kpi('Baki perlu dibayar', rmFmt(S.t.baki), { tone: S.t.baki > 0 ? 'bad' : 'good', href: '#/laporan/bayar', sub: `${S.st.belum + S.st.separa} tuntutan ada baki` }),
+      kpi('Telah dibayar' + ytd, rmFmt(S.t.dibayar), { tone: 'good', sub: `${S.st.selesai} selesai dibayar` }),
+      kpi('Menunggu kelulusan', rmFmt(S.t.tunggu), { tone: S.t.nTunggu ? 'warn' : '', href: '#/lulus', sub: `${S.t.nTunggu} tuntutan` }))
+    : kpiRow(
+      kpi('Jumlah diluluskan', rmFmt(S.t.kasar), { sub: `${S.t.n} tuntutan` }),
+      kpi('Telah diterima' + ytd, rmFmt(S.t.dibayar), { tone: 'good', sub: `${S.st.selesai} selesai dibayar` }),
+      kpi('Baki belum dibayar', rmFmt(S.t.baki), { tone: S.t.baki > 0 ? 'warn' : 'good', sub: `${S.st.belum + S.st.separa} tuntutan` }),
+      kpi('Menunggu kelulusan', rmFmt(S.t.tunggu), { tone: S.t.nTunggu ? 'info' : '', sub: `${S.t.nTunggu} tuntutan` }));
+  const statusDonut = donut({ title: 'Status pembayaran', centre: 'tuntutan', centreValue: S.t.n, segs: [
+    { label: 'Selesai dibayar', n: S.st.selesai, color: C.good },
+    { label: 'Separa dibayar', n: S.st.separa, color: C.warning },
+    { label: 'Menunggu bayaran', n: S.st.belum, color: C.critical }] });
+  const line = timeline({ title: 'Garis masa perbelanjaan', labels: S.labels, fmt: rmFmt, short: rmShort, series: [
+    { name: 'Jumlah kasar', values: S.kasarM, color: C.blue, area: true },
+    { name: 'Telah dibayar', values: S.dibayarM, color: C.good }] });
+  const cat = columns({ title: 'Kategori perbelanjaan', rows: S.jenis, fmt: rmFmt, short: rmShort, empty: 'Tiada tuntutan diluluskan dalam julat ini.' });
+  return el('div', { class: 'stack' }, kpis,
+    el('div', { class: 'vc-dash' }, el('div', { class: 'span2' }, line), cat, statusDonut,
+      who === 'admin' ? el('div', { class: 'span2' }, rankBars({ title: 'Perbelanjaan mengikut staf (10 teratas)', rows: S.staf, fmt: rmFmt, empty: 'Tiada tuntutan diluluskan dalam julat ini.',
+        action: el('a', { class: 'btn btn-ghost btn-sm', href: '#/laporan/laporan' }, 'Laporan penuh', icon('chevron-right')) })) : null));
+}
+
+// ------------------------------------------------------------------ S-50 Tuntutan saya
 async function renderMine() {
+  let rows = [], types = [];
+  let range = { dari: yearStart(), hingga: todayIso() };
   const filter = el('select', { class: 'input', 'aria-label': 'Tapis status' },
     [['', 'Semua status'], ['Draf', 'Draf'], ['Dihantar', 'Dihantar'], ['Lulus', 'Lulus (belum disahkan)'], ['Ditolak', 'Ditolak'], ['Dibayar', 'Dibayar']].map(([v, t]) => el('option', { value: v }, t)));
+  const chartsHost = el('div', null, el('div', { class: 'skeleton', style: 'height:300px' }));
+  const limits = el('div');
   const host = el('div', null, el('div', { class: 'skeleton', style: 'height:160px' }));
-  const stats = el('div', { class: 'cp-stats' });
-  const load = async () => {
-    const [rows, types] = await Promise.all([call('listMyClaims', { status: filter.value }), loadTypes()]);
-    const sum = (st) => rows.filter((r) => r.status === st).reduce((a, r) => a + r.amaun_rm, 0);
-    clear(stats);
-    if (!filter.value) {
-      append(stats,
-        el('div', { class: 'cp-stat' }, el('div', { class: 'label' }, 'Menunggu kelulusan'), el('div', { class: 'v' }, formatRM(sum('Dihantar')))),
-        el('div', { class: 'cp-stat warn' }, el('div', { class: 'label' }, 'Lulus, belum disahkan terima'), el('div', { class: 'v' }, formatRM(sum('Lulus')))),
-        el('div', { class: 'cp-stat ok' }, el('div', { class: 'label' }, 'Dibayar'), el('div', { class: 'v' }, formatRM(sum('Dibayar')))),
-        types.filter((t) => t.had_tahunan_rm).map((t) => el('div', { class: 'cp-stat' },
-          el('div', { class: 'label' }, `Baki ${t.jenis} ${t.tahun}`), el('div', { class: 'v' }, formatRM(t.baki_rm)), el('div', { class: 'caption' }, `daripada ${formatRM(t.had_tahunan_rm)}`))));
-    }
+  const drawCharts = () => {
+    const inR = rows.filter((c) => (!range.dari || c.tarikh >= range.dari) && (!range.hingga || c.tarikh <= range.hingga));
+    clear(chartsHost).append(dashCharts(summarize(inR, range.dari, range.hingga), 'staf', range.dari));
+  };
+  const drawList = () => {
+    const list = filter.value ? rows.filter((r) => r.status === filter.value) : rows;
     clear(host);
-    if (!rows.length) {
+    if (!list.length) {
       host.append(emptyState('receipt', filter.value ? 'Tiada tuntutan berstatus ini.' : 'Belum ada tuntutan. Buat tuntutan pertama anda.',
         el('a', { class: 'btn', href: '#/baru' }, icon('plus'), 'Tuntutan baru')));
       return;
     }
-    host.append(el('div', { class: 'cp-list' }, rows.map((c) => claimCard(c, {
+    host.append(el('div', { class: 'cp-list' }, list.map((c) => claimCard(c, {
       actions: [
         c.boleh_sahkan ? el('a', { class: 'btn btn-sm', href: '#/c/' + encodeURIComponent(c.claim_id) }, icon('circle-check'), 'Sahkan terima bayaran') : null,
         editLink(c),
       ],
     }))));
   };
-  filter.addEventListener('change', () => load().catch((e) => toast(e.message, 'danger')));
+  const load = async () => {
+    [rows, types] = await Promise.all([call('listMyClaims', {}), loadTypes()]);
+    const had = types.filter((t) => t.had_tahunan_rm);
+    clear(limits);
+    if (had.length) limits.append(el('div', { class: 'vc-kpis' }, had.map((t) => kpi(`Baki ${t.jenis} ${t.tahun}`, formatRM(t.baki_rm), { tone: t.baki_rm > 0 ? '' : 'bad', sub: `daripada ${formatRM(t.had_tahunan_rm)} setahun` }))));
+    drawCharts();
+    drawList();
+  };
+  filter.addEventListener('change', drawList);
   append(view,
-    el('div', { class: 'row-between' }, el('h2', { style: 'margin:0' }, 'Tuntutan saya'), el('a', { class: 'btn', href: '#/baru' }, icon('plus'), 'Tuntutan baru')),
-    stats, el('div', { style: 'max-width:260px;margin:16px 0' }, filter), host);
+    el('div', { class: 'row-between' },
+      el('div', null, el('h2', { style: 'margin:0' }, 'Tuntutan saya'), el('p', { class: 'caption', style: 'margin:2px 0 0' }, 'Ringkasan perbelanjaan dan status bayaran tuntutan anda')),
+      el('a', { class: 'btn btn-brand', href: '#/baru' }, icon('plus'), 'Tuntutan baru')),
+    el('section', { class: 'card' }, rangeBar({ ...range,
+      onApply: async (d, h) => { range = { dari: d, hingga: h }; drawCharts(); },
+      onRefresh: async (d, h) => { range = { dari: d, hingga: h }; await load(); toast('Data dikemas kini.', 'success', 1800); } })),
+    chartsHost, limits,
+    el('div', { class: 'row-between', style: 'margin-top:8px' }, el('h3', { style: 'margin:0' }, 'Senarai tuntutan'), el('div', { style: 'min-width:220px' }, filter)),
+    host);
   await load();
 }
 
@@ -441,7 +559,10 @@ async function renderDetail(id) {
         c.approved_at ? kv(c.status === 'Ditolak' ? 'Ditolak oleh' : 'Diluluskan oleh', `${c.approved_by_name} · ${formatDateTime(c.approved_at)}`) : null,
         c.sebab_tolak ? kv('Sebab tolak', c.sebab_tolak) : null,
         c.ada_bukti_bayar ? kv('Bayaran syarikat', `${formatRM(c.bayar_jumlah_rm)} pada ${formatDate(c.bayar_tarikh)} · direkod oleh ${c.bayar_oleh_nama}${c.separa ? ' (separa)' : ''}`) : null,
-        c.status === 'Dibayar' ? [...kv('Tarikh terima', formatDate(c.received_date)), ...kv('Jumlah diterima', formatRM(c.received_amount_rm))] : null),
+        c.status === 'Dibayar' ? [...kv('Tarikh terima', formatDate(c.received_date)), ...kv('Jumlah diterima', formatRM(c.received_amount_rm))] : null,
+        c.sah_auto ? kv('Pengesahan', 'Disahkan automatik oleh sistem (staf tidak sahkan dalam tempoh selepas bayaran penuh direkod)') : null),
+      c.pendua?.length ? dupAlert(c) : null,
+      c.boleh_sahkan && c.auto_sah_pada ? el('div', { class: 'alert alert-info' }, icon('info'), `Bayaran penuh telah direkod. Jika anda tak sahkan, sistem akan sahkan automatik pada ${formatDate(c.auto_sah_pada)}. Jika belum terima wang, hubungi HR sebelum tarikh itu.`) : null,
       c.beza_bayaran ? el('div', { class: 'alert alert-warning' }, icon('triangle-alert'), 'Jumlah diterima berbeza daripada jumlah diluluskan. Admin telah dimaklumkan.') : null,
       el('div', { class: 'row' },
         receipts,
@@ -644,14 +765,34 @@ function downloadCsv(name, rows) {
 
 async function renderReports(tab) {
   if (!isAdmin()) { append(view, el('div', { class: 'alert alert-danger' }, 'Hanya Admin ClaimPro boleh buka skrin ini.')); return; }
-  const tabs = [['laporan', 'Laporan'], ['bayar', 'Belum dibayar'], ['jenis', 'Jenis tuntutan']];
-  append(view, el('h2', null, 'Laporan'),
+  const tabs = [['dashboard', 'Papan pemuka'], ['laporan', 'Laporan'], ['bayar', 'Semakan pukal bayaran'], ['jenis', 'Jenis tuntutan']];
+  append(view, el('div', null, el('h2', { style: 'margin:0' }, 'Laporan'), el('p', { class: 'caption', style: 'margin:2px 0 0' }, 'Analisis perbelanjaan, bayaran dan eksport rasmi')),
     el('nav', { class: 'tabs', 'aria-label': 'Bahagian laporan' }, tabs.map(([id, t]) => el('a', { href: '#/laporan/' + id, 'aria-selected': String(id === tab) }, t))));
   const host = el('div', { style: 'margin-top:16px' });
   view.append(host);
   if (tab === 'bayar') await renderToPay(host);
   else if (tab === 'jenis') await renderTypes(host);
-  else await renderReportMain(host);
+  else if (tab === 'laporan') await renderReportMain(host);
+  else await renderDashboard(host);
+}
+
+/** Papan pemuka HR (ikut sistem lama): KPI, garis masa, kategori, status bayaran, staf teratas. */
+async function renderDashboard(host) {
+  let range = { dari: yearStart(), hingga: todayIso() };
+  const out = el('div', null, el('div', { class: 'skeleton', style: 'height:320px' }));
+  const load = async () => {
+    const r = await call('claimReport', { dari: range.dari, hingga: range.hingga });
+    clear(out).append(el('div', { class: 'stack' },
+      r.terpotong ? el('div', { class: 'alert alert-warning' }, 'Lebih 2,000 tuntutan dalam julat ini; carta dikira daripada 2,000 terbaharu. Pendekkan julat tarikh.') : null,
+      el('p', { class: 'caption', style: 'margin:0' }, `Tempoh (tarikh perbelanjaan): ${tempohText(range.dari, range.hingga)}. Kasar, dibayar dan baki dikira untuk tuntutan diluluskan (Lulus + Dibayar).`),
+      dashCharts(summarize(r.tuntutan, range.dari, range.hingga), 'admin', range.dari)));
+  };
+  append(host, el('div', { class: 'stack' },
+    el('section', { class: 'card' }, rangeBar({ ...range,
+      onApply: async (d, h) => { range = { dari: d, hingga: h }; await load(); },
+      onRefresh: async (d, h) => { range = { dari: d, hingga: h }; await load(); toast('Data dikemas kini.', 'success', 1800); } })),
+    out));
+  await load();
 }
 
 async function renderReportMain(host) {
@@ -663,7 +804,8 @@ async function renderReportMain(host) {
   const go = el('button', { class: 'btn', type: 'button' }, icon('search'), 'Tapis');
   const csv = el('button', { class: 'btn btn-secondary', type: 'button', disabled: true }, icon('download'), 'Eksport CSV');
   const csvFull = el('button', { class: 'btn btn-ghost', type: 'button', disabled: true }, icon('download'), 'CSV semua lajur');
-  const pdf = el('button', { class: 'btn btn-secondary', type: 'button', disabled: true }, icon('download'), 'PDF untuk pengurusan');
+  const pdf = el('button', { class: 'btn btn-secondary', type: 'button', disabled: true }, icon('file-text'), 'PDF untuk pengurusan');
+  const xlsx = el('button', { class: 'btn btn-secondary', type: 'button', disabled: true }, icon('file-spreadsheet'), 'Excel');
   const out = el('div', { class: 'stack' });
   let last = [];
   let lastR = null;
@@ -682,13 +824,14 @@ async function renderReportMain(host) {
       csv.disabled = !last.length;
       csvFull.disabled = !last.length;
       pdf.disabled = !last.length;
+      xlsx.disabled = !last.length;
       const groups = groupByStaff(last);
       clear(out);
       append(out,
-        el('div', { class: 'cp-stats' },
-          el('div', { class: 'cp-stat' }, el('div', { class: 'label' }, 'Bilangan'), el('div', { class: 'v' }, String(r.bilangan))),
-          el('div', { class: 'cp-stat' }, el('div', { class: 'label' }, 'Jumlah'), el('div', { class: 'v' }, formatRM(r.jumlah_rm))),
-          el('div', { class: 'cp-stat ' + (r.beza_bayaran ? 'warn' : '') }, el('div', { class: 'label' }, 'Beza bayaran'), el('div', { class: 'v' }, String(r.beza_bayaran)))),
+        kpiRow(
+          kpi('Bilangan', String(r.bilangan), { sub: 'tuntutan sepadan' }),
+          kpi('Jumlah', formatRM(r.jumlah_rm), { tone: 'info', sub: 'semua status ditapis' }),
+          kpi('Beza bayaran', String(r.beza_bayaran), { tone: r.beza_bayaran ? 'warn' : 'good', sub: 'jumlah diterima berbeza' })),
         r.terpotong ? el('div', { class: 'alert alert-warning' }, 'Hanya 2,000 baris pertama dipapar. Tapis lebih spesifik.') : null,
         groups.length ? el('section', { class: 'stack' }, el('h3', { style: 'margin:8px 0 0' }, 'Ringkasan ikut staf'),
           el('p', { class: 'caption', style: 'margin:0' }, 'Kasar, dibayar dan baki tidak termasuk tuntutan Ditolak. Dibayar = jumlah diterima staf, atau bayaran yang direkod syarikat.'),
@@ -726,42 +869,134 @@ async function renderReportMain(host) {
   pdf.addEventListener('click', () => busy(pdf, async () => {
     try { await exportReportPdf({ claims: last, tempoh: tempoh(), penapis: penapis(), oleh: ctx.me?.staff?.nama || 'Admin HR', terpotong: lastR?.terpotong }); } catch (e) { toast(e.message, 'danger'); }
   }));
-  append(host, el('div', { class: 'cp-grid' }, field('Dari (tarikh perbelanjaan)', dari), field('Hingga', hingga), field('Jenis', jenis), field('Status', status)),
-    el('div', { class: 'row', style: 'margin:12px 0' }, go, pdf, csv, csvFull), out);
+  xlsx.addEventListener('click', () => {
+    downloadBytes(reportXlsx(last), XLSX_MIME, `Laporan_Tuntutan_${todayIso()}.xlsx`);
+    toast(`${last.length} tuntutan dimuat turun sebagai Excel.`, 'success');
+  });
+  append(host, el('section', { class: 'card stack' },
+    el('div', { class: 'cp-filters' }, field('Dari (tarikh perbelanjaan)', dari), field('Hingga', hingga), field('Jenis', jenis), field('Status', status)),
+    el('div', { class: 'row' }, go, pdf, xlsx, csv, csvFull)), el('div', { style: 'margin-top:16px' }, out));
   await run();
 }
 
-/** "Belum dibayar": dikumpul ikut staf (macam sistem lama), pilih beberapa tuntutan, rekod satu bukti bayaran. */
+/**
+ * Semakan pukal bayaran (ikut "Semakan Pukal HR" sistem lama): satu baris setiap staf dengan Kasar / Dibayar / Baki,
+ * tab Ada baki / Selesai / Semua, penapis tarikh, PDF & CSV. "Bayar" = rekod SATU bukti pindahan untuk semua
+ * tuntutan staf itu yang masih ada baki; "Butiran" = pilih tuntutan tertentu.
+ */
 async function renderToPay(host) {
-  const r = await call('listToPay');
-  const groups = new Map();
-  r.tuntutan.forEach((c) => { const k = `${c.staff_id}|${c.staff_name}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(c); });
-  append(host,
-    el('p', { class: 'muted' }, 'Tuntutan diluluskan yang staf belum sahkan terima. Selepas buat pindahan wang, pilih tuntutan dan muat naik bukti bayaran sebagai evidence. Tuntutan keluar dari senarai bila staf sahkan terima.'),
-    el('div', { class: 'cp-stats' },
-      el('div', { class: 'cp-stat warn' }, el('div', { class: 'label' }, 'Jumlah belum dibayar / disahkan'), el('div', { class: 'v' }, formatRM(r.jumlah_rm))),
-      el('div', { class: 'cp-stat' }, el('div', { class: 'label' }, 'Bilangan'), el('div', { class: 'v' }, String(r.tuntutan.length))),
-      el('div', { class: 'cp-stat ' + (r.tanpa_bukti_bayar ? 'warn' : 'ok') }, el('div', { class: 'label' }, 'Belum ada bukti bayaran'), el('div', { class: 'v' }, String(r.tanpa_bukti_bayar)))));
-  if (!r.tuntutan.length) { host.append(emptyState('circle-check', 'Tiada tuntutan menunggu pembayaran.')); return; }
-  const list = el('div', { class: 'cp-list', style: 'margin-top:16px' });
-  for (const [, claims] of groups) {
-    const boxes = claims.map((c) => el('input', { type: 'checkbox', disabled: !c.boleh_rekod_bayar, checked: c.boleh_rekod_bayar && !c.ada_bukti_bayar, 'aria-label': 'Pilih ' + c.claim_id }));
-    const btn = el('button', { class: 'btn btn-sm', type: 'button' }, icon('plus'), 'Rekod bayaran');
-    const sync = () => { const n = boxes.filter((b) => b.checked).length; btn.disabled = !n; clear(btn).append(icon('plus'), n ? `Rekod bayaran (${n})` : 'Rekod bayaran'); };
-    boxes.forEach((b) => b.addEventListener('change', sync));
-    btn.addEventListener('click', () => paymentModal(claims.filter((_, i) => boxes[i].checked), () => { clear(host); renderToPay(host); }));
+  let range = { dari: '', hingga: '' };
+  let tab = 'baki';
+  let groups = [];
+  const out = el('div', { class: 'stack' }, el('div', { class: 'skeleton', style: 'height:240px' }));
+  const segBtns = [['baki', 'Ada baki'], ['selesai', 'Selesai'], ['semua', 'Semua']].map(([k, t]) => {
+    const b = el('button', { class: 'cp-seg-b', type: 'button', 'aria-pressed': String(k === tab) }, t);
+    b.addEventListener('click', () => { tab = k; segBtns.forEach((x) => x.setAttribute('aria-pressed', String(x === b))); draw(); });
+    return b;
+  });
+  const shown = () => groups.filter((g) => (tab === 'semua' ? true : tab === 'baki' ? g.baki > 0.004 : g.baki <= 0.004));
+  const tabName = () => ({ baki: 'Ada baki', selesai: 'Selesai', semua: 'Semua' })[tab];
+  const pdfBtn = el('button', { class: 'btn btn-secondary btn-sm', type: 'button' }, icon('file-text'), 'PDF');
+  const csvBtn = el('button', { class: 'btn btn-secondary btn-sm', type: 'button' }, icon('download'), 'CSV');
+  pdfBtn.addEventListener('click', () => busy(pdfBtn, async () => {
+    const g = shown();
+    if (!g.length) { toast('Tiada data untuk dieksport.', 'warning'); return; }
+    try { await exportPayPdf({ groups: g, tempoh: tempohText(range.dari, range.hingga), tab: tabName(), oleh: ctx.me?.staff?.nama || 'Admin HR' }); } catch (e) { toast(e.message, 'danger'); }
+  }));
+  csvBtn.addEventListener('click', () => {
+    const g = shown();
+    if (!g.length) { toast('Tiada data untuk dieksport.', 'warning'); return; }
+    const head = ['Nama Pekerja', 'No. Pekerja', 'Department', 'Bil. tuntutan', 'Kasar (RM)', 'Dibayar (RM)', 'Baki (RM)', 'Status'];
+    const lines = [head, ...g.map((x) => [x.staff_name, x.staff_id, x.department, x.bilangan, x.kasar.toFixed(2), x.dibayar.toFixed(2), x.baki.toFixed(2), payStatus(x).label])];
+    saveText(`Semakan_Pukal_Bayaran_${todayIso()}.csv`, lines.map((l) => l.map(csvCell).join(',')).join('\r\n'));
+  });
+
+  const payable = (g) => g.tuntutan.filter((c) => c.status === 'Lulus' && c.boleh_rekod_bayar && amounts(c).baki > 0.004);
+  const reload = async () => {
+    const r = await call('listToPay', { semua: true, dari: range.dari, hingga: range.hingga });
+    groups = groupByStaff(r.tuntutan);
+    draw();
+  };
+  const afterPay = () => reload().catch((e) => toast(e.message, 'danger'));
+
+  function detailRow(g) {
+    const rows = [...g.tuntutan].sort((a, b) => String(a.tarikh).localeCompare(String(b.tarikh)));
+    const boxes = new Map();
+    const btn = el('button', { class: 'btn btn-sm', type: 'button' });
+    const sync = () => { const n = [...boxes.values()].filter((b) => b.checked).length; btn.disabled = !n; clear(btn).append(icon('plus'), n ? `Rekod bayaran dipilih (${n})` : 'Pilih tuntutan untuk dibayar'); };
+    const body = rows.map((c) => {
+      const a = amounts(c);
+      const can = c.status === 'Lulus' && c.boleh_rekod_bayar && a.baki > 0.004;
+      let box = null;
+      if (can) { box = el('input', { type: 'checkbox', checked: true, 'aria-label': 'Pilih ' + c.claim_id }); box.addEventListener('change', sync); boxes.set(c.claim_id, box); }
+      return el('tr', null,
+        el('td', { 'data-label': '' }, box || el('span', { class: 'caption' }, '-')),
+        el('td', { 'data-label': 'ID' }, el('a', { href: '#/c/' + encodeURIComponent(c.claim_id) }, c.claim_id), el('div', { class: 'caption' }, formatDate(c.tarikh))),
+        el('td', { 'data-label': 'Jenis' }, c.jenis),
+        el('td', { 'data-label': 'Kasar', class: 'num' }, formatRM(a.kasar)),
+        el('td', { 'data-label': 'Dibayar', class: 'num' }, formatRM(a.dibayar)),
+        el('td', { 'data-label': 'Baki', class: 'num' }, formatRM(a.baki)),
+        el('td', { 'data-label': 'Status' }, el('div', { class: 'chips' }, badge(c.status, STATUS_KIND[c.status]), c.sah_auto ? badge('Auto-sah', 'info') : null,
+          c.ada_bukti_bayar ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => viewFile(c.claim_id, 'bayaran') }, icon('external-link'), 'Bukti') : null,
+          c.status === 'Lulus' && !c.boleh_rekod_bayar ? el('span', { class: 'caption' }, 'Head of HR / superadmin') : null)));
+    });
+    btn.addEventListener('click', () => paymentModal(rows.filter((c) => boxes.get(c.claim_id)?.checked), afterPay));
     sync();
-    const total = claims.reduce((a, c) => a + c.amaun_rm, 0);
-    list.append(el('article', { class: 'cp-card' },
-      el('div', { class: 'top' }, el('div', null, el('strong', null, claims[0].staff_name), el('div', { class: 'meta' }, `${claims[0].staff_id} · ${claims[0].department} · ${claims.length} tuntutan`)),
-        el('div', { class: 'amt' }, formatRM(total))),
-      el('ul', { class: 'file-list', style: 'margin-top:8px' }, claims.map((c, i) => el('li', null,
-        el('label', { class: 'check grow' }, boxes[i], el('span', null, el('a', { href: '#/c/' + encodeURIComponent(c.claim_id) }, c.claim_id), ` · ${c.jenis} · ${formatRM(c.amaun_rm)} · ${c.hari_lulus} hari`)),
-        c.ada_bukti_bayar ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => viewFile(c.claim_id, 'bayaran') }, paidBadge(c)) : badge('Belum ada bukti', 'warning'),
-        c.boleh_rekod_bayar ? null : el('span', { class: 'caption' }, 'Head of HR sahaja')))),
-      el('div', { class: 'row' }, btn)));
+    return el('tr', { class: 'cp-sub' }, el('td', { colspan: '7' },
+      el('div', { class: 'table-wrap' }, el('table', { class: 'table cp-mini' },
+        el('thead', null, el('tr', null, ['', 'ID / Tarikh', 'Jenis', 'Kasar', 'Dibayar', 'Baki', 'Status'].map((h) => el('th', { scope: 'col' }, h)))),
+        el('tbody', null, body))),
+      boxes.size ? el('div', { class: 'row', style: 'margin-top:8px' }, btn) : null));
   }
-  host.append(list);
+
+  function draw() {
+    const list = shown();
+    const t = list.reduce((a, g) => ({ k: r2(a.k + g.kasar), d: r2(a.d + g.dibayar), b: r2(a.b + g.baki), n: a.n + g.bilangan }), { k: 0, d: 0, b: 0, n: 0 });
+    const withBaki = groups.filter((g) => g.baki > 0.004).length;
+    clear(out);
+    append(out,
+      kpiRow(
+        kpi('Jumlah kasar ditapis', formatRM(t.k), { sub: `${list.length} staf · ${t.n} tuntutan` }),
+        kpi('Telah dibayar', formatRM(t.d), { tone: 'good' }),
+        kpi('Baki semasa', formatRM(t.b), { tone: t.b > 0 ? 'bad' : 'good', sub: `${withBaki} staf ada baki` })),
+      el('section', { class: 'card stack' },
+        el('div', { class: 'row-between' },
+          el('div', { class: 'cp-seg', role: 'group', 'aria-label': 'Paparan' }, segBtns),
+          el('div', { class: 'row', style: 'gap:6px' }, pdfBtn, csvBtn)),
+        list.length ? el('div', { class: 'table-wrap responsive' }, el('table', { class: 'table cp-pay' },
+          el('thead', null, el('tr', null, ['Staf', 'Bil. tuntutan', 'Kasar', 'Dibayar', 'Baki', 'Status', 'Tindakan'].map((h) => el('th', { scope: 'col' }, h)))),
+          el('tbody', null, list.map((g) => {
+            const ps = payStatus(g);
+            const can = payable(g);
+            const pay = el('button', { class: 'btn btn-brand btn-sm', type: 'button', disabled: !can.length, title: can.length ? '' : 'Tiada tuntutan yang boleh anda rekod bayaran' }, icon('plus'), 'Bayar');
+            pay.addEventListener('click', () => paymentModal(can, afterPay));
+            const more = el('button', { class: 'btn btn-secondary btn-sm', type: 'button', 'aria-expanded': 'false' }, icon('chevron-down'), 'Butiran');
+            const tr = el('tr', null,
+              el('td', { 'data-label': 'Staf' }, el('strong', null, g.staff_name), el('div', { class: 'caption' }, `${g.staff_id || '-'} · ${g.department || '-'}`)),
+              el('td', { 'data-label': 'Bil. tuntutan', class: 'num' }, String(g.bilangan)),
+              el('td', { 'data-label': 'Kasar', class: 'num' }, formatRM(g.kasar)),
+              el('td', { 'data-label': 'Dibayar', class: 'num' }, formatRM(g.dibayar)),
+              el('td', { 'data-label': 'Baki', class: 'num' }, el('strong', null, formatRM(g.baki))),
+              el('td', { 'data-label': 'Status' }, badge(ps.label, ps.kind)),
+              el('td', { class: 'actions' }, el('div', { class: 'row', style: 'gap:6px;flex-wrap:nowrap;justify-content:flex-end' }, ps.key === 'selesai' ? null : pay, more)));
+            let sub = null;
+            more.addEventListener('click', () => {
+              if (sub) { sub.remove(); sub = null; more.setAttribute('aria-expanded', 'false'); return; }
+              sub = detailRow(g);
+              tr.after(sub);
+              more.setAttribute('aria-expanded', 'true');
+            });
+            return tr;
+          })))) : emptyState('circle-check', tab === 'baki' ? 'Tiada staf dengan baki tertunggak.' : 'Tiada data dalam julat ini.')),
+      el('p', { class: 'caption', style: 'margin:0' }, 'Dibayar = bayaran direkod syarikat (Lulus) atau jumlah diterima staf (Dibayar). Status kekal Lulus sehingga staf sahkan terima, atau disahkan automatik 14 hari selepas bayaran penuh direkod.'));
+  }
+
+  append(host, el('div', { class: 'stack' },
+    el('section', { class: 'card' }, rangeBar({ ...range,
+      onApply: async (d, h) => { range = { dari: d, hingga: h }; await reload(); },
+      onRefresh: async (d, h) => { range = { dari: d, hingga: h }; await reload(); toast('Data dikemas kini.', 'success', 1800); } })),
+    out));
+  await reload();
 }
 
 async function renderTypes(host) {
