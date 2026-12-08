@@ -25,7 +25,9 @@ var ASSET_HEADERS = [
 var MOVEMENT_HEADERS = [
   'movement_id', 'kumpulan', 'asset_no', 'peminjam_email', 'peminjam_nama', 'nama_projek', 'lokasi', 'tarikh_pinjam',
   'tempoh_hari', 'keadaan_pinjam', 'catatan_pinjam', 'tarikh_pulang', 'keadaan_pulang', 'catatan_pulang',
-  'return_photo_file_id', 'status', 'approved_by', 'approved_by_name', 'approved_at', 'keadaan_akhir', 'lokasi_akhir', 'peringatan_at'
+  'return_photo_file_id', 'status', 'approved_by', 'approved_by_name', 'approved_at', 'keadaan_akhir', 'lokasi_akhir', 'peringatan_at',
+  // 08/12/2026: troli guna tarikh pinjam & tarikh jangka pulang (date picker), bukan bilangan hari
+  'tarikh_mula', 'tarikh_jangka_pulang'
 ];
 
 var SCHEMA = {

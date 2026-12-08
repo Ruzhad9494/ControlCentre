@@ -52,7 +52,7 @@ function formatTextColumns_(ss) {
     Assets: ['asset_no', 'serial_no', 'calib_date', 'calib_expiry', 'last_audit_date', 'cert_file_id', 'photo_file_id', 'audit_photo_file_id'],
     CalibrationLog: ['log_id', 'asset_no', 'tarikh_kalibrasi', 'tarikh_luput', 'cert_file_id'],
     Audits: ['audit_id', 'asset_no', 'tarikh', 'photo_file_id'],
-    Movements: ['movement_id', 'kumpulan', 'asset_no', 'tarikh_pulang', 'return_photo_file_id']
+    Movements: ['movement_id', 'kumpulan', 'asset_no', 'tarikh_pulang', 'return_photo_file_id', 'tarikh_mula', 'tarikh_jangka_pulang']
   };
   Object.keys(cols).forEach(function (tab) {
     var sh = ss.getSheetByName(tab);

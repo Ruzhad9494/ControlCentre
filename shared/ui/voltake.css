@@ -433,3 +433,24 @@ img.avatar { object-fit: cover; background: var(--mist); }
 .vp-footer { text-align: center; color: var(--muted); font-size: 13px; font-weight: 600; padding: var(--sp-4) var(--gutter) calc(var(--sp-5) + env(safe-area-inset-bottom)); }
 .login-page .vp-footer { position: relative; z-index: 1; color: rgba(255, 255, 255, .55); margin-top: -40px; }
 .center-page .vp-footer { padding-top: 0; }
+
+/* ------------------------------------------------------------ penonton fail (shared/ui/fileviewer.js) */
+.fv-backdrop { position: fixed; inset: 0; z-index: 120; background: rgba(6, 10, 24, .72); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.fv { position: relative; width: min(980px, 100%); height: min(92vh, 100%); background: #0f172a; border-radius: 18px; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 30px 80px rgba(0, 0, 0, .5); }
+.fv-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px 10px 16px; color: #e2e8f0; border-bottom: 1px solid rgba(255, 255, 255, .08); }
+.fv-head > .icon { flex: none; }
+.fv-head h2 { margin: 0; flex: 1; min-width: 0; font-size: 15px; font-weight: 700; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fv-btn { display: inline-flex; align-items: center; gap: 6px; height: 38px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .14); background: rgba(255, 255, 255, .06); color: #e2e8f0; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.fv-btn:hover { background: rgba(255, 255, 255, .12); }
+.fv-btn.primary { background: rgba(16, 185, 129, .16); border-color: rgba(16, 185, 129, .45); color: #6ee7b7; }
+.fv-body { flex: 1; overflow: auto; background: #1f2937; padding: 16px 16px 72px; -webkit-overflow-scrolling: touch; }
+.fv-body.img { display: flex; align-items: center; justify-content: center; padding-bottom: 16px; }
+.fv-body.img img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 8px; }
+.fv-pages { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.fv-pages canvas { background: #fff; box-shadow: 0 6px 24px rgba(0, 0, 0, .45); }
+.fv-msg { color: #cbd5e1; text-align: center; padding: 48px 16px; }
+.fv-pill { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 4px 6px 4px 14px; border-radius: 999px; background: rgba(15, 23, 42, .94); color: #e2e8f0; font-size: 13px; box-shadow: 0 8px 24px rgba(0, 0, 0, .45); }
+.fv-pill .sep { width: 1px; height: 18px; background: rgba(255, 255, 255, .2); margin: 0 4px; }
+.fv-pill button { width: 34px; height: 34px; border-radius: 50%; border: 0; background: transparent; color: inherit; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.fv-pill button:hover { background: rgba(255, 255, 255, .1); }
+@media (max-width: 599px) { .fv-backdrop { padding: 0; } .fv { height: 100%; border-radius: 0; } .fv-btn .lbl { display: none; } }

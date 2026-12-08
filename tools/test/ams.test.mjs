@@ -51,7 +51,7 @@ test('Role ikut sistem lama: staf tak boleh tambah/kalibrasi/audit/sahkan; audit
     assert.equal((await call(gas, U.aud, act, p)).status, 403, 'auditor ' + act);
   }
   assert.equal((await call(gas, U.ali, 'recordAudit', { asset_no: a.asset_no, keadaan: 'Baik' })).status, 403);
-  assert.equal(ok(await call(gas, U.aud, 'recordAudit', { asset_no: a.asset_no, keadaan: 'Baik' })).audit_status, 'Baik');
+  assert.equal(ok(await call(gas, U.aud, 'recordAudit', { asset_no: a.asset_no, keadaan: 'Baik', gambar: { data: PNG_B64 } })).audit_status, 'Baik');
   assert.equal((await call(gas, U.ali, 'listMovements', { skop: 'semua' })).status, 403);
   assert.equal(ok(await call(gas, U.ali, 'listAssets', {})).aset.length, 1, 'staf nampak senarai aset (sistem lama)');
 });
@@ -116,7 +116,7 @@ test('Kalibrasi semula: sijil wajib, tarikh disemak, Assets + CalibrationLog dik
   assert.equal(ok(await call(gas, U.ali, 'getFile', { asset_no: a.asset_no, jenis: 'sijil' })).mime, 'application/pdf');
 });
 
-test('Audit bulanan: Baik satu tekan; Rosak/Hilang perlukan catatan; sejarah audit hanya admin/auditor', async () => {
+test('Audit bulanan: gambar wajib (Baik/Rosak), Hilang tanpa gambar; Rosak/Hilang perlukan catatan; sejarah audit hanya admin/auditor', async () => {
   const gas = setupAmsGas();
   const a = await addAsset(gas);
   assert.equal(ok(await call(gas, U.ali, 'listAssets', {})).aset[0].diaudit_bulan_ini, false);
@@ -125,7 +125,8 @@ test('Audit bulanan: Baik satu tekan; Rosak/Hilang perlukan catatan; sejarah aud
   const r = ok(await call(gas, U.aud, 'recordAudit', { asset_no: a.asset_no, keadaan: 'Rosak', catatan: 'Probe patah', gambar: { data: PNG_B64 } }));
   assert.equal(r.diaudit_bulan_ini, true);
   assert.equal(r.audit_status, 'Rosak');
-  ok(await call(gas, U.admin, 'recordAudit', { asset_no: a.asset_no, keadaan: 'Baik' }));
+  assert.equal((await call(gas, U.admin, 'recordAudit', { asset_no: a.asset_no, keadaan: 'Baik' })).status, 400, 'Baik pun wajib gambar');
+  ok(await call(gas, U.admin, 'recordAudit', { asset_no: a.asset_no, keadaan: 'Baik', gambar: { data: PNG_B64 } }));
   const rows = gas.spreadsheet.getSheetByName('Audits').rows();
   assert.deepEqual(rows.map((x) => [x.keadaan, x.auditor_nama]), [['Rosak', 'Auditor'], ['Baik', 'Admin Aset']], 'setiap audit disimpan');
   const asAud = ok(await call(gas, U.aud, 'getAsset', { asset_no: a.asset_no }));
@@ -274,7 +275,8 @@ test('Laporan Isnin: kalibrasi luput/hampir, pemulangan menunggu, pinjaman lewat
   await addAsset(gas, { serial_no: 'E2', calib_expiry: myt(10) });
   const c = await addAsset(gas, { serial_no: 'E3' });
   const [m] = ok(await call(gas, U.ali, 'checkout', { assets: [c.asset_no], nama_projek: 'Projek Z', lokasi: 'Site', tempoh_hari: 2, keadaan_pinjam: 'Baik' }));
-  setCell(gas, 'Movements', 'movement_id', m.movement_id, 'tarikh_pinjam', new Date(Date.now() - 5 * 864e5).toISOString());
+  setCell(gas, 'Movements', 'movement_id', m.movement_id, 'tarikh_mula', myt(-5));
+  setCell(gas, 'Movements', 'movement_id', m.movement_id, 'tarikh_jangka_pulang', myt(-3));
   gas.mails.length = 0;
   assert.ok(gas.ctx.weeklyReport() >= 3);
   const toAli = gas.mails.filter((x) => x.to === 'ali@gmail.com');
@@ -296,4 +298,73 @@ test('Tandatangan salah ditolak sebelum baca Sheet', async () => {
   const env = await signEnvelope('x'.repeat(48), 'listAssets', {}, U.admin);
   const r = JSON.parse(gas.ctx.doPost({ postData: { contents: JSON.stringify(env) } }).getContent());
   assert.equal(r.status, 401);
+});
+
+// ---------------------------------------------------------------- 08/12/2026: troli tarikh, keadaan per aset, pulang pukal, audit gambar
+
+test('Troli baharu: tarikh pinjam & jangka pulang (date picker), keadaan & catatan setiap aset', async () => {
+  const gas = setupAmsGas();
+  const a = await addAsset(gas);
+  const b = await addAsset(gas, { serial_no: 'SN-B' });
+  const P = { nama_projek: 'Penyelenggaraan RTU', lokasi: 'Site Cyberjaya', tarikh_mula: myt(0), tarikh_jangka_pulang: myt(4) };
+  const I = (over = {}) => [{ asset_no: a.asset_no, keadaan_pinjam: 'Baik' }, { asset_no: b.asset_no, keadaan_pinjam: 'Baik', ...over }];
+  for (const [over, why] of [
+    [{ tarikh_mula: myt(1) }, 'mula masa depan'],
+    [{ tarikh_mula: myt(-31) }, 'mula > 30 hari lalu'],
+    [{ tarikh_jangka_pulang: myt(-1), tarikh_mula: myt(-3) }, 'jangka pulang sebelum hari ini'],
+    [{ tarikh_mula: myt(0), tarikh_jangka_pulang: myt(-1) }, 'pulang sebelum pinjam'],
+    [{ tarikh_jangka_pulang: '' }, 'jangka pulang wajib'],
+  ]) assert.equal((await call(gas, U.ali, 'checkout', { ...P, ...over, items: I() })).status, 400, why);
+  assert.equal((await call(gas, U.ali, 'checkout', { ...P, items: I({ keadaan_pinjam: 'Ada kerosakan sedikit' }) })).status, 400, 'catatan wajib bagi aset rosak sahaja');
+  const out = ok(await call(gas, U.ali, 'checkout', { ...P, tarikh_mula: myt(-2), items: I({ keadaan_pinjam: 'Ada kerosakan sedikit', catatan: 'Klip buaya longgar' }) }));
+  assert.deepEqual(out.map((m) => [m.asset_no, m.keadaan_pinjam, m.catatan_pinjam]), [[a.asset_no, 'Baik', ''], [b.asset_no, 'Ada kerosakan sedikit', 'Klip buaya longgar']], 'kerosakan hanya pada aset berkenaan');
+  assert.deepEqual([out[0].tarikh_mula, out[0].tarikh_jangka_pulang, out[0].tempoh_hari, out[0].lewat], [myt(-2), myt(4), 6, false]);
+  const row = gas.spreadsheet.getSheetByName('Movements').rows()[0];
+  assert.deepEqual([row.tarikh_mula, row.tarikh_jangka_pulang], [myt(-2), myt(4)], 'disimpan dalam lajur baharu');
+  const c = await addAsset(gas, { serial_no: 'SN-C' });
+  const same = ok(await call(gas, U.ali, 'checkout', { ...P, tarikh_jangka_pulang: myt(0), items: [{ asset_no: c.asset_no, keadaan_pinjam: 'Baik' }] }));
+  assert.equal(same[0].tempoh_hari, 0, 'pulang hari yang sama dibenarkan');
+  const lk = ok(await call(gas, U.ali, 'listAssets', {})).lokasi_list;
+  assert.ok(lk.includes('HQ') && lk.includes('SITE CYBERJAYA'), 'senarai lokasi dari aset & pinjaman: ' + lk.join(','));
+  assert.equal(new Set(lk).size, lk.length, 'tiada pendua');
+});
+
+test('Pulang pukal: semua atau tiada, hanya peminjam, Rosak wajib catatan + gambar, satu emel admin', async () => {
+  const gas = setupAmsGas();
+  setCell(gas, 'Settings', 'key', 'admin_notify_emails', 'value', 'aset@example.test');
+  const a = await addAsset(gas);
+  const b = await addAsset(gas, { serial_no: 'SN-B' });
+  const P = { nama_projek: 'P', lokasi: 'Site', tarikh_mula: myt(-1), tarikh_jangka_pulang: myt(2) };
+  const [m1, m2] = ok(await call(gas, U.ali, 'checkout', { ...P, items: [{ asset_no: a.asset_no, keadaan_pinjam: 'Baik' }, { asset_no: b.asset_no, keadaan_pinjam: 'Baik' }] }));
+  const R = (over = {}) => ({ tarikh_pulang: myt(0), items: [{ movement_id: m1.movement_id, keadaan_pulang: 'Baik' }, { movement_id: m2.movement_id, keadaan_pulang: 'Rosak', catatan: 'Kabel putus', gambar: { data: PNG_B64 }, ...over }] });
+  assert.equal((await call(gas, U.abu, 'returnAssets', R())).status, 403, 'bukan peminjam');
+  assert.equal((await call(gas, U.ali, 'returnAssets', R({ gambar: undefined }))).status, 400, 'gambar wajib bila rosak');
+  assert.equal((await call(gas, U.ali, 'returnAssets', R({ catatan: '' }))).status, 400, 'catatan wajib bila rosak');
+  assert.equal((await call(gas, U.ali, 'returnAssets', { ...R(), tarikh_pulang: myt(-2) })).status, 400, 'sebelum tarikh pinjam');
+  assert.equal((await call(gas, U.ali, 'returnAssets', { ...R(), items: [R().items[0], R().items[0]] })).status, 400, 'berulang');
+  assert.equal(gas.spreadsheet.getSheetByName('Movements').rows().filter((x) => x.status === 'Menunggu pengesahan').length, 0, 'gagal = tiada yang disimpan');
+  gas.mails.length = 0;
+  const out = ok(await call(gas, U.ali, 'returnAssets', R()));
+  assert.deepEqual(out.map((m) => [m.status, m.keadaan_pulang]), [['Menunggu pengesahan', 'Baik'], ['Menunggu pengesahan', 'Rosak']]);
+  assert.equal(gas.mails.length, 1, 'satu emel untuk semua');
+  assert.match(gas.mails[0].subject, /2 aset dipulangkan/);
+  assert.deepEqual(ok(await call(gas, U.ali, 'listAssets', {})).aset.map((x) => x.status_pinjaman), ['Menunggu pengesahan', 'Menunggu pengesahan']);
+  assert.equal((await call(gas, U.ali, 'returnAssets', R())).status, 409, 'tak boleh pulang dua kali');
+  assert.equal(ok(await call(gas, U.ali, 'getFile', { jenis: 'pulang', movement_id: m2.movement_id })).mime, 'image/png');
+});
+
+test('Audit: gambar baharu jadi gambar aset; Hilang tanpa gambar kekalkan gambar; PDF ditolak', async () => {
+  const gas = setupAmsGas();
+  const a = await addAsset(gas, { gambar: { data: PNG_B64 } });
+  const before = gas.spreadsheet.getSheetByName('Assets').rows()[0].photo_file_id;
+  assert.ok(before);
+  assert.equal((await call(gas, U.aud, 'recordAudit', { asset_no: a.asset_no, keadaan: 'Baik', gambar: { data: PDF_B64 } })).status, 400, 'PDF bukan gambar');
+  ok(await call(gas, U.aud, 'recordAudit', { asset_no: a.asset_no, keadaan: 'Baik', gambar: { data: PNG_B64 } }));
+  const r1 = gas.spreadsheet.getSheetByName('Assets').rows()[0];
+  assert.notEqual(r1.photo_file_id, before, 'gambar aset diganti');
+  assert.equal(r1.photo_file_id, r1.audit_photo_file_id);
+  assert.equal(gas.drive.files.get(before).trashed, false, 'fail lama tak dipadam (bukti sejarah)');
+  ok(await call(gas, U.aud, 'recordAudit', { asset_no: a.asset_no, keadaan: 'Hilang', catatan: 'Tiada di stor sejak Oktober' }));
+  const r2 = gas.spreadsheet.getSheetByName('Assets').rows()[0];
+  assert.deepEqual([r2.audit_status, r2.photo_file_id, r2.audit_photo_file_id], ['Hilang', r1.photo_file_id, ''], 'Hilang: tiada gambar audit, gambar aset kekal');
 });

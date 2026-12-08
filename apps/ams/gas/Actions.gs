@@ -22,11 +22,12 @@ var ACTION_ROLES = {
   recordAudit:   ['admin', 'auditor'],
   checkout:      ['admin', 'auditor', 'staff'],
   returnAsset:   ['admin', 'auditor', 'staff'],
+  returnAssets:  ['admin', 'auditor', 'staff'],
   listMovements: ['admin', 'auditor', 'staff'],
   approveReturn: ['admin']
 };
 
-var LIMITS = { teks: 100, catatan: 500, sebab: 300, troli: 30, tempoh_max: 365 };
+var LIMITS = { teks: 100, catatan: 500, sebab: 300, troli: 30, tempoh_max: 365, mundur_hari: 30 };
 var NA_VALUES = ['', '-', 'N/A', 'NA', 'TIADA'];
 var MIN_DATE = '2000-01-01';
 
@@ -53,6 +54,7 @@ function routeAms_(req) {
     case 'recordAudit':   return recordAudit_(ss, user, p);
     case 'checkout':      return checkout_(ss, user, p);
     case 'returnAsset':   return returnAsset_(ss, user, p);
+    case 'returnAssets':  return returnAssets_(ss, user, p);
     case 'listMovements': return listMovements_(ss, user, p);
     case 'approveReturn': return approveReturn_(ss, user, p);
   }
@@ -111,6 +113,11 @@ function normLoc_(raw) {
     .replace(/\([^)]*\)/g, '')
     .replace(/\s*-\s*\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}\s*$/, '')
     .replace(/\s+/g, ' ').trim().toUpperCase();
+}
+
+function addDaysIso_(iso, n) {
+  var d = new Date(Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10))) + n * 864e5);
+  return d.toISOString().slice(0, 10);
 }
 
 function daysBetween_(fromIso, toIso) {
@@ -206,9 +213,9 @@ function ctx_(ss) {
 function movementPublic_(m, user) {
   var st = String(m.status);
   var mine = String(m.peminjam_email) === String(user.email);
-  var pinjam = isoStr_(m.tarikh_pinjam).slice(0, 10);
+  var pinjam = dateStr_(m.tarikh_mula) || isoStr_(m.tarikh_pinjam).slice(0, 10);
   var tempoh = Number(m.tempoh_hari) || 0;
-  var due = pinjam && tempoh ? Utilities.formatDate(new Date(Date.parse(pinjam + 'T00:00:00+08:00') + tempoh * 864e5), VP_TZ, 'yyyy-MM-dd') : '';
+  var due = dateStr_(m.tarikh_jangka_pulang) || (pinjam && tempoh ? addDaysIso_(pinjam, tempoh) : '');
   return {
     movement_id: String(m.movement_id),
     kumpulan: String(m.kumpulan || ''),
@@ -217,7 +224,8 @@ function movementPublic_(m, user) {
     nama_projek: textVal_(m.nama_projek),
     lokasi: textVal_(m.lokasi),
     tarikh_pinjam: isoStr_(m.tarikh_pinjam),
-    tempoh_hari: tempoh || null,
+    tarikh_mula: pinjam,
+    tempoh_hari: String(m.tempoh_hari) === '' ? null : tempoh,
     tarikh_jangka_pulang: due,
     lewat: st === 'Dipinjam' && due !== '' && due < todayIso_(),
     keadaan_pinjam: String(m.keadaan_pinjam || ''),
@@ -259,7 +267,12 @@ function listAssets_(ss, user) {
   var rows = readTable_(sheet_(ss, 'Assets')).rows.filter(function (r) { return !isDeleted_(r) && String(r.asset_no) !== ''; });
   var list = rows.map(function (r) { return assetPublic_(r, user, c); });
   list.sort(function (a, b) { return (parseInt(a.asset_no, 10) || 0) - (parseInt(b.asset_no, 10) || 0) || a.asset_no.localeCompare(b.asset_no); });
-  return { hari_ini: c.today, amaran_hari: c.warn, sekat_pinjam_luput: c.sekat, aset: list };
+  var seen = {}, lokasi = [];
+  var addLoc = function (v) { var s = normLoc_(textVal_(v)); if (!s || isNA_(s) || seen[s]) return; seen[s] = true; lokasi.push(s); };
+  rows.forEach(function (r) { addLoc(r.lokasi_asal); addLoc(r.lokasi_semasa); });
+  movementsRows_(ss).forEach(function (m) { addLoc(m.lokasi); addLoc(m.lokasi_akhir); });
+  lokasi.sort(function (a, b) { return a.localeCompare(b); });
+  return { hari_ini: c.today, amaran_hari: c.warn, sekat_pinjam_luput: c.sekat, aset: list, lokasi_list: lokasi };
 }
 
 /** Butiran: aset + sejarah kalibrasi (semua) + audit (admin/auditor) + pinjaman (admin/auditor semua; staf milik sendiri). */
@@ -458,15 +471,19 @@ function recalibrate_(ss, user, p) {
 // ---------------------------------------------------------------- S-42 audit bulanan (admin, auditor)
 
 /**
- * payload: { asset_no, keadaan: Baik|Rosak|Hilang, catatan? (WAJIB bila Rosak/Hilang), gambar?, lokasi_ditemui? }
- * Sistem lama: satu tekan "Baik"; Rosak/Hilang perlukan remark, gambar pilihan. Setiap audit disimpan dalam Audits
- * (sistem lama hanya timpa lajur MASTERLIST), dan Assets simpan audit terkini.
+ * payload: { asset_no, keadaan: Baik|Rosak|Hilang, catatan? (WAJIB bila Rosak/Hilang), gambar (WAJIB kecuali Hilang), lokasi_ditemui? }
+ * Arahan pemilik 08/12/2026: setiap audit wajib gambar terkini (Baik atau Rosak); Hilang tiada gambar.
+ * Gambar audit baharu menjadi gambar utama aset (ganti paparan gambar lama). Fail lama TIDAK dipadam dari Drive:
+ * ia bukti audit bulan sebelumnya (sejarah audit) dan mungkin fail sistem lama.
+ * Setiap audit disimpan dalam Audits (sistem lama hanya timpa lajur MASTERLIST), dan Assets simpan audit terkini.
  */
 function recordAudit_(ss, user, p) {
   var keadaan = pick_(p.keadaan, AUDIT_KEADAAN, 'Keadaan');
   var catatan = cleanNote_(p.catatan, 'Catatan', keadaan !== 'Baik');
   var lokasi = cleanText_(p.lokasi_ditemui, 'Lokasi ditemui', LIMITS.teks, false);
-  var gambar = optUpload_(p.gambar, 'Gambar audit');
+  if (keadaan !== 'Hilang' && !p.gambar) throw httpError_(400, 'Gambar audit wajib (kecuali aset Hilang)');
+  var gambar = keadaan === 'Hilang' ? null : parseUpload_(p.gambar, 'Gambar audit');
+  if (gambar && gambar.mime.indexOf('image/') !== 0) throw httpError_(400, 'Gambar audit mesti gambar (JPG, PNG, HEIC, WEBP)');
   var sh = sheet_(ss, 'Assets');
   mustAsset_(readTable_(sh), p.asset_no);
   var fileId = gambar ? storeFile_(gambar, 'AST-' + String(p.asset_no).trim(), 'audit') : '';
@@ -479,6 +496,7 @@ function recordAudit_(ss, user, p) {
     var r = mustAsset_(t, p.asset_no);
     var now = nowIso_();
     var fields = { last_audit_date: today, audit_status: keadaan, audit_remark: catatan, audit_photo_file_id: fileId, updated_at: now, updated_by: user.email };
+    if (fileId) fields.photo_file_id = fileId;   // gambar terkini aset = gambar audit terbaru
     updateRowObj_(sh, t.header, r._row, fields);
     var ash = sheet_(ss, 'Audits');
     var ah = ash.getRange(1, 1, 1, ash.getLastColumn()).getValues()[0].map(String);
@@ -497,21 +515,44 @@ function recordAudit_(ss, user, p) {
 // ---------------------------------------------------------------- S-43 mobiliti (pinjam, pulang, sahkan)
 
 /**
- * payload: { assets: [asset_no, ...], nama_projek, lokasi, tempoh_hari, keadaan_pinjam: Baik|Ada kerosakan sedikit, catatan? }
- * Sistem lama (troli mobiliti): beberapa aset sekali pinjam, nama peminjam dari login. Satu baris Movements setiap aset,
- * dikumpul dengan `kumpulan`. Semua aset mesti Tersedia (dan kalibrasi belum luput jika sekat_pinjam_luput).
+ * Troli pinjaman. Satu baris Movements setiap aset, dikumpul dengan `kumpulan`.
+ * payload (08/12/2026): { items: [{ asset_no, keadaan_pinjam: Baik|Ada kerosakan sedikit, catatan? }], nama_projek, lokasi,
+ *                         tarikh_mula, tarikh_jangka_pulang }   - keadaan & catatan SETIAP aset (bukan satu untuk semua)
+ * payload lama (masih diterima): { assets: [asset_no, ...], keadaan_pinjam, catatan?, tempoh_hari, nama_projek, lokasi }
+ * Semua aset mesti Tersedia (dan kalibrasi belum luput jika sekat_pinjam_luput). Identiti peminjam dari sesi.
  */
 function checkout_(ss, user, p) {
-  var list = Array.isArray(p.assets) ? p.assets.map(function (x) { return String(x).trim(); }).filter(String) : [];
-  if (!list.length) throw httpError_(400, 'Pilih sekurang-kurangnya satu aset');
-  if (list.length > LIMITS.troli) throw httpError_(400, 'Maksimum ' + LIMITS.troli + ' aset satu pinjaman');
-  if (list.some(function (x, i) { return list.indexOf(x) !== i; })) throw httpError_(400, 'Aset berulang dalam troli');
+  var items = Array.isArray(p.items)
+    ? p.items.map(function (it) { it = it || {}; return { no: String(it.asset_no === undefined || it.asset_no === null ? '' : it.asset_no).trim(), keadaan: it.keadaan_pinjam, catatan: it.catatan }; })
+    : (Array.isArray(p.assets) ? p.assets : []).map(function (x) { return { no: String(x).trim(), keadaan: p.keadaan_pinjam, catatan: p.catatan }; });
+  items = items.filter(function (it) { return it.no; });
+  if (!items.length) throw httpError_(400, 'Pilih sekurang-kurangnya satu aset');
+  if (items.length > LIMITS.troli) throw httpError_(400, 'Maksimum ' + LIMITS.troli + ' aset satu pinjaman');
+  var nos = items.map(function (it) { return it.no; });
+  if (nos.some(function (x, i) { return nos.indexOf(x) !== i; })) throw httpError_(400, 'Aset berulang dalam troli');
   var projek = cleanText_(p.nama_projek, 'Nama projek', LIMITS.teks, true);
   var lokasi = cleanText_(p.lokasi, 'Lokasi', LIMITS.teks, true);
-  var tempoh = Number(p.tempoh_hari);
-  if (!isFinite(tempoh) || Math.floor(tempoh) !== tempoh || tempoh < 1 || tempoh > LIMITS.tempoh_max) throw httpError_(400, 'Tempoh mesti 1 hingga ' + LIMITS.tempoh_max + ' hari');
-  var keadaan = pick_(p.keadaan_pinjam, KEADAAN_PINJAM, 'Keadaan semasa pinjam');
-  var catatan = cleanNote_(p.catatan, 'Catatan', keadaan !== 'Baik');
+  items.forEach(function (it) {
+    it.keadaan = pick_(it.keadaan, KEADAAN_PINJAM, 'Keadaan semasa pinjam');
+    it.catatan = cleanNote_(it.catatan, 'Catatan kerosakan aset ' + it.no, it.keadaan !== 'Baik');
+  });
+  var today = todayIso_();
+  var mula, jangka, tempoh;
+  if (p.tarikh_mula !== undefined || p.tarikh_jangka_pulang !== undefined) {
+    mula = cleanDate_(p.tarikh_mula, 'Tarikh pinjam', true);
+    jangka = cleanDate_(p.tarikh_jangka_pulang, 'Tarikh jangka pulang', true);
+    if (mula > today) throw httpError_(400, 'Tarikh pinjam tak boleh pada masa depan');
+    if (daysBetween_(mula, today) > LIMITS.mundur_hari) throw httpError_(400, 'Tarikh pinjam paling awal ' + LIMITS.mundur_hari + ' hari lalu');
+    if (jangka < mula) throw httpError_(400, 'Tarikh pulang mesti sama atau selepas tarikh pinjam');
+    if (jangka < today) throw httpError_(400, 'Tarikh jangka pulang tak boleh sebelum hari ini');
+    tempoh = daysBetween_(mula, jangka);
+    if (tempoh > LIMITS.tempoh_max) throw httpError_(400, 'Tempoh maksimum ' + LIMITS.tempoh_max + ' hari');
+  } else {
+    tempoh = Number(p.tempoh_hari);
+    if (!isFinite(tempoh) || Math.floor(tempoh) !== tempoh || tempoh < 1 || tempoh > LIMITS.tempoh_max) throw httpError_(400, 'Tempoh mesti 1 hingga ' + LIMITS.tempoh_max + ' hari');
+    mula = today;
+    jangka = addDaysIso_(today, tempoh);
+  }
   var c = ctx_(ss);
   var sh = sheet_(ss, 'Assets');
   var msh = sheet_(ss, 'Movements');
@@ -520,8 +561,8 @@ function checkout_(ss, user, p) {
   lock.waitLock(10000);
   try {
     var t = readTable_(sh);
-    var rows = list.map(function (no) {
-      var r = mustAsset_(t, no);
+    var rows = items.map(function (it) {
+      var r = mustAsset_(t, it.no);
       var label = r.asset_no + ' (' + textVal_(r.make) + ' ' + textVal_(r.model) + ')';
       if (statusPinjaman_(r) !== 'Tersedia') throw httpError_(409, label + ' sedang dipinjam');
       if (c.sekat && calibStatus_(r.calib_expiry, c.today, c.warn).status === 'Telah Luput') throw httpError_(409, label + ': kalibrasi dah luput, tak boleh dipinjam. Hubungi admin aset.');
@@ -530,12 +571,13 @@ function checkout_(ss, user, p) {
     var mh = msh.getRange(1, 1, 1, msh.getLastColumn()).getValues()[0].map(String);
     var now = nowIso_();
     var kumpulan = '';
-    rows.forEach(function (r) {
+    rows.forEach(function (r, i) {
       var id = nextId_(ss, 'MOV', 5);
       if (!kumpulan) kumpulan = id;
       var m = {
         movement_id: id, kumpulan: kumpulan, asset_no: String(r.asset_no), peminjam_email: user.email, peminjam_nama: String(user.nama || ''),
-        nama_projek: projek, lokasi: lokasi, tarikh_pinjam: now, tempoh_hari: tempoh, keadaan_pinjam: keadaan, catatan_pinjam: catatan,
+        nama_projek: projek, lokasi: lokasi, tarikh_pinjam: now, tempoh_hari: tempoh, tarikh_mula: mula, tarikh_jangka_pulang: jangka,
+        keadaan_pinjam: items[i].keadaan, catatan_pinjam: items[i].catatan,
         status: 'Dipinjam', created_at: now, created_by: user.email, updated_at: now, updated_by: user.email, deleted: 'FALSE', deleted_reason: ''
       };
       appendObj_(msh, mh, m);
@@ -545,7 +587,8 @@ function checkout_(ss, user, p) {
   } finally {
     lock.releaseLock();
   }
-  audit_(user.email, 'CHECKOUT', out.map(function (m) { return m.asset_no; }).join(','), projek + ' @ ' + lokasi + ', ' + tempoh + ' hari');
+  var rosak = items.filter(function (it) { return it.keadaan !== 'Baik'; }).map(function (it) { return it.no; });
+  audit_(user.email, 'CHECKOUT', nos.join(','), projek + ' @ ' + lokasi + ', ' + mula + ' hingga ' + jangka + (rosak.length ? '; ada kerosakan: ' + rosak.join(',') : ''));
   return out.map(function (m) { return movementPublic_(m, user); });
 }
 
@@ -557,50 +600,77 @@ function findMovement_(rows, p) {
   return m;
 }
 
-/**
- * payload: { movement_id, tarikh_pulang, keadaan_pulang: Baik|Rosak, catatan? , gambar? }
- * Sistem lama (return): Rosak -> catatan DAN gambar wajib. Hanya PEMINJAM sendiri. Status -> Menunggu pengesahan.
- */
+/** Satu pemulangan (skrin lama / API lama). Sama seperti returnAssets_ dengan satu item. */
 function returnAsset_(ss, user, p) {
-  var keadaan = pick_(p.keadaan_pulang, KEADAAN_PULANG, 'Keadaan semasa pulang');
-  var catatan = cleanNote_(p.catatan, 'Catatan', keadaan === 'Rosak');
+  return returnAssets_(ss, user, { tarikh_pulang: p.tarikh_pulang, items: [{ movement_id: p.movement_id, keadaan_pulang: p.keadaan_pulang, catatan: p.catatan, gambar: p.gambar }] })[0];
+}
+
+/**
+ * Pulang PUKAL (arahan pemilik 08/12/2026). payload: { tarikh_pulang, items: [{ movement_id, keadaan_pulang: Baik|Rosak, catatan?, gambar? }] }
+ * Sistem lama (return): Rosak -> catatan DAN gambar wajib. Hanya PEMINJAM sendiri. Status -> Menunggu pengesahan.
+ * Semua atau tiada: satu item gagal semakan = tiada yang disimpan. Satu emel kepada admin untuk semua item.
+ */
+function returnAssets_(ss, user, p) {
+  var raw = Array.isArray(p.items) ? p.items : [];
+  if (!raw.length) throw httpError_(400, 'Pilih sekurang-kurangnya satu pinjaman');
+  if (raw.length > LIMITS.troli) throw httpError_(400, 'Maksimum ' + LIMITS.troli + ' aset satu pemulangan');
   var tarikh = cleanDate_(p.tarikh_pulang, 'Tarikh pulang', true);
   if (tarikh > todayIso_()) throw httpError_(400, 'Tarikh pulang tak boleh pada masa depan');
-  if (keadaan === 'Rosak' && !p.gambar) throw httpError_(400, 'Gambar bukti wajib bila aset rosak / hilang komponen');
-  var gambar = optUpload_(p.gambar, 'Gambar bukti');
   var msh = sheet_(ss, 'Movements');
-  var pre = findMovement_(readTable_(msh).rows, p);
-  if (String(pre.peminjam_email) !== String(user.email)) {
-    audit_(user.email, 'FORBIDDEN', 'returnAsset', String(pre.movement_id));
-    throw httpError_(403, 'Hanya peminjam boleh memulangkan aset ini');
-  }
-  if (String(pre.status) !== 'Dipinjam') throw httpError_(409, 'Pinjaman ini bukan berstatus Dipinjam');
-  if (tarikh < isoStr_(pre.tarikh_pinjam).slice(0, 10)) throw httpError_(400, 'Tarikh pulang tak boleh sebelum tarikh pinjam');
-  var fileId = gambar ? storeFile_(gambar, String(pre.movement_id), 'pulang') : '';
-  var saved;
-  var lock = LockService.getScriptLock();
-  lock.waitLock(10000);
+  var rows0 = readTable_(msh).rows;
+  var seen = {};
+  var items = raw.map(function (it) {
+    it = it || {};
+    var keadaan = pick_(it.keadaan_pulang, KEADAAN_PULANG, 'Keadaan semasa pulang');
+    var catatan = cleanNote_(it.catatan, 'Catatan', keadaan === 'Rosak');
+    if (keadaan === 'Rosak' && !it.gambar) throw httpError_(400, 'Gambar bukti wajib bila aset rosak / hilang komponen');
+    var gambar = optUpload_(it.gambar, 'Gambar bukti');
+    var pre = findMovement_(rows0, it);
+    var id = String(pre.movement_id);
+    if (seen[id]) throw httpError_(400, 'Pinjaman berulang dalam senarai');
+    seen[id] = true;
+    if (String(pre.peminjam_email) !== String(user.email)) {
+      audit_(user.email, 'FORBIDDEN', 'returnAsset', id);
+      throw httpError_(403, 'Hanya peminjam boleh memulangkan aset ini');
+    }
+    if (String(pre.status) !== 'Dipinjam') throw httpError_(409, 'Pinjaman ' + pre.asset_no + ' bukan berstatus Dipinjam');
+    var start = dateStr_(pre.tarikh_mula) || isoStr_(pre.tarikh_pinjam).slice(0, 10);
+    if (start && tarikh < start) throw httpError_(400, 'Tarikh pulang tak boleh sebelum tarikh pinjam');
+    return { id: id, keadaan: keadaan, catatan: catatan, gambar: gambar, fileId: '' };
+  });
+  var saved = [];
   try {
-    var mt = readTable_(msh);
-    var m = findMovement_(mt.rows, p);
-    if (String(m.peminjam_email) !== String(user.email) || String(m.status) !== 'Dipinjam') throw httpError_(409, 'Rekod telah berubah. Muat semula halaman.');
-    var now = nowIso_();
-    var fields = { tarikh_pulang: tarikh, keadaan_pulang: keadaan, catatan_pulang: catatan, return_photo_file_id: fileId, status: 'Menunggu pengesahan', updated_at: now, updated_by: user.email };
-    updateRowObj_(msh, mt.header, m._row, fields);
-    var ash = sheet_(ss, 'Assets');
-    var at = readTable_(ash);
-    var a = findAsset_(at, m.asset_no);
-    if (a) updateRowObj_(ash, at.header, a._row, { status_pinjaman: 'Menunggu pengesahan', updated_at: now, updated_by: user.email });
-    saved = Object.assign({}, m, fields);
+    items.forEach(function (it) { if (it.gambar) it.fileId = storeFile_(it.gambar, it.id, 'pulang'); });
+    var lock = LockService.getScriptLock();
+    lock.waitLock(10000);
+    try {
+      var mt = readTable_(msh);
+      var ash = sheet_(ss, 'Assets');
+      var at = readTable_(ash);
+      var now = nowIso_();
+      var cur = items.map(function (it) {
+        var m = findMovement_(mt.rows, { movement_id: it.id });
+        if (String(m.peminjam_email) !== String(user.email) || String(m.status) !== 'Dipinjam') throw httpError_(409, 'Rekod telah berubah. Muat semula halaman.');
+        return m;
+      });
+      cur.forEach(function (m, i) {
+        var it = items[i];
+        var fields = { tarikh_pulang: tarikh, keadaan_pulang: it.keadaan, catatan_pulang: it.catatan, return_photo_file_id: it.fileId, status: 'Menunggu pengesahan', updated_at: now, updated_by: user.email };
+        updateRowObj_(msh, mt.header, m._row, fields);
+        var a = findAsset_(at, m.asset_no);
+        if (a) updateRowObj_(ash, at.header, a._row, { status_pinjaman: 'Menunggu pengesahan', updated_at: now, updated_by: user.email });
+        saved.push(Object.assign({}, m, fields));
+      });
+    } finally {
+      lock.releaseLock();
+    }
   } catch (e) {
-    trashFile_(fileId);
+    items.forEach(function (it) { trashFile_(it.fileId); });
     throw e;
-  } finally {
-    lock.releaseLock();
   }
-  audit_(user.email, 'RETURN_ASSET', String(saved.asset_no), saved.movement_id + '; ' + keadaan);
+  saved.forEach(function (m) { audit_(user.email, 'RETURN_ASSET', String(m.asset_no), m.movement_id + '; ' + m.keadaan_pulang); });
   notifyAdminsReturn_(ss, saved);
-  return movementPublic_(saved, user);
+  return saved.map(function (m) { return movementPublic_(m, user); });
 }
 
 /**

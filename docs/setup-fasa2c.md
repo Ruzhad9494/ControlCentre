@@ -149,3 +149,38 @@ Padam aset/pinjaman ujian dari Sheet (atau tanda `deleted` = TRUE) sebelum go-li
 | "Fail tidak dapat dibuka" untuk sijil lama | Akaun Apps Script tiada akses ke fail Drive lama |
 | "Konfigurasi modul tidak sepadan (secret)" | `MODULE_SECRET_AMS` tak sama tepat dengan `MODULE_SECRET` |
 | Emel tak sampai | `admin_notify_emails` kosong dalam Settings; semak folder Spam |
+
+## Kemas kini 08/12/2026: rupa baharu AMS
+
+Arahan pemilik (review AMS). Bahagian web naik sendiri melalui Cloudflare; Apps Script perlu dikemas kini manual.
+
+**Apps Script `VP-ams`:** paste semula dari GitHub folder `apps/ams/gas/` fail **`Actions`**, **`Notify`**, **`Schema`**, **`Setup`** (ganti seluruh isi), Ctrl+S, kemudian:
+
+1. Run **`setupSystem`**. Log mesti ada `Movements +tarikh_mula,tarikh_jangka_pulang` (dua lajur baharu di hujung tab Movements).
+2. Deploy > Manage deployments > Edit > Version: **New version** > Deploy.
+
+**Apa yang berubah**
+
+| Bahagian | Baharu |
+|---|---|
+| Papan pemuka | KPI berwarna, donut status kalibrasi & pinjaman (klik legenda = senarai ditapis), ringkasan audit, Tindakan segera 10 sehalaman, aset ikut lokasi, butang Segar semula |
+| Aset | Klik mana-mana bahagian kad: popup bergambar (No., S/N, kategori, status, luput, lokasi, pemegang, audit). Butiran aset: gambar di kanan. 20 kad sehalaman. Eksport **PDF** dan **Excel** (CSV dibuang) |
+| Sijil | Lihat sijil: PDF dipapar terus dalam popup (semua halaman, zoom), butang Muat turun serta-merta |
+| Mobiliti | Grid kad bertanda (tick), 20 sehalaman, Info = popup bergambar. Tanda tidak lagi lompat ke atas |
+| Troli | Tarikh pinjam & tarikh jangka pulang (kalendar). "Semua baik", atau tanda "Ada kerosakan" pada aset rosak sahaja (catatan wajib untuk aset itu). Lokasi: pilih dari senarai sedia ada atau "Lokasi lain" |
+| Pulang | Pilih beberapa aset, pulang sekali (satu emel kepada admin). Rosak: catatan + gambar untuk aset itu sahaja |
+| Sahkan pemulangan | Lokasi simpanan: pilih dari senarai atau tambah baharu |
+| Audit | **Gambar wajib** untuk Baik dan Rosak (butang Baik terus buka kamera). Hilang: catatan sahaja. Gambar audit terbaru menjadi gambar aset (gambar lama kekal dalam Drive sebagai bukti) |
+| Kelajuan | Data aset disimpan sementara 60 saat: tukar tab tak tunggu server |
+
+**Ujian ringkas selepas kemas kini**
+
+| # | Langkah | Jangka |
+|---|---|---|
+| 1 | Papan pemuka | 4 KPI, 2 donut, Tindakan segera |
+| 2 | Aset > klik kad > Lihat sijil | Sijil terus dipapar, Muat turun berfungsi |
+| 3 | Aset > PDF dan Excel | Dua fail dimuat turun |
+| 4 | Mobiliti > tanda 2 aset jauh di bawah | Skrin tak lompat; Troli (2) |
+| 5 | Troli > satu aset "Ada kerosakan" tanpa catatan | Ditegur; dengan catatan berjaya |
+| 6 | Pinjaman saya > Pilih semua > Pulangkan dipilih | Semua Menunggu pengesahan, satu emel admin |
+| 7 | Audit > Baik | Kamera dibuka; selepas gambar, aset pindah ke Selesai |

@@ -27,13 +27,19 @@ function assetLabel_(a) {
   return a ? textVal_(a.make) + ' ' + textVal_(a.model) + ' (SN ' + textVal_(a.serial_no) + ')' : '';
 }
 
-function notifyAdminsReturn_(ss, m) {
+/** Satu emel untuk satu atau beberapa pemulangan (pulang pukal). */
+function notifyAdminsReturn_(ss, list) {
+  list = Array.isArray(list) ? list : [list];
+  if (!list.length) return;
   var s = settingsMap_(ss);
-  var a = findAsset_(readTable_(sheet_(ss, 'Assets')), m.asset_no);
-  mail_(s.admin_notify_emails,
-    '[Voltake AMS] Pemulangan aset ' + m.asset_no + ' menunggu pengesahan',
-    textVal_(m.peminjam_nama) + ' memulangkan aset ' + m.asset_no + ' ' + assetLabel_(a) + '. Keadaan: ' + m.keadaan_pulang + '.\n\nSemak fizikal dan sahkan di: ' +
-    portalLink_(s, '#/mobiliti/sahkan') + MAIL_FOOT);
+  var at = readTable_(sheet_(ss, 'Assets'));
+  var lines = list.map(function (m) { return '- ' + m.asset_no + ' ' + assetLabel_(findAsset_(at, m.asset_no)) + ': ' + m.keadaan_pulang; });
+  var subject = list.length === 1
+    ? '[Voltake AMS] Pemulangan aset ' + list[0].asset_no + ' menunggu pengesahan'
+    : '[Voltake AMS] ' + list.length + ' aset dipulangkan, menunggu pengesahan';
+  mail_(s.admin_notify_emails, subject,
+    textVal_(list[0].peminjam_nama) + ' memulangkan ' + (list.length === 1 ? 'aset' : list.length + ' aset') + ':\n' + lines.join('\n') +
+    '\n\nSemak fizikal dan sahkan di: ' + portalLink_(s, '#/mobiliti/sahkan') + MAIL_FOOT);
 }
 
 /**
