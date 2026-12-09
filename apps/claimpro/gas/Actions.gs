@@ -33,12 +33,15 @@ var ACTION_ROLES = {
   decideClaim:     ['admin', 'ketua'],
   recordPayment:   ['admin', 'ketua'],
   listToPay:       ['admin', 'ketua'],
-  claimReport:     ['admin', 'ketua']
+  claimReport:     ['admin', 'ketua'],
+  listMealSessions: ['admin', 'ketua'],
+  saveMealSession:  ['admin', 'ketua']
 };
 
 // Had input ikut sistem ClaimPro lama: MAX_CLAIM_AMOUNT 50000, pax 1-100 (validateClaimRules)
-var LIMITS = { keterangan: 500, sebab: 300, amaun: 50000, pax: 100, jenis_min: 2, jenis_max: 40, laporan_baris: 2000, bayar_kelompok: 50 };
-var SESI_MAKAN = ['siang', 'malam', 'siang+malam'];
+var LIMITS = { keterangan: 500, sebab: 300, amaun: 50000, pax: 100, jenis_min: 2, jenis_max: 40, laporan_baris: 2000, bayar_kelompok: 50,
+  sesi_min: 2, sesi_max: 30, kadar_sesi: 1000, sesi_bil: 20 };
+// Label sesi makan versi lama (sebelum tab MealSessions); hanya untuk paparan jika tab belum wujud
 var SESI_LABEL = { siang: 'Siang', malam: 'Malam', 'siang+malam': 'Siang + Malam' };
 // Status yang dikira dalam had tahunan (Draf dan Ditolak tidak dikira)
 var COUNTED_STATUS = ['Dihantar', 'Lulus', 'Dibayar'];
@@ -58,6 +61,8 @@ function routeClaimPro_(req) {
   var ss = SpreadsheetApp.openById(prop_('SPREADSHEET_ID'));
   var p = req.payload || {};
   CP_AUTO_DAYS = autoSahDays_(ss);
+  CP_SS = ss;
+  CP_SESI = null;
   switch (req.action) {
     case 'listClaimTypes':  return listClaimTypes_(ss, user, p);
     case 'saveClaimType':   return saveClaimType_(ss, user, p);
@@ -72,6 +77,8 @@ function routeClaimPro_(req) {
     case 'recordPayment':   return recordPayment_(ss, user, p);
     case 'listToPay':       return listToPay_(ss, user, p);
     case 'claimReport':     return claimReport_(ss, user, p);
+    case 'listMealSessions': return listMealSessions_(ss, user);
+    case 'saveMealSession':  return saveMealSession_(ss, user, p);
   }
   throw httpError_(400, 'Action tidak dikenali');
 }
@@ -133,16 +140,94 @@ function readTypes_(ss) {
   });
 }
 
-/** Kadar makan setiap pax (tab Settings). Nilai lalai = sistem lama (MEAL_RATE_SIANG/MALAM/BOTH). */
-function mealRates_(ss) {
-  var s = settingsMap_(ss);
-  var pick = function (k, d) { var x = Number(s[k]); return s[k] !== undefined && s[k] !== '' && isFinite(x) && x > 0 ? x : d; };
-  return { siang: pick('kadar_makan_siang', 10), malam: pick('kadar_makan_malam', 15), kedua: pick('kadar_makan_kedua', 25) };
+// ---------------------------------------------------------------- sesi makan (tab MealSessions, 09/12/2026)
+
+// Cache setiap permintaan (diset dalam routeClaimPro_). Kerja berjadual (Notify.gs) tiada CP_SS: label guna SESI_LABEL.
+var CP_SS = null;
+var CP_SESI = null;
+
+/**
+ * Semua sesi makan (termasuk tak aktif), ikut susunan. Jika tab MealSessions belum dicipta (setupSystem belum
+ * dijalankan selepas kemas kini), guna kadar lama dari Settings supaya borang tak rosak.
+ */
+function readMealSessions_(ss) {
+  var sh = ss.getSheetByName('MealSessions');
+  if (!sh) {
+    var s = settingsMap_(ss);
+    var pick = function (k, d) { var x = Number(s[k]); return s[k] !== undefined && s[k] !== '' && isFinite(x) && x > 0 ? x : d; };
+    return [
+      { kod: 'siang', label: 'Siang', kadar_rm: pick('kadar_makan_siang', 10), aktif: true, susunan: 1 },
+      { kod: 'malam', label: 'Malam', kadar_rm: pick('kadar_makan_malam', 15), aktif: true, susunan: 2 },
+      { kod: 'siang+malam', label: 'Siang + Malam', kadar_rm: pick('kadar_makan_kedua', 25), aktif: true, susunan: 3 }
+    ];
+  }
+  return readTable_(sh).rows.filter(function (r) { return !isDeleted_(r) && String(r.kod).trim(); }).map(function (r) {
+    return {
+      kod: String(r.kod).trim(), label: textVal_(r.label).trim() || String(r.kod).trim(),
+      kadar_rm: numOrNull_(r.kadar_rm) || 0, aktif: truthy_(r.aktif), susunan: Number(r.susunan) || 0, _row: r._row
+    };
+  }).sort(function (a, b) { return a.susunan - b.susunan || a.label.localeCompare(b.label); });
 }
 
-function mealCap_(rates, sesi, pax) {
-  var r = sesi === 'siang+malam' ? rates.kedua : sesi === 'malam' ? rates.malam : sesi === 'siang' ? rates.siang : 0;
-  return round2_(r * pax);
+function mealSessionsCached_() {
+  if (!CP_SESI) CP_SESI = CP_SS ? readMealSessions_(CP_SS) : [];
+  return CP_SESI;
+}
+
+function sesiPublic_(m) { return { kod: m.kod, label: m.label, kadar_rm: m.kadar_rm, aktif: m.aktif }; }
+
+function sesiLabel_(kod) {
+  if (!kod) return '';
+  var m = mealSessionsCached_().filter(function (x) { return x.kod === kod; })[0];
+  return m ? m.label : (SESI_LABEL[kod] || kod);
+}
+
+function listMealSessions_(ss, user) {
+  requireAdmin_(user, 'listMealSessions');
+  return readMealSessions_(ss).map(sesiPublic_);
+}
+
+/**
+ * payload: { kod?, label, kadar_rm, aktif }. Tanpa kod = sesi baharu (kod dijana dari label, kekal selamanya).
+ * Sesi tak dipadam: nyahaktif supaya tuntutan lama masih berlabel. Kadar baharu hanya untuk tuntutan yang disimpan selepas ini.
+ */
+function saveMealSession_(ss, user, p) {
+  requireAdmin_(user, 'saveMealSession');
+  var label = String(p.label || '').replace(/\s+/g, ' ').trim();
+  if (label.length < LIMITS.sesi_min || label.length > LIMITS.sesi_max) throw httpError_(400, 'Nama sesi mesti ' + LIMITS.sesi_min + '-' + LIMITS.sesi_max + ' aksara');
+  var kadar = money_(p.kadar_rm, 'Kadar setiap pax', LIMITS.kadar_sesi);
+  var aktif = p.aktif !== false;
+  var kod = String(p.kod || '').trim();
+  var sh = ss.getSheetByName('MealSessions');
+  if (!sh) throw httpError_(503, 'Sheet ClaimPro belum dikemas kini (tab MealSessions). Minta IT jalankan setupSystem().');
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var t = readTable_(sh);
+    var rows = t.rows.filter(function (r) { return !isDeleted_(r) && String(r.kod).trim(); });
+    var row = kod ? rows.filter(function (r) { return String(r.kod).trim() === kod; })[0] : null;
+    if (kod && !row) throw httpError_(404, 'Sesi makan tidak dijumpai');
+    var clash = rows.filter(function (r) { return r !== row && textVal_(r.label).trim().toLowerCase() === label.toLowerCase(); })[0];
+    if (clash) throw httpError_(409, 'Sesi "' + label + '" sudah wujud');
+    var fields = { label: label, kadar_rm: kadar, aktif: aktif ? 'TRUE' : 'FALSE', updated_at: nowIso_(), updated_by: user.email };
+    var before = row ? textVal_(row.label) + ' RM' + row.kadar_rm + ' aktif=' + row.aktif + ' -> ' : '';
+    if (row) {
+      updateRowObj_(sh, t.header, row._row, fields);
+    } else {
+      if (rows.length >= LIMITS.sesi_bil) throw httpError_(400, 'Maksimum ' + LIMITS.sesi_bil + ' sesi makan');
+      var base = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'sesi';
+      kod = base;
+      var all = t.rows.map(function (r) { return String(r.kod).trim(); });
+      for (var n = 2; all.indexOf(kod) >= 0; n++) kod = base + '-' + n;
+      var susunan = rows.reduce(function (mx, r) { return Math.max(mx, Number(r.susunan) || 0); }, 0) + 1;
+      appendObj_(sh, t.header, Object.assign({ kod: kod, susunan: susunan, created_at: nowIso_(), created_by: user.email, deleted: 'FALSE', deleted_reason: '' }, fields));
+    }
+    audit_(user.email, row ? 'UPDATE_MEAL_SESSION' : 'CREATE_MEAL_SESSION', kod, before + label + ' RM' + kadar + ' aktif=' + fields.aktif);
+  } finally {
+    lock.releaseLock();
+  }
+  CP_SESI = null;
+  return readMealSessions_(ss).map(sesiPublic_);
 }
 
 /** Jumlah tuntutan staf bagi jenis & tahun (tarikh perbelanjaan) yang dah dihantar/lulus/dibayar. */
@@ -262,6 +347,7 @@ function claimPublic_(r, user) {
     bil_resit: fileIds_(r.receipt_file_id).length,
     ada_resit: fileIds_(r.receipt_file_id).length > 0,
     sesi_makan: String(r.sesi_makan || ''),
+    sesi_label: sesiLabel_(String(r.sesi_makan || '')),
     separa: r.paid_amount_rm !== '' && r.paid_amount_rm !== null && r.paid_amount_rm !== undefined && Number(r.paid_amount_rm) < round2_(r.amaun_rm) - 0.001,
     ada_bukti: String(r.received_proof_file_id || '') !== '',
     ada_bukti_bayar: String(r.paid_proof_file_id || '') !== '',
@@ -294,14 +380,15 @@ function typePublic_(t) {
 
 /**
  * payload: { tahun? } (lalai tahun semasa). Untuk jenis dengan had tahunan: digunakan_rm & baki_rm pemanggil
- * (sistem lama papar baki perubatan). Untuk jenis sesi makan: kadar_makan.
+ * (sistem lama papar baki perubatan). Untuk jenis sesi makan: sesi_makan = [{kod, label, kadar_rm, aktif}]
+ * (termasuk sesi tak aktif supaya borang boleh papar sesi tuntutan lama; staf hanya boleh pilih yang aktif).
  */
 function listClaimTypes_(ss, user, p) {
   var all = readTypes_(ss);
   var list = hasAdmin_(user) ? all : all.filter(function (t) { return t.aktif; });
   var year = /^\d{4}$/.test(String((p && p.tahun) || '')) ? String(p.tahun) : todayIso_().slice(0, 4);
   var rows = list.some(function (t) { return t.had_tahunan_rm !== null; }) ? readTable_(sheet_(ss, 'Claims')).rows : [];
-  var rates = list.some(function (t) { return t.guna_sesi_makan; }) ? mealRates_(ss) : null;
+  var sessions = list.some(function (t) { return t.guna_sesi_makan; }) ? readMealSessions_(ss).map(sesiPublic_) : null;
   return list.map(function (t) {
     var o = typePublic_(t);
     if (t.had_tahunan_rm !== null) {
@@ -310,7 +397,7 @@ function listClaimTypes_(ss, user, p) {
       o.digunakan_rm = used;
       o.baki_rm = round2_(Math.max(0, t.had_tahunan_rm - used));
     }
-    if (t.guna_sesi_makan) o.kadar_makan = rates;
+    if (t.guna_sesi_makan) o.sesi_makan = sessions;
     return o;
   });
 }
@@ -381,7 +468,7 @@ function getClaim_(ss, user, p) {
 }
 
 /** Validasi ikut sistem lama (validateClaimRules) + had jenis. Had tahunan disemak dalam kunci (checkAnnual_). */
-function cleanClaim_(p, types, rates, currentJenis) {
+function cleanClaim_(p, types, sessions, currentJenis, currentSesi) {
   var jenis = String(p.jenis || '').trim();
   // Jenis tak aktif masih dibenarkan jika tuntutan memang jenis itu (ubah tuntutan lama)
   var type = types.filter(function (t) { return t.jenis === jenis && (t.aktif || t.jenis === currentJenis); })[0];
@@ -401,10 +488,15 @@ function cleanClaim_(p, types, rates, currentJenis) {
   if (type.had_rm !== null && amaun > type.had_rm) throw httpError_(400, 'Amaun melebihi had jenis "' + type.jenis + '" (RM ' + type.had_rm.toFixed(2) + ')');
   var sesi = '';
   if (type.guna_sesi_makan) {
-    sesi = String(p.sesi_makan || '');
-    if (SESI_MAKAN.indexOf(sesi) < 0) throw httpError_(400, 'Sila pilih sesi makan (Siang / Malam)');
-    var cap = mealCap_(rates, sesi, pax);
-    if (amaun > cap + 0.001) throw httpError_(400, 'Melebihi had makan RM ' + cap.toFixed(2) + ' (' + SESI_LABEL[sesi] + ', ' + pax + ' pax)');
+    sesi = String(p.sesi_makan || '').trim();
+    // Sesi tak aktif masih dibenarkan jika tuntutan memang sesi itu (ubah tuntutan lama)
+    var ms = sessions.filter(function (m) { return m.kod === sesi && (m.aktif || m.kod === currentSesi); })[0];
+    if (!ms) {
+      var names = sessions.filter(function (m) { return m.aktif; }).map(function (m) { return m.label; });
+      throw httpError_(400, names.length ? 'Sila pilih sesi makan (' + names.join(' / ') + ')' : 'Tiada sesi makan aktif. Hubungi Admin HR.');
+    }
+    var cap = round2_(ms.kadar_rm * pax);
+    if (amaun > cap + 0.001) throw httpError_(400, 'Melebihi had makan RM ' + cap.toFixed(2) + ' (' + ms.label + ', ' + pax + ' pax)');
   }
   return { type: type, jenis: jenis, tarikh: tarikh, keterangan: keterangan, amaun_rm: amaun, pax: pax, sesi_makan: sesi };
 }
@@ -436,7 +528,7 @@ function saveClaim_(ss, user, p) {
       throw httpError_(403, 'Tiada kebenaran');
     }
   }
-  var c = cleanClaim_(p, readTypes_(ss), mealRates_(ss), pre ? textVal_(pre.jenis) : '');
+  var c = cleanClaim_(p, readTypes_(ss), readMealSessions_(ss), pre ? textVal_(pre.jenis) : '', pre ? String(pre.sesi_makan || '') : '');
   var sebab = mode === 'admin' ? cleanReason_(p.sebab_ubah, 'Sebab perubahan') : '';
   var nextStatus = function (cur) {
     if (mode === 'admin') return String(cur.status);

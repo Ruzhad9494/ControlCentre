@@ -26,7 +26,7 @@ Sumber: `voltake-energy/claimpro` (`Appscript/Code.gs`, `index.html`), dibaca 20
 |---|---|
 | 6 jenis: Perjalanan, Makan & Minum, Keraian, Penginapan, Perubatan, Lain-lain | Seed `ClaimTypes` sama nama & susunan. Admin boleh ubah di portal |
 | Had perubatan **RM350 setahun** setiap staf (ikut tahun tarikh) | `ClaimTypes.had_tahunan_rm` = 350 untuk Perubatan. Baki dipapar kepada staf |
-| Makan & Minum: pilih sesi Siang / Malam; had **RM10 / RM15 / RM25** (kedua-dua) x pax | `ClaimTypes.guna_sesi_makan`; kadar dalam tab `Settings` (`kadar_makan_*`) |
+| Makan & Minum: pilih sesi Siang / Malam; had **RM10 / RM15 / RM25** (kedua-dua) x pax | `ClaimTypes.guna_sesi_makan`; sesi & kadar dalam tab `MealSessions`, diurus di portal. Sejak 09/12/2026 hanya **Malam RM15** aktif (keputusan pemilik) |
 | Pax wajib, nombor bulat 1-100 | Sama |
 | Jumlah maksimum RM50,000 | Sama |
 | Sekurang-kurangnya satu resit semasa hantar | Sama (boleh dimatikan per jenis oleh admin) |

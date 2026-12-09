@@ -35,9 +35,11 @@ async function submitted(gas, user = U.ali, over = {}) {
   return ok(await call(gas, user, 'saveClaim', { ...FORM, ...over, hantar: true })).claim_id;
 }
 
-test('setupSystem: 6 tab, ClaimTypes & Settings di-seed, folder Drive, 3 trigger tanpa pendua', () => {
+test('setupSystem: 7 tab, ClaimTypes, Settings & MealSessions di-seed, folder Drive, 3 trigger tanpa pendua', () => {
   const gas = setupClaimProGas();
-  assert.deepEqual([...gas.spreadsheet.sheets.keys()].sort(), ['Approvals', 'AuditLog', 'ClaimTypes', 'Claims', 'Settings', '_Counters']);
+  assert.deepEqual([...gas.spreadsheet.sheets.keys()].sort(), ['Approvals', 'AuditLog', 'ClaimTypes', 'Claims', 'MealSessions', 'Settings', '_Counters']);
+  assert.deepEqual(gas.spreadsheet.getSheetByName('MealSessions').rows().map((r) => [r.kod, Number(r.kadar_rm), String(r.aktif)]),
+    [['siang', 10, 'FALSE'], ['malam', 15, 'TRUE'], ['siang+malam', 25, 'FALSE']]);
   assert.deepEqual(gas.spreadsheet.getSheetByName('ClaimTypes').rows().map((r) => r.jenis), ['Perjalanan', 'Makan & Minum', 'Keraian', 'Penginapan', 'Perubatan', 'Lain-lain']);
   gas.ctx.setupSystem();
   gas.ctx.setupSystem();
@@ -588,25 +590,55 @@ const setSetting = (gas, key, value) => {
   sh.data.forEach((r, i) => { if (i > 0 && r[0] === key) r[h.indexOf('value')] = value; });
 };
 
-test('Lama: Makan & Minum wajib pilih sesi; had = kadar sesi x pax (RM10 siang, RM15 malam, RM25 kedua)', async () => {
+test('Sesi makan (09/12/2026): hanya Malam RM15 aktif; had = kadar x pax; sesi tak aktif ditolak', async () => {
   const gas = setupClaimProGas();
   const M = { ...FORM, jenis: 'Makan & Minum', pax: 2, hantar: true, get resit() { return { data: png() }; } };
   let r = await call(gas, U.ali, 'saveClaim', { ...M, amaun_rm: 10 });
   assert.equal(r.status, 400);
-  assert.match(r.error, /sesi makan/);
-  assert.equal(ok(await call(gas, U.ali, 'saveClaim', { ...M, sesi_makan: 'siang', amaun_rm: 20 })).sesi_makan, 'siang');
-  r = await call(gas, U.ali, 'saveClaim', { ...M, sesi_makan: 'siang', amaun_rm: 20.01 });
+  assert.match(r.error, /Sila pilih sesi makan \(Malam\)/);
+  const c = ok(await call(gas, U.ali, 'saveClaim', { ...M, sesi_makan: 'malam', amaun_rm: 30 }));
+  assert.deepEqual([c.sesi_makan, c.sesi_label], ['malam', 'Malam']);
+  r = await call(gas, U.ali, 'saveClaim', { ...M, sesi_makan: 'malam', amaun_rm: 30.01 });
   assert.equal(r.status, 400);
-  assert.match(r.error, /had makan RM 20\.00/);
-  ok(await call(gas, U.ali, 'saveClaim', { ...M, sesi_makan: 'malam', amaun_rm: 30 }));
-  assert.equal((await call(gas, U.ali, 'saveClaim', { ...M, sesi_makan: 'malam', amaun_rm: 30.5 })).status, 400);
-  ok(await call(gas, U.ali, 'saveClaim', { ...M, sesi_makan: 'siang+malam', amaun_rm: 50 }));
-  assert.equal((await call(gas, U.ali, 'saveClaim', { ...M, sesi_makan: 'pagi', amaun_rm: 5 })).status, 400);
-  setSetting(gas, 'kadar_makan_siang', '12');
-  ok(await call(gas, U.ali, 'saveClaim', { ...M, sesi_makan: 'siang', amaun_rm: 24 }));
+  assert.match(r.error, /had makan RM 30\.00 \(Malam, 2 pax\)/);
+  for (const sesi of ['siang', 'siang+malam', 'pagi']) assert.equal((await call(gas, U.ali, 'saveClaim', { ...M, sesi_makan: sesi, amaun_rm: 5 })).status, 400, sesi);
   const types = ok(await call(gas, U.ali, 'listClaimTypes', {}));
-  assert.deepEqual(types.find((t) => t.jenis === 'Makan & Minum').kadar_makan, { siang: 12, malam: 15, kedua: 25 });
-  assert.equal(ok(await call(gas, U.ali, 'saveClaim', { ...FORM, sesi_makan: 'siang', hantar: true })).sesi_makan, '', 'jenis lain abaikan sesi');
+  const mm = types.find((t) => t.jenis === 'Makan & Minum');
+  assert.deepEqual(mm.sesi_makan.filter((m) => m.aktif), [{ kod: 'malam', label: 'Malam', kadar_rm: 15, aktif: true }]);
+  assert.equal(mm.kadar_makan, undefined);
+  assert.equal(types.find((t) => t.jenis === 'Perjalanan').sesi_makan, undefined);
+  assert.equal(ok(await call(gas, U.ali, 'saveClaim', { ...FORM, sesi_makan: 'malam', hantar: true })).sesi_makan, '', 'jenis lain abaikan sesi');
+});
+
+test('Sesi makan: admin tambah / ubah kadar / nyahaktif di portal; staf tak boleh; tuntutan lama kekal sesi tak aktif', async () => {
+  const gas = setupClaimProGas();
+  const M = { ...FORM, jenis: 'Makan & Minum', pax: 1, get resit() { return { data: png() }; } };
+  assert.equal((await call(gas, U.ali, 'saveMealSession', { label: 'Pagi', kadar_rm: 8 })).status, 403);
+  assert.equal((await call(gas, U.ali, 'listMealSessions', {})).status, 403);
+  const draf = ok(await call(gas, U.ali, 'saveClaim', { ...M, sesi_makan: 'malam', amaun_rm: 15 }));
+  // tambah sesi baharu (kod dijana dari label), nama pendua ditolak
+  let list = ok(await call(gas, U.hr, 'saveMealSession', { label: 'Sahur  Ramadan', kadar_rm: 12 }));
+  assert.deepEqual(list.find((m) => m.label === 'Sahur Ramadan'), { kod: 'sahur-ramadan', label: 'Sahur Ramadan', kadar_rm: 12, aktif: true });
+  assert.equal((await call(gas, U.hr, 'saveMealSession', { label: 'malam', kadar_rm: 9 })).status, 409);
+  for (const bad of [{ label: 'X', kadar_rm: 5 }, { label: 'Pagi', kadar_rm: 0 }, { label: 'Pagi', kadar_rm: 5000 }, { kod: 'tiada', label: 'Pagi', kadar_rm: 5 }]) {
+    assert.ok([400, 404].includes((await call(gas, U.hr, 'saveMealSession', bad)).status), JSON.stringify(bad));
+  }
+  ok(await call(gas, U.ali, 'saveClaim', { ...M, sesi_makan: 'sahur-ramadan', amaun_rm: 12, hantar: true }));
+  // naikkan kadar malam (superadmin juga boleh); had baharu terpakai serta-merta
+  ok(await call(gas, U.sup, 'saveMealSession', { kod: 'malam', label: 'Makan Malam', kadar_rm: 20 }));
+  const c = ok(await call(gas, U.ali, 'saveClaim', { ...M, sesi_makan: 'malam', amaun_rm: 20, hantar: true }));
+  assert.equal(c.sesi_label, 'Makan Malam');
+  // nyahaktif malam: tuntutan baharu ditolak, tetapi draf lama dengan sesi malam masih boleh diubah
+  ok(await call(gas, U.head, 'saveMealSession', { kod: 'malam', label: 'Makan Malam', kadar_rm: 20, aktif: false }));
+  assert.equal((await call(gas, U.ali, 'saveClaim', { ...M, sesi_makan: 'malam', amaun_rm: 5 })).status, 400);
+  ok(await call(gas, U.ali, 'saveClaim', { ...M, claim_id: draf.claim_id, sesi_makan: 'malam', amaun_rm: 18 }));
+  list = ok(await call(gas, U.hr, 'listMealSessions', {}));
+  assert.deepEqual(list.map((m) => [m.kod, m.aktif]), [['siang', false], ['malam', false], ['siang+malam', false], ['sahur-ramadan', true]]);
+  const log = gas.spreadsheet.getSheetByName('AuditLog').rows().map((x) => x.tindakan);
+  assert.ok(log.includes('CREATE_MEAL_SESSION') && log.includes('UPDATE_MEAL_SESSION'));
+  // semua sesi tak aktif: mesej jelas
+  ok(await call(gas, U.hr, 'saveMealSession', { kod: 'sahur-ramadan', label: 'Sahur Ramadan', kadar_rm: 12, aktif: false }));
+  assert.match((await call(gas, U.ali, 'saveClaim', { ...M, sesi_makan: 'sahur-ramadan', amaun_rm: 5 })).error, /Tiada sesi makan aktif/);
 });
 
 test('Lama: Perubatan had tahunan RM350 setiap staf ikut tahun; Draf & Ditolak tak dikira; baki dipapar', async () => {
@@ -656,7 +688,12 @@ test('Sheet lama (tanpa lajur baharu): mesej jelas 503; setupSystem tambah lajur
   const col = sh.header().indexOf('sesi_makan');
   sh.data.forEach((r) => r.splice(col, 1));                          // simulasi Sheet versi awal
   const st = gas.spreadsheet.getSheetByName('Settings');
-  st.data = st.data.filter((r) => !String(r[0]).startsWith('kadar_makan'));
+  st.data = st.data.filter((r) => r[0] !== 'auto_sah_hari');
+  gas.spreadsheet.sheets.delete('MealSessions');
+  // sebelum setupSystem: borang masih jalan dengan kadar lama (Settings) supaya tak rosak semasa peralihan
+  ok(await call(gas, U.ali, 'listClaimTypes', {}));
+  assert.deepEqual(JSON.parse(JSON.stringify(gas.ctx.readMealSessions_(gas.spreadsheet).map((m) => [m.kod, m.kadar_rm, m.aktif]))), [['siang', 10, true], ['malam', 15, true], ['siang+malam', 25, true]]);
+  assert.equal((await call(gas, U.hr, 'saveMealSession', { label: 'Pagi', kadar_rm: 5 })).status, 503);
   const ct = gas.spreadsheet.getSheetByName('ClaimTypes');
   const ch = ct.header();
   ct.data.forEach((r, i) => { if (i > 0 && r[ch.indexOf('jenis')] === 'Makan & Minum') { r[ch.indexOf('jenis')] = 'Makan & Minuman'; r[ch.indexOf('guna_sesi_makan')] = 'FALSE'; } if (i > 0 && r[ch.indexOf('jenis')] === 'Perubatan') r[ch.indexOf('had_tahunan_rm')] = ''; });
@@ -665,7 +702,10 @@ test('Sheet lama (tanpa lajur baharu): mesej jelas 503; setupSystem tambah lajur
   assert.match(r.error, /setupSystem/);
   gas.ctx.setupSystem();
   assert.ok(sh.header().includes('sesi_makan'));
-  assert.ok(st.rows().some((x) => x.key === 'kadar_makan_kedua' && String(x.value) === '25'));
+  assert.ok(st.rows().some((x) => x.key === 'auto_sah_hari' && String(x.value) === '14'));
+  assert.ok(gas.spreadsheet.getSheetByName('MealSessions').rows().some((x) => x.kod === 'malam' && String(x.aktif) === 'TRUE'));
+  const v = gas.spreadsheet.getSheetByName('Claims').validations;
+  assert.equal(v.filter((x) => x.col === sh.header().indexOf('sesi_makan') + 1).at(-1).rule, null, 'validasi sesi_makan lama dibuang');
   ok(await call(gas, U.ali, 'saveClaim', FORM));
   const log = gas.ctx.syncOldClaimRules();
   assert.ok(log.some((l) => l.startsWith('Makan & Minum')));

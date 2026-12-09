@@ -20,7 +20,9 @@ let view;
 // superadmin = pelulus ganti Head of HR (08/12/2026); server tetap menyemak setiap tindakan
 const isAdmin = () => ctx.superadmin || ['admin', 'ketua', 'superadmin'].some((r) => (ctx.roles || []).includes(r));
 const STATUS_KIND = { Draf: '', Dihantar: 'info', Lulus: 'success', Ditolak: 'danger', Dibayar: 'success' };
+// Label sesi dari server (tab MealSessions, 09/12/2026); jadual ini hanya untuk respons server versi lama
 const SESI_LABEL = { siang: 'Siang', malam: 'Malam', 'siang+malam': 'Siang + Malam' };
+const sesiName = (c) => (c.sesi_makan ? c.sesi_label || SESI_LABEL[c.sesi_makan] || c.sesi_makan : '');
 const REMIND_DAYS = 14;
 const MAX_AMOUNT = 50000;
 const BATCH_B64 = 10 * 1024 * 1024; // saiz base64 maksimum satu permintaan (had gateway 15MB)
@@ -174,7 +176,7 @@ function claimCard(c, { actions } = {}) {
     el('div', { class: 'top' },
       el('div', null,
         el('a', { href: '#/c/' + encodeURIComponent(c.claim_id) }, el('strong', null, c.claim_id)),
-        el('div', { class: 'meta' }, `${c.jenis}${c.sesi_makan ? ' (' + SESI_LABEL[c.sesi_makan] + ')' : ''} · ${formatDate(c.tarikh)} · ${c.pax} pax · ${c.bil_resit} resit`)),
+        el('div', { class: 'meta' }, `${c.jenis}${c.sesi_makan ? ' (' + sesiName(c) + ')' : ''} · ${formatDate(c.tarikh)} · ${c.pax} pax · ${c.bil_resit} resit`)),
       el('div', { style: 'text-align:right' }, el('div', { class: 'amt' }, formatRM(c.amaun_rm)),
         el('div', { class: 'chips', style: 'justify-content:flex-end' }, badge(c.status, STATUS_KIND[c.status]), paidBadge(c)))),
     el('p', { class: 'desc' }, c.keterangan),
@@ -342,10 +344,17 @@ async function renderMine() {
 }
 
 // ------------------------------------------------------------------ S-51 Borang tuntutan
+/** Sesi makan jenis ini [{kod, label, kadar_rm, aktif}]. Server lama (sebelum MealSessions) hantar kadar_makan. */
+function mealSessions(t) {
+  if (Array.isArray(t?.sesi_makan)) return t.sesi_makan;
+  const k = t?.kadar_makan;
+  if (!k) return [];
+  return [['siang', 'Siang', k.siang], ['malam', 'Malam', k.malam], ['siang+malam', 'Siang + Malam', k.kedua]].map(([kod, label, kadar_rm]) => ({ kod, label, kadar_rm, aktif: true }));
+}
+
 function mealCap(t, sesi, pax) {
-  if (!t?.kadar_makan || !sesi) return null;
-  const r = sesi === 'siang+malam' ? t.kadar_makan.kedua : t.kadar_makan[sesi];
-  return Math.round(r * pax * 100) / 100;
+  const m = mealSessions(t).find((x) => x.kod === sesi);
+  return m ? Math.round(m.kadar_rm * pax * 100) / 100 : null;
 }
 
 /** Bahagikan fail kepada kelompok supaya setiap permintaan bawah had gateway. */
@@ -373,8 +382,6 @@ async function renderForm(claimId) {
     pax: inp({ type: 'number', inputmode: 'numeric', min: '1', max: '100', step: '1', value: existing?.pax ?? 1 }),
     amaun: inp({ type: 'number', inputmode: 'decimal', min: '0', max: String(MAX_AMOUNT), step: '0.01', value: existing?.amaun_rm ?? '', placeholder: '0.00' }),
     keterangan: el('textarea', { class: 'input', rows: 3, maxlength: 500, placeholder: 'Contoh: Tol dan minyak ke site Tanjung Malim' }),
-    siang: el('input', { type: 'checkbox' }),
-    malam: el('input', { type: 'checkbox' }),
   };
   const fillTypes = () => {
     const cur = f.jenis.value || existing?.jenis || '';
@@ -385,11 +392,19 @@ async function renderForm(claimId) {
   };
   fillTypes();
   f.keterangan.value = existing?.keterangan || '';
-  f.siang.checked = /siang/.test(existing?.sesi_makan || '');
-  f.malam.checked = /malam/.test(existing?.sesi_makan || '');
+  // Sesi makan: pilihan dari Admin HR (sesi aktif + sesi tuntutan ini jika dah tak aktif). Satu pilihan = dipilih automatik.
+  let chosenSesi = existing?.sesi_makan || '';
+  const sesiRow = el('div', { class: 'row', role: 'radiogroup' });
   const sesiBox = el('fieldset', { class: 'field', style: 'border:0;padding:0;margin:0' },
-    el('legend', { class: 'label' }, 'Sesi makan', el('span', { class: 'req' }, ' *')),
-    el('div', { class: 'row' }, el('label', { class: 'check' }, f.siang, 'Siang'), el('label', { class: 'check' }, f.malam, 'Malam')));
+    el('legend', { class: 'label' }, 'Sesi makan', el('span', { class: 'req' }, ' *')), sesiRow);
+  const sesiOptions = (t) => mealSessions(t).filter((m) => m.aktif || m.kod === existing?.sesi_makan);
+  const fillSesi = (t) => {
+    const opts = sesiOptions(t);
+    if (!opts.some((m) => m.kod === chosenSesi)) chosenSesi = opts.length === 1 ? opts[0].kod : '';
+    append(clear(sesiRow), opts.length ? opts.map((m) => el('label', { class: 'check' },
+      el('input', { type: 'radio', name: 'cp-sesi', value: m.kod, checked: m.kod === chosenSesi, onchange: () => { chosenSesi = m.kod; updateHint(); } }),
+      `${m.label} (${formatRM(m.kadar_rm)}/pax)`)) : el('span', { class: 'muted' }, 'Tiada sesi makan aktif. Hubungi Admin HR.'));
+  };
   const typeHint = el('div', { class: 'alert alert-info', hidden: true });
   const picker = receiptPicker({ claimId, existing: existing?.bil_resit || 0 });
   const err = errBox();
@@ -402,15 +417,16 @@ async function renderForm(claimId) {
     return Math.round((t.baki_rm + back) * 100) / 100;
   };
   const sebabUbah = el('textarea', { class: 'input', rows: 2, maxlength: 300, placeholder: 'Contoh: Staf tersilap taip amaun, disahkan dengan resit' });
-  const sesi = () => (f.siang.checked && f.malam.checked ? 'siang+malam' : f.siang.checked ? 'siang' : f.malam.checked ? 'malam' : '');
+  const sesi = () => (type()?.guna_sesi_makan ? chosenSesi : '');
 
   const updateHint = () => {
     const t = type();
     sesiBox.hidden = !t?.guna_sesi_makan;
     const parts = [];
     if (t?.guna_sesi_makan) {
-      const k = t.kadar_makan;
-      parts.push(`Had makan setiap pax: Siang ${formatRM(k.siang)}, Malam ${formatRM(k.malam)}, Siang + Malam ${formatRM(k.kedua)}.`);
+      if (sesiRow.dataset.jenis !== t.jenis) { fillSesi(t); sesiRow.dataset.jenis = t.jenis; }
+      const rates = sesiOptions(t).map((m) => `${m.label} ${formatRM(m.kadar_rm)}`);
+      if (rates.length) parts.push(`Had makan setiap pax: ${rates.join(', ')}.`);
       const cap = mealCap(t, sesi(), Number(f.pax.value) || 0);
       if (cap !== null) parts.push(`Had tuntutan ini: ${formatRM(cap)}.`);
     }
@@ -420,7 +436,7 @@ async function renderForm(claimId) {
     clear(typeHint).append(parts.join(' '));
     typeHint.hidden = !parts.length;
   };
-  [f.jenis, f.siang, f.malam].forEach((x) => x.addEventListener('change', updateHint));
+  f.jenis.addEventListener('change', updateHint);
   f.pax.addEventListener('input', updateHint);
   f.tarikh.addEventListener('change', async () => {
     const y = (f.tarikh.value || '').slice(0, 4);
@@ -438,7 +454,7 @@ async function renderForm(claimId) {
     if (!Number.isInteger(pax) || pax < 1 || pax > 100) return 'Pax mesti nombor bulat 1 hingga 100';
     if (!amt || amt <= 0) return 'Isi amaun lebih daripada 0';
     if (amt > MAX_AMOUNT) return `Amaun maksimum ${formatRM(MAX_AMOUNT)}`;
-    if (t.guna_sesi_makan && !sesi()) return 'Pilih sesi makan (Siang / Malam)';
+    if (t.guna_sesi_makan && !sesi()) return 'Pilih sesi makan';
     const cap = mealCap(t, sesi(), pax);
     if (cap !== null && amt > cap + 0.001) return `Melebihi had makan ${formatRM(cap)}`;
     if (baki(t) !== null && amt > baki(t) + 0.001) return `Melebihi baki ${t.jenis} ${t.tahun} (${formatRM(baki(t))})`;
@@ -552,7 +568,7 @@ async function renderDetail(id) {
     el('section', { class: 'card stack' },
       el('dl', { class: 'kv' },
         kv('Staf', `${c.staff_name} (${c.staff_id}) · ${c.department}`),
-        kv('Jenis', c.jenis + (c.sesi_makan ? ` (${SESI_LABEL[c.sesi_makan]})` : '')),
+        kv('Jenis', c.jenis + (c.sesi_makan ? ` (${sesiName(c)})` : '')),
         kv('Tarikh perbelanjaan', formatDate(c.tarikh)), kv('Pax', c.pax), kv('Keterangan', c.keterangan),
         kv('Amaun', el('strong', { class: 'num' }, formatRM(c.amaun_rm))),
         kv('Dihantar', c.submitted_at ? formatDateTime(c.submitted_at) : null),
@@ -752,7 +768,7 @@ function downloadCsv(name, rows) {
   const head = ['ID', 'No. pekerja', 'Nama', 'Department', 'Tarikh', 'Jenis', 'Sesi makan', 'Pax', 'Keterangan', 'Amaun RM', 'Bil. resit', 'Status',
     'Diluluskan oleh', 'Tarikh bayaran syarikat', 'Dibayar syarikat RM', 'Tarikh terima', 'Diterima RM', 'Beza bayaran'];
   const money = (v) => (v === null || v === undefined ? '' : Number(v).toFixed(2));
-  const lines = [head, ...rows.map((c) => [c.claim_id, c.staff_id, c.staff_name, c.department, c.tarikh, c.jenis, SESI_LABEL[c.sesi_makan] || '', c.pax, c.keterangan,
+  const lines = [head, ...rows.map((c) => [c.claim_id, c.staff_id, c.staff_name, c.department, c.tarikh, c.jenis, sesiName(c), c.pax, c.keterangan,
     money(c.amaun_rm), c.bil_resit, c.status, c.approved_by_name, c.bayar_tarikh, money(c.bayar_jumlah_rm), c.received_date, money(c.received_amount_rm), c.beza_bayaran ? 'Ya' : ''])];
   const blob = new Blob(['﻿' + lines.map((l) => l.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
@@ -1001,10 +1017,11 @@ async function renderToPay(host) {
 
 async function renderTypes(host) {
   const draw = async () => {
-    const tp = await loadTypes();
+    const [tp, sessions] = await Promise.all([loadTypes(), call('listMealSessions').catch(() => null)]);
+    const activeMeals = (sessions || []).filter((m) => m.aktif).map((m) => `${m.label} ${formatRM(m.kadar_rm)}`).join(' · ') || 'Tiada sesi aktif';
     clear(host);
     append(host,
-      el('div', { class: 'row-between' }, el('p', { class: 'muted', style: 'margin:0' }, 'Jenis tuntutan yang staf boleh pilih. Had dan keperluan resit disemak di server. Kadar sesi makan diubah dalam tab Settings Sheet VP-ClaimPro.'),
+      el('div', { class: 'row-between' }, el('p', { class: 'muted', style: 'margin:0' }, 'Jenis tuntutan yang staf boleh pilih. Had dan keperluan resit disemak di server.'),
         el('button', { class: 'btn', type: 'button', onclick: () => typeModal(null, draw) }, icon('plus'), 'Jenis baharu')),
       el('div', { class: 'table-wrap responsive', style: 'margin-top:16px' }, el('table', { class: 'table' },
         el('thead', null, el('tr', null, ['Jenis', 'Had setiap tuntutan', 'Had tahunan', 'Sesi makan', 'Resit', 'Status', ''].map((h) => el('th', { scope: 'col' }, h)))),
@@ -1012,12 +1029,58 @@ async function renderTypes(host) {
           el('td', { 'data-label': 'Jenis' }, el('strong', null, t.jenis)),
           el('td', { 'data-label': 'Had setiap tuntutan', class: 'num' }, t.had_rm ? formatRM(t.had_rm) : '-'),
           el('td', { 'data-label': 'Had tahunan', class: 'num' }, t.had_tahunan_rm ? formatRM(t.had_tahunan_rm) : '-'),
-          el('td', { 'data-label': 'Sesi makan' }, t.guna_sesi_makan ? `Siang ${formatRM(t.kadar_makan.siang)} · Malam ${formatRM(t.kadar_makan.malam)} · Kedua ${formatRM(t.kadar_makan.kedua)}` : '-'),
+          el('td', { 'data-label': 'Sesi makan' }, t.guna_sesi_makan ? `${activeMeals} (x pax)` : '-'),
           el('td', { 'data-label': 'Resit' }, t.perlu_resit ? 'Wajib' : 'Tak wajib'),
           el('td', { 'data-label': 'Status' }, badge(t.aktif ? 'Aktif' : 'Tak aktif', t.aktif ? 'success' : '')),
-          el('td', { class: 'actions' }, el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => typeModal(t, draw) }, icon('pencil'), 'Ubah'))))))));
+          el('td', { class: 'actions' }, el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => typeModal(t, draw) }, icon('pencil'), 'Ubah'))))))),
+      mealSection(sessions, draw));
   };
   await draw();
+}
+
+/** Sesi makan & kadar setiap pax (tab MealSessions). Admin tambah, ubah kadar atau nyahaktif; tiada padam (tuntutan lama merujuk kod). */
+function mealSection(sessions, done) {
+  const box = el('section', { class: 'stack', style: 'margin-top:28px' },
+    el('div', { class: 'row-between' },
+      el('div', null, el('h3', { style: 'margin:0' }, 'Sesi makan'),
+        el('p', { class: 'muted', style: 'margin:4px 0 0' }, 'Untuk jenis bertanda "Had ikut sesi makan". Had tuntutan = kadar x pax. Kadar baharu terpakai untuk tuntutan yang disimpan selepas ini; tuntutan lama tak berubah.')),
+      sessions ? el('button', { class: 'btn', type: 'button', onclick: () => mealModal(null, done) }, icon('plus'), 'Sesi baharu') : null));
+  if (!sessions) {
+    box.append(el('div', { class: 'alert alert-warning' }, 'Senarai sesi makan belum tersedia. Minta IT kemas kini Apps Script ClaimPro dan jalankan setupSystem().'));
+    return box;
+  }
+  box.append(el('div', { class: 'table-wrap responsive' }, el('table', { class: 'table' },
+    el('thead', null, el('tr', null, ['Sesi', 'Kadar setiap pax', 'Status', ''].map((h) => el('th', { scope: 'col' }, h)))),
+    el('tbody', null, sessions.map((m) => el('tr', null,
+      el('td', { 'data-label': 'Sesi' }, el('strong', null, m.label)),
+      el('td', { 'data-label': 'Kadar setiap pax', class: 'num' }, formatRM(m.kadar_rm)),
+      el('td', { 'data-label': 'Status' }, badge(m.aktif ? 'Aktif' : 'Tak aktif', m.aktif ? 'success' : '')),
+      el('td', { class: 'actions' }, el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => mealModal(m, done) }, icon('pencil'), 'Ubah'))))))));
+  return box;
+}
+
+function mealModal(m, done) {
+  const nama = inp({ value: m?.label || '', maxlength: 30, placeholder: 'Contoh: Malam' });
+  const kadar = inp({ type: 'number', inputmode: 'decimal', min: '0.01', max: '1000', step: '0.01', value: m?.kadar_rm ?? '', placeholder: '0.00' });
+  const aktif = el('input', { type: 'checkbox', checked: m ? m.aktif : true });
+  const err = errBox();
+  openModal({
+    title: m ? 'Ubah sesi ' + m.label : 'Sesi makan baharu',
+    body: el('div', { class: 'stack' }, err,
+      field('Nama sesi', nama, { required: true }),
+      field('Kadar setiap pax (RM)', kadar, { required: true, hint: 'Contoh: RM15 x 2 pax = had RM30 untuk satu tuntutan.' }),
+      el('label', { class: 'check' }, aktif, 'Aktif (staf boleh pilih)'),
+      m ? el('p', { class: 'muted', style: 'margin:0' }, 'Nyahaktif untuk buang dari pilihan staf. Tuntutan lama dengan sesi ini kekal seperti asal.') : null),
+    actions: [
+      { label: 'Batal', class: 'btn-secondary' },
+      { label: 'Simpan', onClick: ({ close, button }) => busy(button, async () => {
+        try {
+          await call('saveMealSession', { kod: m?.kod || '', label: nama.value, kadar_rm: kadar.value, aktif: aktif.checked });
+          close(); toast('Sesi makan disimpan.', 'success'); done();
+        } catch (e) { showErr(err, e); }
+      }) },
+    ],
+  });
 }
 
 function typeModal(t, done) {
@@ -1034,7 +1097,7 @@ function typeModal(t, done) {
       field('Nama jenis', nama, { required: true, hint: t ? 'Nama tak boleh ditukar (tuntutan lama merujuknya).' : '' }),
       field('Had setiap tuntutan (RM)', had),
       field('Had tahunan setiap staf (RM)', hadTahunan, { hint: 'Contoh: Perubatan RM350 setahun (sistem lama). Dikira ikut tahun tarikh perbelanjaan.' }),
-      el('label', { class: 'check' }, sesi, 'Had ikut sesi makan (Siang / Malam) x pax'),
+      el('label', { class: 'check' }, sesi, 'Had ikut sesi makan x pax (sesi & kadar di bahagian Sesi makan)'),
       el('label', { class: 'check' }, resit, 'Resit wajib semasa hantar'),
       el('label', { class: 'check' }, aktif, 'Aktif (staf boleh pilih)')),
     actions: [

@@ -253,7 +253,7 @@ Nota pelaksanaan Fasa 2C (ikut sistem AMS lama, 20/11/2026): `Assets.status` dip
 | submitted_at | datetime | tidak | Masa dihantar (tambahan Fasa 2B) |
 | approved_by_name | text | tidak | Nama pelulus untuk paparan; emel pelulus kekal dalam `approved_by` (tambahan Fasa 2B) |
 | peringatan_at | datetime | tidak | Masa peringatan "sahkan terima bayaran" terakhir dihantar; ulang setiap 7 hari (tambahan Fasa 2B) |
-| sesi_makan | enum | ikut jenis | `siang`, `malam`, `siang+malam` bila jenis `guna_sesi_makan`. Had = kadar sesi x pax (sistem lama) |
+| sesi_makan | text | ikut jenis | `kod` dari tab `MealSessions` bila jenis `guna_sesi_makan`. Had = kadar sesi x pax. Sesi tak aktif hanya dibenarkan jika tuntutan memang sesi itu (ubah tuntutan lama) |
 | receipt_file_id | text | ya bila hantar | **Senarai** ID fail dipisah koma, 1-10 fail (sistem lama: MAX_FILES_PER_CLAIM 10, 10MB sefail) |
 | paid_proof_file_id, paid_by, paid_by_name, paid_date, paid_amount_rm, paid_recorded_at | | tidak | Bukti bayaran **syarikat** direkod admin/ketua (evidence). Satu fail boleh dikongsi beberapa tuntutan staf yang sama. `paid_amount_rm` ≤ `amaun_rm` (kurang = separa). Tidak menukar status (tambahan 20/11/2026) |
 
@@ -263,7 +263,10 @@ Asingan tugas ClaimPro: Admin (HR, Head of Strategic Planner) lulus; HR buat pin
 | + medan audit | | | |
 
 #### `Settings` (tambahan Fasa 2B)
-`key`, `value`, `nota`. Bukan rahsia: `portal_url` (pautan dalam emel), `admin_notify_emails` (penerima emel "tuntutan baru" dan "beza bayaran", pisah koma), `head_report_email` (laporan bulanan beza bayaran, Head of HR), `reminder_hari` (lalai 14). `kadar_makan_siang` / `kadar_makan_malam` / `kadar_makan_kedua` (RM setiap pax; lalai 10 / 15 / 25 dari sistem lama).
+`key`, `value`, `nota`. Bukan rahsia: `portal_url` (pautan dalam emel), `admin_notify_emails` (penerima emel "tuntutan baru" dan "beza bayaran", pisah koma), `head_report_email` (laporan bulanan beza bayaran, Head of HR), `reminder_hari` (lalai 14), `auto_sah_hari` (lalai 14). Kunci lama `kadar_makan_*` tak digunakan lagi sejak 09/12/2026 (diganti tab `MealSessions`).
+
+#### `MealSessions` (tambahan 09/12/2026)
+`kod`, `label`, `kadar_rm`, `aktif`, `susunan` + medan audit. Sesi makan dan kadar RM setiap pax, diurus Admin HR / Head of HR / superadmin di portal (Laporan > Jenis tuntutan > Sesi makan). `kod` dijana dari nama semasa cipta dan tak berubah (disimpan dalam `Claims.sesi_makan`). Tiada padam: nyahaktif supaya tuntutan lama masih berlabel. Seed: `siang` RM10 (tak aktif), `malam` RM15 (aktif), `siang+malam` RM25 (tak aktif).
 
 #### `Approvals`
 `id`, `claim_id`, `dari_status`, `ke_status`, `oleh_email`, `ts`, `catatan`. Satu baris setiap peralihan.

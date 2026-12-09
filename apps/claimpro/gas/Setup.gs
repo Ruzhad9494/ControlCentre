@@ -39,6 +39,7 @@ function setupSystem() {
   var addedSettings = ensureSettings_(ss);
   if (addedSettings.length) report.push('Settings +' + addedSettings.join(','));
   formatTextColumns_(ss);
+  clearValidation_(ss);
   applyValidation_(ss);
   var folders = ensureFolders_();
   ensureTriggers_();
@@ -135,6 +136,16 @@ function formatTextColumns_(ss) {
   ['claim_id', 'staff_id', 'receipt_file_id', 'received_proof_file_id', 'paid_proof_file_id', 'receipt_hashes'].forEach(function (f) {
     var col = header.indexOf(f) + 1;
     if (col) sh.getRange(2, col, Math.max(sh.getMaxRows() - 1, 1), 1).setNumberFormat('@');
+  });
+}
+
+function clearValidation_(ss) {
+  VALIDATIONS_REMOVED.forEach(function (v) {
+    var sh = ss.getSheetByName(v[0]);
+    if (!sh) return;
+    var header = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
+    var col = header.indexOf(v[1]) + 1;
+    if (col) sh.getRange(2, col, Math.max(sh.getMaxRows() - 1, 1), 1).setDataValidation(null);
   });
 }
 

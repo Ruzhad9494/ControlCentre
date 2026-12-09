@@ -23,6 +23,9 @@ var SCHEMA = {
   Claims: CLAIM_HEADERS.concat(AUDIT_FIELDS),
   Approvals: ['id', 'claim_id', 'dari_status', 'ke_status', 'oleh_email', 'ts', 'catatan'],
   Settings: ['key', 'value', 'nota'],
+  // 09/12/2026: sesi makan & kadar (RM setiap pax) diurus admin di portal (Laporan > Jenis tuntutan).
+  // kod = nilai yang disimpan dalam Claims.sesi_makan (tak berubah); label & kadar boleh diubah; aktif=FALSE = tak boleh dipilih lagi
+  MealSessions: ['kod', 'label', 'kadar_rm', 'aktif', 'susunan'].concat(AUDIT_FIELDS),
   AuditLog: ['ts', 'email', 'tindakan', 'sasaran', 'butiran'],
   _Counters: ['key', 'value']
 };
@@ -32,7 +35,8 @@ var STATUSES = ['Draf', 'Dihantar', 'Lulus', 'Ditolak', 'Dibayar'];
 // Jenis tuntutan ikut sistem ClaimPro lama (voltake-energy/claimpro Code.gs: ALLOWED_TYPES), susunan sama.
 // Peraturan lama dibawa sebagai data (admin boleh ubah di portal, Laporan > Jenis tuntutan):
 //   - Perubatan: had tahunan RM350 setiap staf (ANNUAL_MEDICAL_LIMIT), ikut tahun tarikh perbelanjaan
-//   - Makan & Minum: had ikut sesi x pax (MEAL_RATE_SIANG/MALAM/BOTH), kadar dalam tab Settings
+//   - Makan & Minum: had ikut sesi x pax; sesi & kadar dalam tab MealSessions (asal MEAL_RATE_SIANG/MALAM/BOTH;
+//     keputusan pemilik 09/12/2026: hanya sesi Malam RM15 aktif)
 //   - semua jenis: sekurang-kurangnya satu resit semasa hantar (handleSubmitClaim)
 var TYPE_SEED = [
   // jenis,           perlu_resit, had_tahunan_rm, guna_sesi_makan
@@ -51,10 +55,15 @@ var SETTINGS_SEED = [
   ['admin_notify_emails', '', 'Emel penerima "tuntutan baru" & "beza bayaran" (pisah dengan koma). Contoh peti emel HR'],
   ['head_report_email', '', 'Penerima laporan bulanan beza bayaran (Head of HR)'],
   ['reminder_hari', '14', 'Peringatan emel kepada staf bila claim Lulus belum disahkan selepas N hari'],
-  ['auto_sah_hari', '14', 'Tuntutan Lulus yang syarikat dah bayar PENUH disahkan automatik (Dibayar) jika staf tak sahkan dalam N hari selepas bayaran direkod. 0 = matikan'],
-  ['kadar_makan_siang', '10', 'Had makan sesi siang, RM setiap pax (sistem lama: MEAL_RATE_SIANG)'],
-  ['kadar_makan_malam', '15', 'Had makan sesi malam, RM setiap pax (sistem lama: MEAL_RATE_MALAM)'],
-  ['kadar_makan_kedua', '25', 'Had makan siang + malam, RM setiap pax (sistem lama: MEAL_RATE_BOTH)']
+  ['auto_sah_hari', '14', 'Tuntutan Lulus yang syarikat dah bayar PENUH disahkan automatik (Dibayar) jika staf tak sahkan dalam N hari selepas bayaran direkod. 0 = matikan']
+];
+// Kunci lama kadar_makan_siang/malam/kedua (Settings) tak digunakan lagi sejak tab MealSessions (09/12/2026).
+
+// Seed tab MealSessions: kod, label, kadar_rm, aktif. Kod lama dikekalkan supaya tuntutan lama masih berlabel.
+var MEAL_SESSION_SEED = [
+  ['siang', 'Siang', 10, false],
+  ['malam', 'Malam', 15, true],
+  ['siang+malam', 'Siang + Malam', 25, false]
 ];
 
 var VALIDATIONS = [
@@ -63,8 +72,10 @@ var VALIDATIONS = [
   ['ClaimTypes', 'perlu_resit', ['TRUE', 'FALSE']],
   ['ClaimTypes', 'aktif', ['TRUE', 'FALSE']],
   ['ClaimTypes', 'guna_sesi_makan', ['TRUE', 'FALSE']],
-  ['Claims', 'sesi_makan', ['', 'siang', 'malam', 'siang+malam']]
+  ['MealSessions', 'aktif', ['TRUE', 'FALSE']]
 ];
+// Lajur yang dulu ada senarai tetap; validasi dibuang oleh setupSystem (sesi makan kini boleh ditambah admin)
+var VALIDATIONS_REMOVED = [['Claims', 'sesi_makan']];
 
 function buildSeed_(tab, ctx) {
   var audit = { created_at: ctx.now, created_by: ctx.by, updated_at: ctx.now, updated_by: ctx.by, deleted: 'FALSE', deleted_reason: '' };
@@ -76,6 +87,11 @@ function buildSeed_(tab, ctx) {
   }
   if (tab === 'Settings') {
     return SETTINGS_SEED.map(function (s) { return align('Settings', { key: s[0], value: s[1], nota: s[2] }); });
+  }
+  if (tab === 'MealSessions') {
+    return MEAL_SESSION_SEED.map(function (m, i) {
+      return align('MealSessions', Object.assign({ kod: m[0], label: m[1], kadar_rm: m[2], aktif: m[3] ? 'TRUE' : 'FALSE', susunan: i + 1 }, audit));
+    });
   }
   return null;
 }

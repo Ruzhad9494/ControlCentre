@@ -94,7 +94,7 @@ Kemudian dalam editor:
    - `portal_url`: contoh `https://voltake-portal.pages.dev` (tanpa `/` di hujung)
    - `admin_notify_emails`: emel yang terima "tuntutan baru" dan "beza bayaran" (satu peti emel HR, atau beberapa emel dipisah koma)
    - `head_report_email`: emel Head of HR (laporan bulanan beza bayaran)
-4. Tab **ClaimTypes**: 6 jenis ikut sistem lama (Perjalanan, Makan & Minum, Keraian, Penginapan, Perubatan, Lain-lain) dengan peraturan lama: Perubatan had RM350 setahun setiap staf; Makan & Minum had ikut sesi (Siang RM10, Malam RM15, kedua-dua RM25) x pax; semua jenis perlu sekurang-kurangnya satu resit. Kadar makan boleh diubah dalam tab **Settings** (`kadar_makan_*`). Perbandingan penuh lama vs baharu: `docs/rujukan-sistem-lama.md`.
+4. Tab **ClaimTypes**: 6 jenis ikut sistem lama (Perjalanan, Makan & Minum, Keraian, Penginapan, Perubatan, Lain-lain) dengan peraturan lama: Perubatan had RM350 setahun setiap staf; Makan & Minum had ikut sesi (Siang RM10, Malam RM15, kedua-dua RM25) x pax; semua jenis perlu sekurang-kurangnya satu resit. Sejak 09/12/2026 sesi makan dan kadar diurus di portal (Laporan > Jenis tuntutan > **Sesi makan**); hanya Malam RM15 aktif. Perbandingan penuh lama vs baharu: `docs/rujukan-sistem-lama.md`.
 5. Menu **Triggers** (ikon jam): patut ada 3 trigger (`dailyArchive`, `dailyReminders`, `monthlyBezaReport`).
 
 ## Langkah 6 - Deploy web app
@@ -220,3 +220,28 @@ Cadangan: **tiada migrasi**. Staf habiskan tuntutan yang masih terbuka dalam sis
 | "Sheet ClaimPro belum dikemas kini (receipt_hashes)" bila simpan tuntutan | Langkah 2 belum dibuat |
 | Superadmin nampak "Hanya Admin ClaimPro" | Pelayar masih guna fail lama: tutup tab dan buka semula portal |
 | Resit lama boleh digunakan semula | Langkah 3 (`backfillReceiptHashes`) belum dibuat |
+
+## Kemas kini 09/12/2026 (sesi makan boleh disetup)
+
+**Apa yang berubah**
+
+- Makan & Minum kini hanya ada sesi **Malam, RM15 setiap pax** (Siang dan Siang + Malam dinyahaktif). Staf tak perlu pilih: bila hanya satu sesi aktif, ia dipilih automatik.
+- Sesi dan kadar diurus terus di portal: Laporan > **Jenis tuntutan** > bahagian **Sesi makan**. Admin HR, Head of HR dan superadmin boleh **tambah sesi** (contoh Sahur RM12), **ubah kadar** (contoh Malam RM15 ke RM20) atau **nyahaktif** sesi. Setiap perubahan direkod dalam AuditLog.
+- Kadar baharu terpakai untuk tuntutan yang disimpan selepas itu. Tuntutan lama kekal dengan amaun asal. Sesi tak dipadam supaya tuntutan lama masih berlabel.
+- Kadar sekarang disimpan dalam tab baharu **MealSessions**. Kunci Settings `kadar_makan_siang/malam/kedua` tak digunakan lagi (boleh dibiarkan).
+
+**Langkah (Apps Script projek VP-ClaimPro)**
+
+1. Paste semula 3 fail: `apps/claimpro/gas/Actions.gs`, `Schema.gs`, `Setup.gs`.
+2. Run **`setupSystem`**. Logger patut tunjuk `MealSessions (baru) seed=3`.
+3. **Deploy > Manage deployments > Edit > Version: New version > Deploy.**
+
+Sebelum langkah 2, borang masih guna kadar lama (Siang/Malam/Kedua) supaya tak rosak, dan bahagian Sesi makan papar amaran "minta IT jalankan setupSystem()".
+
+**Uji selepas deploy**
+
+| # | Langkah | Jangkaan |
+|---|---|---|
+| 32 | Staf: Tuntutan baru > Makan & Minum | Satu pilihan sahaja "Malam (RM 15.00/pax)", sudah dipilih. Pax 2 = had RM30 |
+| 33 | HR: Laporan > Jenis tuntutan > Sesi makan > **Ubah** Malam, kadar 20 | Jadual jenis tunjuk "Malam RM 20.00 (x pax)"; borang staf tunjuk RM20 |
+| 34 | HR: **Sesi baharu** "Sahur" RM12 | Staf nampak dua pilihan (Malam, Sahur) dan perlu pilih satu |
