@@ -103,3 +103,29 @@ Dalam Apps Script `VP-access` (projek access), buat sekali:
 3. **Deploy > Manage deployments >** pensel (Edit) **> Version: New version > Deploy**. URL `/exec` kekal sama.
 
 Sehingga langkah ini dibuat, menu "Gambar profil" akan papar ralat dan avatar kekal huruf awal nama.
+
+## Kemas kini 09/12/2026: role Portal `admin` untuk HR (Pilihan 3)
+
+HR yang urus onboarding boleh diberi role Portal **`admin`**, supaya tak perlu jadi superadmin.
+
+| `admin` boleh | `admin` tak boleh |
+|---|---|
+| Tambah staf, ubah semua maklumat staf (nama, emel, department, jawatan, status) | Ubah rekod atau akses **diri sendiri** |
+| Beri / tarik akses modul (ClaimPro, AMS, Compliance dan lain-lain) | Ubah staf yang ada role Portal (superadmin, admin lain, viewer) |
+| Reset akaun Google, paksa log keluar | Beri atau tarik role Portal (superadmin / admin / viewer) |
+| Lihat Audit log (log masuk, perubahan akses) | Dapat kuasa tambahan dalam modul. Dalam ClaimPro dan lain-lain dia ikut role modulnya sendiri |
+
+Setiap tindakan direkod dalam Audit log > Perubahan akses. Cubaan yang ditolak pun direkod sebagai **Cubaan ditolak**.
+Had "diri sendiri" dan "staf ber-role Portal" juga kini terpakai kepada `hr_admin` (Draft Mohon Kerja).
+
+Dalam Apps Script `VP-access`:
+
+1. Paste semula **`Access`** dari `apps/access/gas/Access.gs`. Fail lain tak berubah. Tiada `setupSystem`.
+2. **Deploy > Manage deployments > Edit > Version: New version > Deploy.** URL kekal sama.
+3. Di portal (sebagai superadmin): Admin > **Akses modul** > staf HR > blok **Portal (semua modul)** > tanda **admin** > isi sebab > Simpan.
+   Staf itu perlu log keluar dan masuk semula (atau tunggu 10 minit) untuk nampak kad **Admin**.
+
+Uji: login sebagai staf HR itu. Kad Admin ada 3 tab. Baris diri sendiri dan superadmin tunjuk ikon kunci. Tambah staf
+ujian, beri akses ClaimPro staff, kemudian semak Audit log > Perubahan akses.
+
+Sebelum langkah 1, superadmin tak nampak pilihan `admin` dalam blok Portal (Apps Script lama tolak role itu).

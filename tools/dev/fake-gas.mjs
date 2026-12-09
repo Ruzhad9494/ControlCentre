@@ -15,6 +15,10 @@ addStaff(gas, { staff_id: 'VE0200', email: 'hr.ujian@voltake.com', nama: 'Siti H
 addAccess(gas, 'hr.ujian@voltake.com', 'hr', 'hr_admin');
 addAccess(gas, 'hr.ujian@voltake.com', 'compliance', 'hr_admin');
 addAccess(gas, 'hr.ujian@voltake.com', 'claimpro', 'staff,admin');
+// Role Portal `admin` (Pilihan 3, 09/12/2026): urus staf & akses, bukan superadmin
+addStaff(gas, { staff_id: 'VE0210', email: 'hradmin.ujian@voltake.com', nama: 'Nora HR Manager', department: 'HR', designation: 'HR Manager' });
+addAccess(gas, 'hradmin.ujian@voltake.com', '*', 'admin');
+addAccess(gas, 'hradmin.ujian@voltake.com', 'claimpro', 'staff');
 addStaff(gas, { staff_id: 'VE0300', email: 'tech.ujian@gmail.com', nama: 'Ali Technician', department: 'OMP', designation: 'Technician' });
 addAccess(gas, 'tech.ujian@gmail.com', 'claimpro', 'staff');
 addAccess(gas, 'tech.ujian@gmail.com', 'gwr', 'technician', { skop: 'dept=OMP' });

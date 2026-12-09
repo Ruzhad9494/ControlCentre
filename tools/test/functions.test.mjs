@@ -227,7 +227,7 @@ test('/auth/me: tanpa cookie 401; superadmin nampak semua modul + admin', async 
     const me = await res.json();
     assert.equal(me.staff.email, SUPER_EMAIL);
     assert.equal(me.modules.length, 8);
-    assert.deepEqual(me.admin, { staff: true, access: true, audit: true });
+    assert.deepEqual(me.admin, { staff: true, access: true, audit: true, portal: true });
   } finally { f.restore(); }
 });
 
@@ -242,7 +242,7 @@ test('buildMe: HR nampak tepat modul HR (F-02), bukan admin akses; tamat_pada le
     const { cookie } = await login(gas, 'hr@voltake.com');
     const me = await (await authMe.onRequestGet(ctx(new Request(ORIGIN + '/auth/me', { headers: { Cookie: `${SESSION_COOKIE}=${cookie}` } })))).json();
     assert.deepEqual(me.modules.map((m) => m.module_id).sort(), ['claimpro', 'compliance', 'hr']);
-    assert.deepEqual(me.admin, { staff: true, access: false, audit: false });
+    assert.deepEqual(me.admin, { staff: true, access: false, audit: false, portal: false });
   } finally { f.restore(); }
 });
 
@@ -445,6 +445,94 @@ test('Admin: tak boleh buang superadmin terakhir; reset akaun Google kosongkan s
   } finally { f.restore(); }
 });
 
+test('Admin Portal (Pilihan 3, 09/12/2026): urus staf & akses; tak boleh ubah diri sendiri, staf ber-role Portal, atau role Portal', async () => {
+  const { gas, f } = fresh();
+  try {
+    addStaff(gas, { staff_id: 'VE0950', email: 'hradmin@voltake.com', department: 'HR', designation: 'HR Manager' });
+    addAccess(gas, 'hradmin@voltake.com', '*', 'admin');
+    addAccess(gas, 'hradmin@voltake.com', 'claimpro', 'staff');
+    addStaff(gas, { staff_id: 'VE0951', email: 'viewer@voltake.com', department: 'MGMT' });
+    addAccess(gas, 'viewer@voltake.com', '*', 'viewer');
+    addStaff(gas, { staff_id: 'VE0952', email: 'tech@gmail.com', department: 'OMP', google_sub: '999' });
+    const { cookie } = await login(gas, 'hradmin@voltake.com');
+
+    // /auth/me: tab Staf, Akses, Log; bukan superadmin; modul tak bertambah
+    const me = await (await authMe.onRequestGet(ctx(new Request(ORIGIN + '/auth/me', { headers: { Cookie: `${SESSION_COOKIE}=${cookie}` } })))).json();
+    assert.deepEqual(me.admin, { staff: true, access: true, audit: true, portal: false });
+    assert.deepEqual(me.modules.map((m) => m.module_id), ['claimpro']);
+
+    // boleh: tambah staf, ubah semua medan, beri akses modul, reset Google, lihat log
+    let r = await adminCall(cookie, 'addStaff', { staff_id: 'VE0953', email: 'ahmad@gmail.com', nama: 'Ahmad', department: 'OMP', designation: 'Technician' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    r = await adminCall(cookie, 'updateStaff', { staff_id: 'VE0952', sebab: 'Tukar jabatan', fields: { department: 'PSS', designation: 'Engineer' } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    r = await adminCall(cookie, 'setAccess', { email: 'ahmad@gmail.com', sebab: 'Onboard', changes: [{ module_id: 'claimpro', roles: ['staff'] }, { module_id: 'compliance', roles: ['staff_self'] }] });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.data.changed, 2);
+    r = await adminCall(cookie, 'resetGoogleLink', { staff_id: 'VE0952', sebab: 'Telefon hilang, disahkan HR' });
+    assert.equal(r.status, 200);
+    for (const a of ['listLoginLog', 'listAccessChangeLog']) assert.equal((await adminCall(cookie, a, {})).status, 200, a);
+    const log = gas.spreadsheet.getSheetByName('AccessChangeLog').rows().filter((l) => l.admin_email === 'hradmin@voltake.com');
+    assert.ok(log.length >= 4, 'semua tindakan admin direkod');
+
+    // senarai: flag dilindungi untuk diri sendiri, superadmin, viewer
+    r = await adminCall(cookie, 'listStaff', {});
+    const prot = Object.fromEntries(r.body.data.map((x) => [x.email, x.dilindungi]));
+    assert.match(prot['hradmin@voltake.com'], /diri sendiri/);
+    assert.match(prot[SUPER_EMAIL], /role Portal/);
+    assert.match(prot['viewer@voltake.com'], /role Portal/);
+    assert.equal(prot['tech@gmail.com'], '');
+    r = await adminCall(cookie, 'listAccess', {});
+    assert.equal(r.body.data.boleh_portal, false);
+    assert.ok(r.body.data.staff.find((x) => x.email === SUPER_EMAIL).dilindungi);
+
+    // tak boleh: ubah akses / rekod diri sendiri (contoh beri diri ketua ClaimPro, tukar department)
+    r = await adminCall(cookie, 'setAccess', { email: 'hradmin@voltake.com', sebab: 'Cuba', changes: [{ module_id: 'claimpro', roles: ['staff', 'ketua'] }] });
+    assert.equal(r.status, 403);
+    assert.match(r.body.error, /diri sendiri/);
+    r = await adminCall(cookie, 'updateStaff', { staff_id: 'VE0950', sebab: 'Cuba', fields: { department: 'OMP' } });
+    assert.equal(r.status, 403);
+    // tak boleh: sentuh superadmin / viewer (emel, status, akses, reset, log keluar)
+    r = await adminCall(cookie, 'updateStaff', { staff_id: 'VE0001', sebab: 'Cuba', fields: { email: 'ambil@gmail.com' } });
+    assert.equal(r.status, 403);
+    assert.equal((await adminCall(cookie, 'updateStaff', { staff_id: 'VE0951', sebab: 'Cuba', fields: { status: 'gantung' } })).status, 403);
+    assert.equal((await adminCall(cookie, 'setAccess', { email: SUPER_EMAIL, sebab: 'Cuba', changes: [{ module_id: 'claimpro', roles: ['staff'] }] })).status, 403);
+    assert.equal((await adminCall(cookie, 'resetGoogleLink', { staff_id: 'VE0001', sebab: 'Cuba' })).status, 403);
+    assert.equal((await adminCall(cookie, 'revokeSessions', { staff_id: 'VE0001', sebab: 'Cuba' })).status, 403);
+    // tak boleh: beri role Portal kepada sesiapa
+    for (const role of ['superadmin', 'admin', 'viewer']) {
+      r = await adminCall(cookie, 'setAccess', { email: 'ahmad@gmail.com', sebab: 'Cuba', changes: [{ module_id: '*', roles: [role] }] });
+      assert.equal(r.status, 403, role);
+    }
+    const ua = gas.spreadsheet.getSheetByName('UserAccess').rows().filter((x) => x.email === 'ahmad@gmail.com' && x.module_id === '*');
+    assert.equal(ua.length, 0);
+    const forb = gas.spreadsheet.getSheetByName('AccessChangeLog').rows().filter((x) => x.module_id === '_ditolak');
+    assert.ok(forb.length >= 9, 'cubaan ditolak direkod untuk superadmin');
+    assert.ok(forb.every((x) => x.admin_email === 'hradmin@voltake.com' && /^DITOLAK: /.test(x.roles_baru)));
+
+    // superadmin masih boleh lantik admin Portal & ubah admin
+    const sa = await login(gas, SUPER_EMAIL);
+    r = await adminCall(sa.cookie, 'setAccess', { email: 'ahmad@gmail.com', sebab: 'Lantik admin', changes: [{ module_id: '*', roles: ['admin'] }] });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    r = await adminCall(sa.cookie, 'updateStaff', { staff_id: 'VE0950', sebab: 'Betulkan jawatan', fields: { designation: 'Head of HR' } });
+    assert.equal(r.status, 200);
+    // admin baharu kini dilindungi daripada admin lain
+    assert.equal((await adminCall(cookie, 'updateStaff', { staff_id: 'VE0953', sebab: 'Cuba', fields: { status: 'gantung', tarikh_tamat: '2026-12-31' } })).status, 403);
+  } finally { f.restore(); }
+});
+
+test('hr_admin (Draft Mohon Kerja) juga tak boleh ubah superadmin atau diri sendiri', async () => {
+  const { gas, f } = fresh();
+  try {
+    addStaff(gas, { staff_id: 'VE0960', email: 'hr@voltake.com', department: 'HR' });
+    addAccess(gas, 'hr@voltake.com', 'hr', 'hr_admin');
+    const { cookie } = await login(gas, 'hr@voltake.com');
+    assert.equal((await adminCall(cookie, 'updateStaff', { staff_id: 'VE0001', sebab: 'Cuba', fields: { status: 'gantung' } })).status, 403);
+    assert.equal((await adminCall(cookie, 'updateStaff', { staff_id: 'VE0960', sebab: 'Cuba', fields: { mfa_disahkan: true } })).status, 403);
+    assert.equal((await adminCall(cookie, 'revokeSessions', { staff_id: 'VE0001', sebab: 'Cuba' })).status, 403);
+  } finally { f.restore(); }
+});
+
 test('Formula injection: nilai bermula = disimpan dengan prefix petik', async () => {
   const { gas, f } = fresh();
   try {
@@ -480,6 +568,9 @@ test('functions/_lib/modules.js sepadan dengan config/modules.json + .env.exampl
     assert.ok(envNames.includes(MODULES[m.module_id].secret + '='), MODULES[m.module_id].secret);
   }
   assert.deepEqual(rolesForModule('access', { '*': ['superadmin'], hr: ['hr_admin'] }), ['superadmin', 'hr_admin']);
+  assert.deepEqual(rolesForModule('access', { '*': ['admin'] }), ['admin']);
+  assert.deepEqual(rolesForModule('claimpro', { '*': ['admin'], claimpro: ['staff'] }), ['staff'], 'admin Portal tiada kuasa dalam modul');
+  assert.deepEqual(rolesForModule('ams', { '*': ['admin'] }), []);
   assert.deepEqual(rolesForModule('ams', { claimpro: ['staff'] }), []);
 });
 

@@ -10,7 +10,8 @@ const STATUS_KIND = { aktif: 'success', tamat: 'danger', gantung: 'warning' };
 const HASIL_KIND = { ok: 'success', tiada_staf: 'warning', tamat: 'danger', sub_tak_padan: 'danger', email_tak_sah: 'warning', rate_limit: 'danger' };
 
 let me;
-let isSuper = false;
+let isSuper = false;   // superadmin: boleh beri role Portal, ubah semua staf
+let canManage = false; // superadmin atau role Portal `admin` (09/12/2026): tambah/ubah staf, akses modul, log
 const main = document.getElementById('main');
 
 // ------------------------------------------------------------------ helper borang
@@ -64,6 +65,13 @@ function renderTabs() {
   cur.render(panel);
 }
 
+/** Butang Ubah, atau label kunci bila server kata staf ini dilindungi (diri sendiri / ada role Portal). */
+function guardedAction(s, button) {
+  if (!s.dilindungi) return button;
+  const self = s.email === me.staff?.email;
+  return el('span', { class: 'caption', title: s.dilindungi, style: 'display:inline-flex;align-items:center;gap:6px' }, icon('lock'), self ? 'Rekod anda' : 'Superadmin sahaja');
+}
+
 // ------------------------------------------------------------------ S-04 Staf
 let staffCache = [];
 
@@ -75,8 +83,9 @@ async function renderStaff(root) {
   append(root,
     el('div', { class: 'row-between' },
       el('div', { class: 'row grow' }, el('div', { class: 'grow', style: 'min-width:200px' }, search), el('div', { style: 'min-width:150px' }, statusSel)),
-      isSuper ? el('button', { class: 'btn', type: 'button', onclick: () => addStaffModal(() => load()) }, icon('plus'), 'Tambah staf') : null),
-    isSuper ? null : el('p', { class: 'caption' }, 'Sebagai HR, anda boleh ubah status, tarikh tamat dan pengesahan 2-Step Verification sahaja.'),
+      canManage ? el('button', { class: 'btn', type: 'button', onclick: () => addStaffModal(() => load()) }, icon('plus'), 'Tambah staf') : null),
+    canManage ? null : el('p', { class: 'caption' }, 'Sebagai HR, anda boleh ubah status, tarikh tamat dan pengesahan 2-Step Verification sahaja.'),
+    canManage && !isSuper ? el('p', { class: 'caption' }, 'Sebagai admin, rekod anda sendiri dan staf yang ada role Portal (superadmin, admin, viewer) hanya boleh diubah oleh superadmin.') : null,
     tableHost);
 
   const draw = () => {
@@ -97,7 +106,7 @@ async function renderStaff(root) {
         el('td', { 'data-label': 'Akaun Google' }, s.akaun_terikat ? badge('Terikat', 'info') : badge('Belum login')),
         el('td', { 'data-label': '2SV' }, s.mfa_disahkan ? badge('Disahkan', 'success') : badge('Belum')),
         el('td', { 'data-label': 'Login terakhir' }, s.last_login_at ? formatDateTime(s.last_login_at) : '-'),
-        el('td', { class: 'actions' }, el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => editStaffModal(s, () => load()) }, icon('pencil'), 'Ubah'))))))));
+        el('td', { class: 'actions' }, guardedAction(s, el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => editStaffModal(s, () => load()) }, icon('pencil'), 'Ubah')))))))));
   };
   const load = async () => {
     try {
@@ -156,7 +165,7 @@ function addStaffModal(done) {
 }
 
 function editStaffModal(s, done) {
-  const ro = !isSuper;
+  const ro = !canManage;
   const f = {
     nama: input({ value: s.nama, maxlength: 100, disabled: ro }),
     email: input({ type: 'email', value: s.email, maxlength: 120, disabled: ro }),
@@ -179,7 +188,7 @@ function editStaffModal(s, done) {
   const extra = el('div', { class: 'row' },
     el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => bump('revokeSessions', 'Paksa log keluar',
       `Semua sesi ${s.nama} akan tamat (dalam masa 10 minit). Teruskan?`) }, icon('log-out'), 'Paksa log keluar'),
-    isSuper && s.akaun_terikat ? el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => bump('resetGoogleLink', 'Reset akaun Google',
+    canManage && s.akaun_terikat ? el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => bump('resetGoogleLink', 'Reset akaun Google',
       `Ikatan akaun Google ${s.nama} akan dikosongkan. Akaun Google seterusnya yang log masuk dengan emel ini akan diikat. Pastikan identiti staf dah disahkan HR (Q-13).`) }, icon('refresh-cw'), 'Reset akaun Google') : null);
 
   let modal;
@@ -198,7 +207,7 @@ function editStaffModal(s, done) {
   const body = el('div', { class: 'stack' }, err,
     el('p', { class: 'caption' }, `${s.staff_id} · Akaun Google: ${s.akaun_terikat ? 'terikat' : 'belum login'} · token v${s.token_version}`),
     el('div', { class: 'form-grid two' },
-      field('Nama penuh', f.nama), field('Emel akaun Google', f.email, { hint: isSuper ? 'Tukar emel akan kosongkan ikatan akaun Google. Sahkan identiti dahulu.' : '' }),
+      field('Nama penuh', f.nama), field('Emel akaun Google', f.email, { hint: canManage ? 'Tukar emel akan kosongkan ikatan akaun Google. Sahkan identiti dahulu.' : '' }),
       field('Jenis emel', f.jenis_emel), field('Department', f.department),
       field('Jawatan', f.designation), field('Tarikh mula', f.tarikh_mula),
       field('Status', f.status), field('Tarikh tamat', f.tarikh_tamat, { hint: 'Wajib bila status Tamat.' })),
@@ -215,7 +224,7 @@ function editStaffModal(s, done) {
           nama: f.nama.value.trim(), email: f.email.value.trim().toLowerCase(), jenis_emel: f.jenis_emel.value, department: f.department.value,
           designation: f.designation.value.trim(), tarikh_mula: f.tarikh_mula.value, status: f.status.value, tarikh_tamat: f.tarikh_tamat.value, mfa_disahkan: f.mfa.checked,
         };
-        const allowed = isSuper ? Object.keys(now) : ['status', 'tarikh_tamat', 'mfa_disahkan'];
+        const allowed = canManage ? Object.keys(now) : ['status', 'tarikh_tamat', 'mfa_disahkan'];
         const fields = {};
         for (const k of allowed) if (String(now[k]) !== String(s[k])) fields[k] = now[k];
         if (!Object.keys(fields).length) { close(); return; }
@@ -258,7 +267,7 @@ async function renderAccess(root) {
           el('td', { 'data-label': 'Akses modul' }, acc.length
             ? el('div', { class: 'chips' }, acc.map((a) => badge(`${modName[a.module_id] || a.module_id}: ${a.roles.join(', ')}${a.tamat_pada ? ' (hingga ' + formatDate(a.tamat_pada) + ')' : ''}`, a.module_id === '*' ? 'new' : 'info')))
             : el('span', { class: 'caption' }, 'Tiada akses')),
-          el('td', { class: 'actions' }, el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => accessModal(s, data, load) }, icon('key-round'), 'Ubah akses')));
+          el('td', { class: 'actions' }, guardedAction(s, el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => accessModal(s, data, load) }, icon('key-round'), 'Ubah akses'))));
       })))));
   };
   const load = async () => {
@@ -277,8 +286,10 @@ function accessModal(s, data, done) {
   const current = (email) => Object.fromEntries(data.access.filter((a) => a.email === email).map((a) => [a.module_id, a]));
   const mine = current(s.email);
   const controls = {};
+  // Role Portal (superadmin/admin/viewer) hanya boleh diberi superadmin; admin tak nampak blok ini
+  const modules = data.modules.filter((m) => m.module_id !== '*' || (data.boleh_portal ?? isSuper));
 
-  const blocks = data.modules.map((m) => {
+  const blocks = modules.map((m) => {
     const cur = mine[m.module_id] || { roles: [], skop: '', tamat_pada: '' };
     const boxes = m.roles_sah.map((r) => {
       const cb = el('input', { type: 'checkbox', value: r, checked: cur.roles.includes(r) });
@@ -323,7 +334,7 @@ function accessModal(s, data, done) {
       { label: 'Simpan akses', onClick: ({ close, button }) => busy(button, async () => {
         err.hidden = true;
         const changes = [];
-        for (const m of data.modules) {
+        for (const m of modules) {
           const c = controls[m.module_id];
           const roles = c.boxes.filter((b) => b.cb.checked).map((b) => b.r);
           const cur = mine[m.module_id] || { roles: [], skop: '', tamat_pada: '' };
@@ -384,7 +395,7 @@ async function renderLog(root) {
             el('td', { 'data-label': 'Masa' }, formatDateTime(r.ts)),
             el('td', { 'data-label': 'Admin' }, r.admin_email),
             el('td', { 'data-label': 'Staf' }, r.staff_email),
-            el('td', { 'data-label': 'Modul' }, r.module_id === '_staff' ? 'Rekod staf' : r.module_id),
+            el('td', { 'data-label': 'Modul' }, r.module_id === '_staff' ? 'Rekod staf' : r.module_id === '_ditolak' ? badge('Cubaan ditolak', 'danger') : r.module_id),
             el('td', { 'data-label': 'Dari' }, r.roles_lama || '-'),
             el('td', { 'data-label': 'Kepada' }, r.roles_baru || '-'),
             el('td', { 'data-label': 'Sebab' }, r.sebab)))))) : emptyState('scroll-text', 'Tiada rekod.'));
@@ -413,16 +424,17 @@ async function start() {
     if (e.status !== 401) clear(main).append(el('div', { class: 'alert alert-danger' }, e.message));
     return;
   }
-  isSuper = me.admin.access;
+  isSuper = Boolean(me.admin.portal);
+  canManage = Boolean(me.admin.access);
   if (!me.admin.staff && !me.admin.access && !me.admin.audit) {
     location.replace('/no-access/?r=modul');
     return;
   }
-  renderHeader(me, isSuper ? 'Admin' : 'Senarai Staf');
+  renderHeader(me, canManage ? 'Admin' : 'Senarai Staf');
   registerSW();
   tabBar = el('nav', { class: 'tabs', role: 'tablist', 'aria-label': 'Bahagian admin' });
   panel = el('section', { class: 'stack', role: 'tabpanel' });
-  clear(main).append(el('h2', null, isSuper ? 'Admin' : 'Senarai Staf'), tabBar, panel);
+  clear(main).append(el('h2', null, canManage ? 'Admin' : 'Senarai Staf'), tabBar, panel);
   main.removeAttribute('aria-busy');
   window.addEventListener('hashchange', renderTabs);
   renderTabs();

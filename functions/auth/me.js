@@ -11,6 +11,7 @@ export function buildMe(access) {
   const superadmin = isSuperadmin(roles);
   const seesAll = superadmin || portal.includes('viewer');
   const hrAdmin = (roles.hr || []).includes('hr_admin');
+  const portalAdmin = superadmin || portal.includes('admin'); // Pilihan 3 (09/12/2026): urus staf & akses
   const modules = (access.modules || [])
     .filter((m) => seesAll || (roles[m.module_id] || []).length)
     .map((m) => ({
@@ -26,7 +27,7 @@ export function buildMe(access) {
     staff: access.staff,
     portal_roles: portal,
     modules,
-    admin: { staff: superadmin || hrAdmin, access: superadmin, audit: superadmin },
+    admin: { staff: portalAdmin || hrAdmin, access: portalAdmin, audit: portalAdmin, portal: superadmin },
     settings: access.settings || {},
   };
 }

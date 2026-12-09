@@ -1,6 +1,6 @@
 {
   "_nota": "Senarai role sah setiap modul sahaja (BSD 4.1). Tiada peraturan automatik: Admin tetapkan akses manual di S-05.",
-  "portal": ["superadmin", "viewer"],
+  "portal": ["superadmin", "admin", "viewer"],
   "modules": {
     "hr":          ["hr_admin", "interviewer"],
     "costcalc":    ["user", "admin"],

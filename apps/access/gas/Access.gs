@@ -4,26 +4,31 @@
  * Dipanggil HANYA oleh Cloudflare Pages Functions dengan tandatangan HMAC (ACCESS_SECRET).
  * - Action system (getAccess, logLoginEvent): user.system === true, dari /auth/* sahaja.
  * - Action admin (S-04, S-05, S-06): role dikira semula dari Sheet, bukan dipercayai dari gateway.
+ *
+ * Role Portal `admin` (keputusan pemilik 09/12/2026, "Pilihan 3"): HR urus staf & akses tanpa jadi superadmin.
+ *   Boleh: tambah staf, ubah maklumat staf, beri/tarik akses modul, reset akaun Google, lihat audit log.
+ *   Tak boleh (protectedTarget_): ubah diri sendiri, ubah staf yang ada apa-apa role Portal (superadmin/admin/viewer),
+ *   atau beri/tarik role Portal (baris module_id '*'). Role ni tak beri kuasa dalam modul lain (gateway tak hantar).
  */
 
 var SYSTEM_ACTIONS = { getAccess: true, logLoginEvent: true, getPhoto: true, setPhoto: true };
 
 var ACCESS_ACTION_ROLES = {
-  listStaff:           ['superadmin', 'hr_admin'],
-  addStaff:            ['superadmin'],
-  updateStaff:         ['superadmin', 'hr_admin'],   // hr_admin: status, tarikh_tamat, mfa_disahkan sahaja
-  resetGoogleLink:     ['superadmin'],
-  revokeSessions:      ['superadmin', 'hr_admin'],
-  listAccess:          ['superadmin'],
-  setAccess:           ['superadmin'],
-  listLoginLog:        ['superadmin'],
-  listAccessChangeLog: ['superadmin']
+  listStaff:           ['superadmin', 'admin', 'hr_admin'],
+  addStaff:            ['superadmin', 'admin'],
+  updateStaff:         ['superadmin', 'admin', 'hr_admin'],   // hr_admin: status, tarikh_tamat, mfa_disahkan sahaja
+  resetGoogleLink:     ['superadmin', 'admin'],
+  revokeSessions:      ['superadmin', 'admin', 'hr_admin'],
+  listAccess:          ['superadmin', 'admin'],
+  setAccess:           ['superadmin', 'admin'],
+  listLoginLog:        ['superadmin', 'admin'],
+  listAccessChangeLog: ['superadmin', 'admin']
 };
 
 var LOGIN_RESULTS = ['ok', 'tiada_staf', 'tamat', 'sub_tak_padan', 'email_tak_sah', 'rate_limit'];
 var STAFF_FIELDS_SUPERADMIN = ['email', 'jenis_emel', 'nama', 'department', 'designation', 'status', 'tarikh_mula', 'tarikh_tamat', 'mfa_disahkan'];
 var STAFF_FIELDS_HR = ['status', 'tarikh_tamat', 'mfa_disahkan'];
-var PORTAL_MODULE = { module_id: '*', nama: 'Portal (semua modul)', roles_sah: ['superadmin', 'viewer'] };
+var PORTAL_MODULE = { module_id: '*', nama: 'Portal (semua modul)', roles_sah: ['superadmin', 'admin', 'viewer'] };
 var SETTINGS_PUBLIC = ['company_name', 'it_contact', 'privacy_notice_version'];
 
 function doPost(e) {
@@ -46,12 +51,12 @@ function routeAccess_(req) {
   authorize_(ACCESS_ACTION_ROLES, req.action, actor);
   var p = req.payload || {};
   switch (req.action) {
-    case 'listStaff':           return listStaff_(ss);
+    case 'listStaff':           return listStaff_(ss, actor);
     case 'addStaff':            return addStaff_(ss, actor, p);
     case 'updateStaff':         return updateStaff_(ss, actor, p);
     case 'resetGoogleLink':     return resetGoogleLink_(ss, actor, p);
     case 'revokeSessions':      return revokeSessions_(ss, actor, p);
-    case 'listAccess':          return listAccess_(ss);
+    case 'listAccess':          return listAccess_(ss, actor);
     case 'setAccess':           return setAccess_(ss, actor, p);
     case 'listLoginLog':        return listLog_(ss, 'LoginLog', p, 'email');
     case 'listAccessChangeLog': return listLog_(ss, 'AccessChangeLog', p, 'staff_email');
@@ -227,8 +232,45 @@ function actorFromSheet_(ss, emailRaw) {
   var acc = effectiveAccess_(ss, email);
   var roles = [];
   if ((acc.roles['*'] || []).indexOf('superadmin') >= 0) roles.push('superadmin');
+  if ((acc.roles['*'] || []).indexOf('admin') >= 0) roles.push('admin');
   if ((acc.roles.hr || []).indexOf('hr_admin') >= 0) roles.push('hr_admin');
-  return { email: email, nama: String(st.nama), roles: roles, isSuper: roles.indexOf('superadmin') >= 0 };
+  var isSuper = roles.indexOf('superadmin') >= 0;
+  return { email: email, nama: String(st.nama), roles: roles, isSuper: isSuper, isAdmin: isSuper || roles.indexOf('admin') >= 0 };
+}
+
+/** Emel staf yang ada apa-apa role Portal (baris UserAccess '*' belum tamat). */
+function portalRoleEmails_(ss) {
+  var today = todayIso_();
+  var out = {};
+  readTable_(sheet_(ss, 'UserAccess')).rows.forEach(function (r) {
+    if (isDeleted_(r) || String(r.module_id).trim() !== '*' || !splitCsv_(r.roles).length) return;
+    var until = dateStr_(r.tamat_pada);
+    if (until && until < today) return;
+    out[normEmail_(r.email)] = true;
+  });
+  return out;
+}
+
+/**
+ * Sebab pelakon bukan superadmin tak boleh ubah staf ini ('' = boleh). Elak naik kuasa sendiri
+ * (contoh beri diri `ketua` ClaimPro) dan ambil alih akaun berkuasa tinggi (tukar emel superadmin).
+ */
+function protectedTarget_(actor, targetEmail, portalEmails) {
+  if (actor.isSuper) return '';
+  if (normEmail_(targetEmail) === actor.email) return 'Anda tidak boleh ubah rekod atau akses diri sendiri. Minta superadmin.';
+  if (portalEmails[normEmail_(targetEmail)]) return 'Staf ini ada role Portal (superadmin/admin/viewer). Hanya superadmin boleh ubah.';
+  return '';
+}
+
+function assertCanTouch_(ss, actor, targetEmail, action) {
+  var why = protectedTarget_(actor, targetEmail, actor.isSuper ? {} : portalRoleEmails_(ss));
+  if (why) denied_(ss, actor, targetEmail, action, why);
+}
+
+/** Cubaan yang ditolak direkod dalam AccessChangeLog (modul `_ditolak`) supaya superadmin nampak di Audit log. */
+function denied_(ss, actor, targetEmail, action, why) {
+  try { changeLog_(ss, actor.email, normEmail_(targetEmail) || String(targetEmail || ''), '_ditolak', '', 'DITOLAK: ' + action, why); } catch (e) { /* abaikan */ }
+  throw httpError_(403, why);
 }
 
 // ---------------------------------------------------------------- S-04 Staf
@@ -251,9 +293,15 @@ function staffPublic_(r) {
   };
 }
 
-function listStaff_(ss) {
+/** Dengan pelakon: setiap staf ada `dilindungi` (sebab pelakon tak boleh ubah, '' = boleh) untuk UI. */
+function listStaff_(ss, actor) {
+  var portalEmails = actor && !actor.isSuper ? portalRoleEmails_(ss) : {};
   return readTable_(sheet_(ss, 'Staff')).rows.filter(function (r) { return !isDeleted_(r) && String(r.staff_id); })
-    .map(staffPublic_)
+    .map(function (r) {
+      var o = staffPublic_(r);
+      if (actor) o.dilindungi = protectedTarget_(actor, o.email, portalEmails);
+      return o;
+    })
     .sort(function (a, b) { return a.nama.localeCompare(b.nama); });
 }
 
@@ -336,7 +384,7 @@ function updateStaff_(ss, actor, p) {
   var fields = p.fields || {};
   var keys = Object.keys(fields);
   if (!keys.length) throw httpError_(400, 'Tiada perubahan');
-  var allowedFields = actor.isSuper ? STAFF_FIELDS_SUPERADMIN : STAFF_FIELDS_HR;
+  var allowedFields = actor.isAdmin ? STAFF_FIELDS_SUPERADMIN : STAFF_FIELDS_HR;
   keys.forEach(function (k) {
     if (STAFF_FIELDS_SUPERADMIN.indexOf(k) < 0) throw httpError_(400, 'Medan tidak dikenali: ' + k);
     if (allowedFields.indexOf(k) < 0) throw httpError_(403, 'Tiada kebenaran mengubah ' + k);
@@ -349,6 +397,7 @@ function updateStaff_(ss, actor, p) {
     var t = readTable_(sh);
     var st = findStaffById_(t, p.staff_id);
     if (!st) throw httpError_(404, 'Staf tidak dijumpai');
+    assertCanTouch_(ss, actor, st.email, 'updateStaff');
 
     var clean = {};
     keys.forEach(function (k) { clean[k] = validateStaffField_(k, fields[k]); });
@@ -422,6 +471,7 @@ function bumpStaff_(ss, actor, staffId, sebab, clearSub) {
     var t = readTable_(sh);
     var st = findStaffById_(t, staffId);
     if (!st) throw httpError_(404, 'Staf tidak dijumpai');
+    assertCanTouch_(ss, actor, st.email, clearSub ? 'resetGoogleLink' : 'revokeSessions');
     var oldTv = Number(st.token_version) || 1;
     updateObj_(sh, t.header, st._row, { token_version: oldTv + 1, updated_at: nowIso_(), updated_by: actor.email });
     if (clearSub) writeText_(sh, t.header, st._row, 'google_sub', '');
@@ -436,9 +486,9 @@ function bumpStaff_(ss, actor, staffId, sebab, clearSub) {
 
 // ---------------------------------------------------------------- S-05 Akses
 
-function listAccess_(ss) {
-  var staff = listStaff_(ss).map(function (s) {
-    return { staff_id: s.staff_id, email: s.email, nama: s.nama, department: s.department, designation: s.designation, status: s.status };
+function listAccess_(ss, actor) {
+  var staff = listStaff_(ss, actor).map(function (s) {
+    return { staff_id: s.staff_id, email: s.email, nama: s.nama, department: s.department, designation: s.designation, status: s.status, dilindungi: s.dilindungi };
   });
   var modules = [PORTAL_MODULE].concat(readModules_(ss).map(function (m) {
     return { module_id: m.module_id, nama: m.nama, roles_sah: m.roles_sah, status: m.status };
@@ -452,7 +502,8 @@ function listAccess_(ss) {
       tamat_pada: dateStr_(r.tamat_pada)
     };
   });
-  return { staff: staff, modules: modules, access: rows };
+  // boleh_portal: hanya superadmin boleh beri/tarik role Portal
+  return { staff: staff, modules: modules, access: rows, boleh_portal: actor.isSuper };
 }
 
 /**
@@ -471,6 +522,7 @@ function setAccess_(ss, actor, p) {
   lock.waitLock(10000);
   try {
     if (!findStaffByEmail_(readTable_(sheet_(ss, 'Staff')), email)) throw httpError_(404, 'Staf tidak dijumpai');
+    assertCanTouch_(ss, actor, email, 'setAccess');
     var mods = {};
     mods['*'] = PORTAL_MODULE.roles_sah;
     readModules_(ss).forEach(function (m) { mods[m.module_id] = m.roles_sah; });
@@ -480,6 +532,7 @@ function setAccess_(ss, actor, p) {
       var mod = String(c.module_id || '').trim();
       if (!mods[mod]) throw httpError_(400, 'Modul tak sah: ' + mod);
       if (seen[mod]) throw httpError_(400, 'Modul berulang: ' + mod);
+      if (mod === '*' && !actor.isSuper) denied_(ss, actor, email, 'setAccess Portal', 'Hanya superadmin boleh beri atau tarik role Portal');
       seen[mod] = true;
       var roles = uniq_((Array.isArray(c.roles) ? c.roles : []).map(function (r) { return String(r).trim(); }).filter(String));
       roles.forEach(function (r) {

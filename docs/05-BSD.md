@@ -95,7 +95,7 @@ Tiada peraturan automatik. Admin (superadmin) pilih sendiri modul dan role setia
 | Field | Jenis | Wajib | Penerangan |
 |---|---|---|---|
 | email | text | ya | Rujuk `Staff.email` |
-| module_id | text | ya | Rujuk `Modules`, atau `*` untuk `superadmin`/`viewer` |
+| module_id | text | ya | Rujuk `Modules`, atau `*` untuk role Portal `superadmin`/`admin`/`viewer` |
 | roles | text (csv) | ya | Mesti subset `Modules.roles_sah`. Contoh `staff,admin` (claimpro) |
 | skop | text | tidak | Contoh `dept=PSS` (interviewer, GWR). Kosong = ikut department staf |
 | tamat_pada | date | tidak | Untuk akses sementara |
@@ -328,6 +328,7 @@ Admin tetapkan akses setiap staf secara manual di S-05. Jadual di bawah ialah **
 
 | Modul | Role sah | Panduan: siapa biasanya dapat apa |
 |---|---|---|
+| Portal (`*`) | `superadmin`, `admin`, `viewer` | Pemilik/IT → `superadmin`; HR yang urus onboarding → `admin` (09/12/2026); pengurusan yang perlu lihat semua → `viewer`. Hanya superadmin boleh beri role Portal |
 | hr | `hr_admin`, `interviewer` | HR → `hr_admin`; manager yang interview → `interviewer` (skop `dept=`) |
 | costcalc | `user`, `admin` | Commercial, PSS, OMP → `user`; ketua Commercial → `admin` (disahkan pemilik 19/11/2026) |
 | gwr | `manager`, `supervisor`, `engineer`, `chargeman`, `technician` | Pasukan OMP & PSS ikut tahap masing-masing (skop `dept=OMP/PSS`) |
@@ -349,9 +350,11 @@ C = cipta, R = baca, U = kemas kini, D = soft delete. "sendiri" = rekod `staff_e
 
 | Tab | Akses |
 |---|---|
-| VP-Access.Staff | superadmin CRUD · HR (`hr_admin` hr) R + U medan `status`, `tarikh_tamat`, `mfa_disahkan` sahaja · staf R rekod sendiri (nama, department, emel) melalui `/auth/me` · lain: - |
-| VP-Access.Modules, UserAccess | superadmin CRUD (setiap perubahan UserAccess ditulis ke AccessChangeLog) · lain: - (portal hanya terima roles diri sendiri) |
-| VP-Access.LoginLog | superadmin R |
+| VP-Access.Staff | superadmin CRUD · `admin` Portal CRU (tambah, ubah semua medan, reset akaun Google, paksa log keluar) · HR (`hr_admin` hr) R + U medan `status`, `tarikh_tamat`, `mfa_disahkan` sahaja · staf R rekod sendiri (nama, department, emel) melalui `/auth/me` · lain: - |
+| VP-Access.Modules, UserAccess | superadmin CRUD · `admin` Portal CRUD baris modul (bukan `*`) · setiap perubahan ditulis ke AccessChangeLog · lain: - (portal hanya terima roles diri sendiri) |
+| VP-Access.LoginLog, AccessChangeLog | superadmin & `admin` Portal R |
+
+Had `admin` Portal dan `hr_admin` (semakan server, `protectedTarget_`): tak boleh ubah rekod atau akses **diri sendiri**; tak boleh ubah staf yang ada apa-apa role Portal (`superadmin`/`admin`/`viewer`); `admin` tak boleh beri atau tarik role Portal. Cubaan yang ditolak direkod dalam AccessChangeLog (modul `_ditolak`). Role `admin` Portal tak dihantar gateway ke modul lain, jadi tiada kuasa tambahan dalam ClaimPro, AMS dan lain-lain.
 | VP-HR.Positions | hr_admin CRUD · public R (aktif sahaja, medan terhad) |
 | VP-HR.Applicants | hr_admin RU (penuh) + anonimkan · interviewer R (dept skop sendiri, medan "interviewer" seksyen 3.2, IC dimask; di luar skop = 404) · public C sahaja melalui `/public/api` (tak boleh baca) · superadmin seperti hr_admin |
 | VP-HR.Interviews | hr_admin R semua + CRU sendiri · interviewer CRU (sendiri; satu penilaian setiap pemohon) |

@@ -17,12 +17,13 @@ export const MODULES = {
 
 /**
  * Role yang dihantar ke Apps Script untuk modul ni (semakan kasar + halus).
- * '*' superadmin/viewer sentiasa dibawa. Modul `access` terima superadmin + hr_admin (dari modul hr).
+ * '*' superadmin/viewer sentiasa dibawa ke modul. Modul `access` terima superadmin + admin (Portal) + hr_admin (dari modul hr).
+ * Role Portal `admin` (09/12/2026) HANYA untuk modul `access`: tiada kuasa tambahan dalam modul lain.
  */
 export function rolesForModule(moduleId, roles) {
   const portal = (roles && roles['*']) || [];
   if (moduleId === 'access') {
-    const out = portal.filter((r) => r === 'superadmin');
+    const out = portal.filter((r) => r === 'superadmin' || r === 'admin');
     if (((roles && roles.hr) || []).includes('hr_admin')) out.push('hr_admin');
     return out;
   }
