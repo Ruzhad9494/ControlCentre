@@ -70,7 +70,7 @@ async function start() {
     nama: inp({ maxlength: 100, autocomplete: 'name', value: r.cadangan?.nama || '' }),
     jawatan: inp({ maxlength: 120, autocomplete: 'organization-title', value: r.cadangan?.jawatan || '' }),
     telefon: inp({ type: 'tel', maxlength: 20, autocomplete: 'tel', value: r.cadangan?.telefon || '' }),
-    emel: inp({ type: 'email', maxlength: 120, autocomplete: 'email' }),
+    emel: inp({ type: 'email', maxlength: 120, autocomplete: 'email', value: r.cadangan?.emel || '' }),
   };
   const setuju = el('input', { type: 'checkbox' });
   const sig = signaturePad({ label: 'Tandatangan klien' });

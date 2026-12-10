@@ -189,9 +189,9 @@ function reportHtml_(r, s, opt) {
 
   var p1 = '<div class="pg">' + pdfHeader_(s, co + ' (' + dept + ')', logo) + '<h1>GROUND WORK REPORT FORM</h1>' +
     '<table class="box"><tr><td class="st">PROJECT INFORMATION</td></tr><tr><td style="padding:0"><table class="grid">' +
-    cell2('Date', date, 'PO No.', r.po_number) + cell2('Quotation No.', r.quotation_number, 'MOS No.', r.mos_number) +
+    cell2('Date', date, 'PO No.', textVal_(r.po_number)) + cell2('Quotation No.', textVal_(r.quotation_number), 'MOS No.', textVal_(r.mos_number)) +
     cell1('Client', r.client_company) + cell1('Project Title', r.project_title) + cell1('Location', r.location) +
-    cell2('Time In', fmtTimeOld_(r.time_in), 'Time Out', fmtTimeOld_(r.time_out)) + cell2('PIC Client', r.pic_name, 'PIC Phone', r.pic_phone) +
+    cell2('Time In', fmtTimeOld_(r.time_in), 'Time Out', fmtTimeOld_(r.time_out)) + cell2('PIC Client', r.pic_name, 'PIC Phone', phoneVal_(r.pic_phone)) +
     cell1('PTW', r.ptw === 'YES' ? 'YES' : 'NO') + '</table></td></tr></table>' +
     '<table class="box"><tr><td style="padding:0"><table class="jobs"><tr><th class="dc">JOB DESCRIPTION / JOB DETAILS</th><th class="rc">REMARK</th></tr>' +
     jobRows + '</table></td></tr></table>' +
@@ -210,7 +210,7 @@ function reportHtml_(r, s, opt) {
     '<table class="sign"><tr><td class="sc"><div class="stt">PIC CLIENT</div>' + clientBox +
     sigRow('Name:', opt.final ? r.client_sign_name : r.sign_client_name) +
     sigRow('Position:', opt.final ? r.client_sign_position : r.sign_client_position) +
-    sigRow('Phone:', opt.final ? r.client_sign_phone : r.sign_client_phone) +
+    sigRow('Phone:', phoneVal_(opt.final ? r.client_sign_phone : r.sign_client_phone)) +
     sigRow('Date:', date) + '</td><td class="gap"></td>' +
     '<td class="sc"><div class="stt">PIC STAFF</div>' + sigBox(opt.staffSigUri, '(Tandatangan Technician)', false) +
     sigRow('Name:', r.staff_name) + sigRow('Position:', r.staff_position) + sigRow('Date:', date) +
@@ -245,10 +245,7 @@ function parseArr_(v) {
 
 /** Nama fail ikut sistem lama (getDynamicFileName): <Lokasi>_<Klien>_<DDMMYYYY>_<Draft|Final>.pdf */
 function pdfName_(r, type) {
-  var loc = String(r.location || 'Location').split(',')[0].trim().replace(/\s+/g, '_').replace(/[^a-zA-Z0-9_]/g, '') || 'Location';
-  var cli = String(r.client_company || 'Client').trim().replace(/\s+/g, '_').replace(/[^a-zA-Z0-9_]/g, '') || 'Client';
-  var d = dateStr_(r.tarikh);
-  return loc + '_' + cli + '_' + (d ? d.slice(8, 10) + d.slice(5, 7) + d.slice(0, 4) : 'Date') + '_' + type + '.pdf';
+  return reportFolderName_(r) + '_' + type + '.pdf';
 }
 
 /** Jana & simpan PDF. Pulang fileId. */
@@ -260,12 +257,12 @@ function buildPdf_(r, s, final) {
     clientSigUri: final ? dataUri_(r.client_signature_file_id) : ''
   });
   var blob = Utilities.newBlob(html, 'text/html', r.report_id + '.html').getAs('application/pdf').setName(pdfName_(r, final ? 'Final' : 'Draft'));
-  return storePdf_(blob, String(r.dept));
+  return storePdf_(blob, r);
 }
 
 /**
  * ujiPdf(): jalankan dari editor untuk semak rupa PDF tanpa data sebenar. PDF contoh disimpan ke
- * VP-Files/GWR/PSS/PDF/<bulan> dan pautan dipapar dalam log. Padam fail itu selepas semak.
+ * VP-Files/GWR/PSS/<bulan>/Jawi_Klien_Ujian_Sdn_Bhd_<tarikh> dan pautan dipapar dalam log. Padam folder itu selepas semak.
  */
 function ujiPdf() {
   var ss = SpreadsheetApp.openById(prop_('SPREADSHEET_ID'));
@@ -281,7 +278,7 @@ function ujiPdf() {
   };
   var html = reportHtml_(r, s, { final: false, images: [], logo: logoUri_(s) });
   var blob = Utilities.newBlob(html, 'text/html', 'uji.html').getAs('application/pdf').setName('UJI_GWR_Draft.pdf');
-  var id = storePdf_(blob, 'PSS');
+  var id = storePdf_(blob, r);
   Logger.log('PDF ujian: https://drive.google.com/file/d/' + id + '/view');
   return id;
 }

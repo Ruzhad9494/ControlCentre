@@ -23,6 +23,7 @@ var ACTION_ROLES = {
   submitReport:    STAFF_ROLES,
   regenerateLink:  STAFF_ROLES,
   getLink:         STAFF_ROLES,
+  remindClient:    STAFF_ROLES,
   searchDrafts:    STAFF_ROLES,
   deleteReport:    STAFF_ROLES,
   resendEmail:     STAFF_ROLES,
@@ -60,6 +61,7 @@ function routeGwr_(req) {
     case 'submitReport':   return submitReport_(ss, user, p);
     case 'regenerateLink': return regenerateLink_(ss, user, p);
     case 'getLink':        return getLink_(ss, user, p);
+    case 'remindClient':   return remindClient_(ss, user, p);
     case 'searchDrafts':   return searchDrafts_(ss, user, p);
     case 'deleteReport':   return deleteReport_(ss, user, p);
     case 'resendEmail':    return resendEmail_(ss, user, p);
@@ -83,7 +85,30 @@ function level_(user) {
   return '';
 }
 function isPreparer_(user) { return PREPARERS.indexOf(level_(user)) >= 0; }
-function textVal_(v) { return String(unsanitize_(v === null || v === undefined ? '' : v)); }
+function textVal_(v) { return String(unsanitize_(v === null || v === undefined ? '' : v)).replace(/^'(?=[0-9+])/, ''); }
+
+/**
+ * Lajur nombor yang MESTI kekal teks (0 di depan telefon, PO bernombor). Sheets tukar "0134874206" jadi nombor
+ * 134874206 bila baris baharu di luar julat berformat '@' -> tulis dengan ' di depan (Sheets simpan sebagai teks,
+ * ' tidak dipaparkan). Hanya semasa tulis; objek dalam memori kekal bersih.
+ */
+var TEXT_COLS = ['po_number', 'quotation_number', 'mos_number', 'project_id', 'pic_phone', 'sign_client_phone', 'client_sign_phone'];
+var PHONE_COLS = ['pic_phone', 'sign_client_phone', 'client_sign_phone'];
+function asText_(v) {
+  var s = String(v === null || v === undefined ? '' : v);
+  return /^[0-9+][0-9\s()+-]*$/.test(s) ? "'" + s : s;
+}
+function cellsOut_(f) {
+  var o = {};
+  Object.keys(f).forEach(function (k) { o[k] = TEXT_COLS.indexOf(k) >= 0 && f[k] !== '' && f[k] !== null && f[k] !== undefined ? asText_(f[k]) : f[k]; });
+  return o;
+}
+/** Telefon yang sudah rosak jadi nombor (134874206) -> pulihkan 0 di depan (nombor Malaysia). */
+function phoneVal_(v) {
+  var s = textVal_(v).trim();
+  if (typeof v === 'number' || /^[1-9]\d{7,9}$/.test(s)) { if (!/^60/.test(s) && s.length <= 10) s = '0' + s; }
+  return s;
+}
 
 /** Department dalam skop: `dept=OMP,PSS` atau department staf. superadmin: semua. */
 function userDepts_(user) {
@@ -246,7 +271,7 @@ function signLink_(s, token) {
 }
 
 function linkPhone_(r) {
-  return textVal_(r.sign_client_phone || r.pic_phone);
+  return phoneVal_(r.sign_client_phone || r.pic_phone);
 }
 
 function auditRow_(by) {
@@ -267,6 +292,7 @@ function summary_(r, user) {
     pautan_luput: isoStr_(r.approval_token_expires), ada_draf: String(r.draft_pdf_file_id || '') !== '', ada_final: String(r.final_pdf_file_id || '') !== '',
     ada_pautan: st === 'Menunggu klien' && String(r.approval_nonce || '') !== '' && String(r.approval_token_hash || '') !== '',
     bil_gambar: parseArr_(r.image_ids_json).length, emel_dihantar: String(r.emel_dihantar || ''),
+    emel_pic_klien: textVal_(r.sign_client_email), peringatan_at: isoStr_(r.peringatan_at), bil_peringatan: Number(r.bil_peringatan) || 0,
     milik_saya: isMine_(r, user), boleh_padam: canDelete_(r, user), dikemas_kini: isoStr_(r.updated_at)
   };
 }
@@ -302,8 +328,8 @@ function searchDrafts_(ss, user, p) {
 function getReport_(ss, user, p) {
   var r = mustReport_(reportsRows_(ss), user, p.report_id, 'getReport');
   var out = summary_(r, user);
-  PROJECT_FIELDS.concat(['quotation_number', 'mos_number', 'time_in', 'time_out', 'sign_client_name', 'sign_client_position', 'sign_client_phone', 'staff_position', 'client_sign_name', 'client_sign_position', 'client_sign_phone', 'client_email'])
-    .forEach(function (k) { if (!(k in out)) out[k] = k === 'tarikh' ? dateStr_(r[k]) : textVal_(r[k]); });
+  PROJECT_FIELDS.concat(['quotation_number', 'mos_number', 'time_in', 'time_out', 'sign_client_name', 'sign_client_position', 'sign_client_phone', 'sign_client_email', 'staff_position', 'client_sign_name', 'client_sign_position', 'client_sign_phone', 'client_email'])
+    .forEach(function (k) { if (!(k in out)) out[k] = k === 'tarikh' ? dateStr_(r[k]) : PHONE_COLS.indexOf(k) >= 0 ? phoneVal_(r[k]) : textVal_(r[k]); });
   out.project_id = textVal_(r.project_id);
   out.job_items = parseArr_(r.job_items_json);
   out.manpower_items = parseArr_(r.manpower_json);
@@ -358,6 +384,10 @@ function saveReport_(ss, user, p) {
     ['staff_name', 'Nama staf', LIMITS.nama]]
     .forEach(function (x) { if (p[x[0]] !== undefined) f[x[0]] = cleanText_(p[x[0]], x[1], x[2]); });
   if (p.sign_client_phone !== undefined) f.sign_client_phone = cleanPhone_(p.sign_client_phone, 'Telefon PIC klien');
+  if (p.sign_client_email !== undefined) {
+    f.sign_client_email = String(p.sign_client_email || '').trim() ? normEmail_(p.sign_client_email) : '';
+    if (String(p.sign_client_email || '').trim() && !f.sign_client_email) throw httpError_(400, 'Emel PIC klien tak sah');
+  }
   if (p.staff_email !== undefined && String(p.staff_email || '').trim()) {
     f.staff_email = normEmail_(p.staff_email);
     if (!f.staff_email) throw httpError_(400, 'Emel staf tak sah');
@@ -405,7 +435,7 @@ function saveReport_(ss, user, p) {
     f.updated_at = now; f.updated_by = user.email;
     if (cur) {
       if (String(cur.status) !== 'Draf') { f.status = 'Draf'; f.approval_token_hash = ''; f.approval_token_expires = ''; f.approval_nonce = ''; }
-      updateRowObj_(sh, t2.header, cur._row, f);
+      updateRowObj_(sh, t2.header, cur._row, cellsOut_(f));
       saved = Object.assign({}, cur, f);
     } else {
       var dept = String(p.dept || depts[0]).toUpperCase();
@@ -414,7 +444,7 @@ function saveReport_(ss, user, p) {
         report_id: nextId_(ss, 'GWR-' + dept, 5), dept: dept, client_req_id: reqId, status: 'Draf', image_ids_json: '[]', upload_keys: '',
         staff_email: user.email, staff_name: String(user.nama || ''), staff_signature_file_id: '', draft_pdf_file_id: '', final_pdf_file_id: '', emel_dihantar: ''
       }, f);
-      appendObj_(sh, t2.header, saved);
+      appendObj_(sh, t2.header, cellsOut_(saved));
     }
   } finally {
     lock.releaseLock();
@@ -443,7 +473,8 @@ function addImages_(ss, user, p) {
   var keys = String(pre.upload_keys || '').split(',');
   if (keys.indexOf(batch) >= 0) return { report_id: String(pre.report_id), bil_gambar: parseArr_(pre.image_ids_json).length, duplicate: true };
   if (['Disahkan', 'Dibatalkan'].indexOf(String(pre.status)) >= 0) throw httpError_(409, 'Report sudah ' + pre.status);
-  var ids = parsed.map(function (x) { return { id: storeFile_(x.file, pre.report_id, 'gambar', String(pre.dept)), desc: x.desc }; });
+  var base = parseArr_(pre.image_ids_json).length;
+  var ids = parsed.map(function (x, i) { return { id: storeFile_(x.file, pre, 'gambar', base + i + 1), desc: x.desc }; });
   var count;
   var lock = LockService.getScriptLock();
   lock.waitLock(15000);
@@ -457,7 +488,7 @@ function addImages_(ss, user, p) {
     k2.push(batch);
     var f = { image_ids_json: JSON.stringify(imgs), upload_keys: k2.slice(-60).join(','), updated_at: nowIso_(), updated_by: user.email };
     if (String(r.status) !== 'Draf') { f.status = 'Draf'; f.approval_token_hash = ''; f.approval_token_expires = ''; f.approval_nonce = ''; }
-    updateRowObj_(sh, t.header, r._row, f);
+    updateRowObj_(sh, t.header, r._row, cellsOut_(f));
     count = imgs.length;
   } catch (e) {
     ids.forEach(function (x) { trashFile_(x.id); });
@@ -503,7 +534,7 @@ function submitReport_(ss, user, p) {
   if (sname.length < 2) throw httpError_(400, 'Nama staf wajib');
   var semail = String(p.staff_email || '').trim() ? normEmail_(p.staff_email) : normEmail_(user.email);
   if (!semail) throw httpError_(400, 'Emel staf tak sah (PDF final dihantar ke emel ini)');
-  var sigId = storeFile_(sig, pre.report_id, 'tandatangan', String(pre.dept));
+  var sigId = storeFile_(sig, pre, 'tandatangan');
   var sh = sheet_(ss, 'Reports');
   var nonce = newNonce_();
   var token = linkToken_(String(pre.report_id), nonce);
@@ -518,7 +549,7 @@ function submitReport_(ss, user, p) {
     var now = nowIso_();
     var f = {
       staff_email: semail, staff_name: sname, staff_position: position, staff_signature_file_id: sigId, submitted_by: user.email,
-      status: 'Menunggu klien', submitted_at: now, approval_token_hash: sha256Hex_(token), approval_nonce: nonce,
+      status: 'Menunggu klien', submitted_at: now, approval_token_hash: sha256Hex_(token), approval_nonce: nonce, peringatan_at: '', bil_peringatan: 0,
       approval_token_expires: new Date(Date.now() + days * 864e5).toISOString(),
       upload_keys: String(r.upload_keys || '').split(',').filter(String).concat(['S' + sid]).slice(-60).join(','),
       updated_at: now, updated_by: user.email
@@ -527,7 +558,7 @@ function submitReport_(ss, user, p) {
     oldPdf = String(r.draft_pdf_file_id || '');
     var merged = Object.assign({}, r, f);
     f.draft_pdf_file_id = buildPdf_(merged, s, false);
-    updateRowObj_(sh, t.header, r._row, f);
+    updateRowObj_(sh, t.header, r._row, cellsOut_(f));
     saved = Object.assign(merged, f);
   } catch (e) {
     trashFile_(sigId);
@@ -552,8 +583,8 @@ function rotateToken_(ss, user, r0, s, why) {
     var t = readTable_(sh);
     var r = t.rows.filter(function (x) { return !isDeleted_(x) && String(x.report_id) === String(r0.report_id); })[0];
     if (!r || ['Menunggu klien', 'Luput'].indexOf(String(r.status)) < 0) throw httpError_(409, 'Report telah berubah. Muat semula.');
-    var f = { status: 'Menunggu klien', approval_token_hash: sha256Hex_(token), approval_nonce: nonce, approval_token_expires: new Date(Date.now() + days * 864e5).toISOString(), updated_at: nowIso_(), updated_by: user.email };
-    updateRowObj_(sh, t.header, r._row, f);
+    var f = { status: 'Menunggu klien', approval_token_hash: sha256Hex_(token), approval_nonce: nonce, peringatan_at: '', bil_peringatan: 0, approval_token_expires: new Date(Date.now() + days * 864e5).toISOString(), updated_at: nowIso_(), updated_by: user.email };
+    updateRowObj_(sh, t.header, r._row, cellsOut_(f));
     saved = Object.assign({}, r, f);
   } finally {
     lock.releaseLock();
@@ -582,6 +613,71 @@ function getLink_(ss, user, p) {
   if (!token || sha256Hex_(token) !== String(r.approval_token_hash)) throw httpError_(409, 'Pautan ini dari versi lama dan tidak boleh disalin. Tekan "Jana pautan baharu".');
   audit_(user.email, 'COPY_LINK', String(r.report_id), '');
   return { report_id: String(r.report_id), pautan: signLink_(settingsMap_(ss), token), luput: isoStr_(r.approval_token_expires), telefon: linkPhone_(r) };
+}
+
+/** ISO -> DD/MM/YYYY waktu Malaysia. */
+function dmyMy_(iso) {
+  var t = Date.parse(isoStr_(iso));
+  if (!isFinite(t)) return '';
+  var d = new Date(t + 8 * 3600e3).toISOString();
+  return d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(0, 4);
+}
+
+/** Hari sejak dihantar ke klien (hari ke-1 = hari hantar). */
+function hariKe_(r) {
+  var t = Date.parse(isoStr_(r.submitted_at));
+  return isFinite(t) ? Math.max(1, Math.floor((Date.now() - t) / 864e5) + 1) : 0;
+}
+
+/**
+ * Peringatan klien (Document / butiran: "Ingatkan"). payload: { report_id, cara: 'emel' | 'whatsapp', emel? }.
+ * Hanya report Menunggu klien yang pautannya masih aktif. Pautan sama (token HMAC dibina semula), tidak dimatikan.
+ * emel: hantar emel peringatan ke emel PIC klien (emel baharu disimpan untuk peringatan seterusnya).
+ * whatsapp: pulang pautan + telefon; pelayar buka wa.me. Kedua-dua dilog (peringatan_at, bil_peringatan, AuditLog).
+ */
+function remindClient_(ss, user, p) {
+  var cara = String(p.cara || '');
+  if (cara !== 'emel' && cara !== 'whatsapp') throw httpError_(400, 'Cara peringatan tak sah');
+  var sh = sheet_(ss, 'Reports');
+  var s = settingsMap_(ss);
+  var r, token, to = '', bil;
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    var t = readTable_(sh);
+    r = mustReport_(t.rows.filter(function (x) { return !isDeleted_(x); }), user, p.report_id, 'remindClient');
+    if (String(r.status) !== 'Menunggu klien' || expired_(r)) throw httpError_(409, 'Tiada pautan aktif. Tekan "Jana pautan baharu" dahulu.');
+    var nonce = String(r.approval_nonce || '');
+    token = nonce ? linkToken_(String(r.report_id), nonce) : '';
+    if (!token || sha256Hex_(token) !== String(r.approval_token_hash)) throw httpError_(409, 'Pautan ini dari versi lama. Tekan "Jana pautan baharu".');
+    var f = {};
+    if (cara === 'emel') {
+      to = String(p.emel || '').trim() ? normEmail_(p.emel) : normEmail_(r.sign_client_email);
+      if (!to) throw httpError_(400, String(p.emel || '').trim() ? 'Emel tak sah' : 'Emel PIC klien tiada. Isi emel dahulu.');
+      if (to !== normEmail_(r.sign_client_email)) f.sign_client_email = to;
+    }
+    bil = (Number(r.bil_peringatan) || 0) + 1;
+    var pautan = signLink_(s, token);
+    if (cara === 'emel' && !mail_(to, 'Peringatan: Pengesahan Laporan Kerja ' + (textVal_(r.po_number) || r.report_id) + ' - Voltake',
+      'Salam sejahtera ' + (textVal_(r.sign_client_name || r.pic_name) || 'Tuan/Puan') + ',\n\n' +
+      'Ini peringatan mesra. Ground Work Report berikut masih menunggu pengesahan dan tandatangan anda (dihantar ' + hariKe_(r) + ' hari lalu):\n\n' +
+      'Report ID    : ' + r.report_id + '\nTarikh kerja : ' + dmyMy_(r.tarikh) + '\nNo. PO       : ' + (textVal_(r.po_number) || '-') +
+      '\nKlien        : ' + (textVal_(r.client_company) || '-') + '\nProjek       : ' + (textVal_(r.project_title) || '-') + '\nLokasi       : ' + (textVal_(r.location) || '-') +
+      '\n\nSila semak dan tandatangan melalui pautan ini:\n' + pautan + '\n\nPautan sah sehingga ' + dmyMy_(r.approval_token_expires) + '.' +
+      '\n\nTerima kasih,\n' + (textVal_(r.staff_name) || 'Voltake TEAM') + '\nVoltake Energy (' + r.dept + ')')) {
+      throw httpError_(502, 'Emel gagal dihantar. Cuba lagi.');
+    }
+    f.peringatan_at = nowIso_();
+    f.bil_peringatan = bil;
+    updateRowObj_(sh, t.header, r._row, cellsOut_(f));
+  } finally {
+    lock.releaseLock();
+  }
+  audit_(user.email, 'REMIND_CLIENT', String(r.report_id), cara + (to ? ' ' + to : '') + ' #' + bil);
+  return {
+    report_id: String(r.report_id), cara: cara, pautan: signLink_(s, token), telefon: linkPhone_(r), emel: to,
+    bil: bil, hari: hariKe_(r), luput: isoStr_(r.approval_token_expires)
+  };
 }
 
 /**
@@ -698,7 +794,7 @@ function getSignRequest_(ss, p) {
     pic_name: textVal_(r.pic_name), job_items: parseArr_(r.job_items_json), unresolved_issue: textVal_(r.unresolved_issue),
     manpower: textVal_(r.manpower), ptw: String(r.ptw || ''), job_shutdown: String(r.job_shutdown || ''),
     staff_name: textVal_(r.staff_name), staff_position: textVal_(r.staff_position), bil_gambar: parseArr_(r.image_ids_json).length,
-    cadangan: { nama: textVal_(r.sign_client_name || r.pic_name), jawatan: textVal_(r.sign_client_position), telefon: textVal_(r.sign_client_phone || r.pic_phone) },
+    cadangan: { nama: textVal_(r.sign_client_name || r.pic_name), jawatan: textVal_(r.sign_client_position), telefon: phoneVal_(r.sign_client_phone || r.pic_phone), emel: textVal_(r.sign_client_email) },
     luput: isoStr_(r.approval_token_expires)
   };
 }
@@ -728,7 +824,7 @@ function clientApprove_(ss, user, p) {
   if (!/^image\//.test(sig.mime)) throw httpError_(400, 'Tandatangan tak sah');
   var pre = findByToken_(reportsRows_(ss), p.token);
   var s = settingsMap_(ss);
-  var sigId = storeFile_(sig, pre.report_id, 'tandatangan', String(pre.dept));
+  var sigId = storeFile_(sig, pre, 'tandatangan_klien');
   var sh = sheet_(ss, 'Reports');
   var saved;
   var lock = LockService.getScriptLock();
@@ -744,7 +840,7 @@ function clientApprove_(ss, user, p) {
     };
     var merged = Object.assign({}, r, f);
     try { f.final_pdf_file_id = buildPdf_(merged, s, true); } catch (e) { f.final_pdf_file_id = ''; Logger.log('PDF final gagal: ' + e); }
-    updateRowObj_(sh, t.header, r._row, f);
+    updateRowObj_(sh, t.header, r._row, cellsOut_(f));
     saved = Object.assign(merged, f);
   } catch (e) {
     trashFile_(sigId);

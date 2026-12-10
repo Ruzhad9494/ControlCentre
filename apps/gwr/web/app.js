@@ -8,7 +8,7 @@ import { el, clear, append } from '/shared/lib/escape.js';
 import { formatDate, formatDateTime } from '/shared/lib/format.js';
 import { icon, toast, confirmDialog, busy, badge, renderModuleNav, renderHeader, registerSW } from '/shared/ui/components.js';
 import * as outbox from '/gwr/outbox.js';
-import { call, callQuiet, blobUrl, openPdf, linkModal, statusBadge, copyText, openWhatsApp, linkText } from '/gwr/util.js';
+import { call, callQuiet, blobUrl, openPdf, linkModal, statusBadge, copyText, openWhatsApp, linkText, remindModal, pendingInfo } from '/gwr/util.js';
 import { renderForm } from '/gwr/form.js';
 import { renderDashboard, deleteModal, emailModal } from '/gwr/dash.js';
 
@@ -129,13 +129,15 @@ async function renderDetail(id) {
         ...kv('Time in / out', `${fmtDt(r.time_in)} → ${fmtDt(r.time_out)}`), ...kv('PTW', r.ptw || 'NO'), ...kv('Job shutdown', r.job_shutdown || 'NO'),
         ...kv('PIC staf', r.staff_name ? `${r.staff_name} (${r.staff_position || '-'})` : ''), ...kv('Emel staf', r.staff_email), ...kv('Dihantar', r.submitted_at ? formatDateTime(r.submitted_at) : ''),
         ...kv('Pautan luput', r.status === 'Menunggu klien' && r.pautan_luput ? formatDateTime(r.pautan_luput) : ''),
+        ...(r.status === 'Menunggu klien' ? kv('Menunggu klien', pendingInfo(r)) : []), ...(r.emel_pic_klien ? kv('Emel PIC klien', r.emel_pic_klien) : []),
         ...kv('Disahkan oleh', r.client_sign_name ? `${r.client_sign_name} (${r.client_sign_position}) · ${formatDateTime(r.approved_at)}` : '')),
       el('div', { class: 'row' },
-        r.ada_draf ? el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: (e) => busy(e.currentTarget, () => openPdf({ report_id: id, jenis: 'draf' })) }, icon('download'), 'PDF draf') : null,
-        r.ada_final ? el('button', { class: 'btn btn-sm', type: 'button', onclick: (e) => busy(e.currentTarget, () => openPdf({ report_id: id, jenis: 'final' })) }, icon('download'), 'PDF final') : null,
+        r.ada_draf ? el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: (e) => busy(e.currentTarget, () => openPdf({ report_id: id, jenis: 'draf' }, `Draf · ${label}`)) }, icon('eye'), 'Lihat PDF draf') : null,
+        r.ada_final ? el('button', { class: 'btn btn-sm', type: 'button', onclick: (e) => busy(e.currentTarget, () => openPdf({ report_id: id, jenis: 'final' }, `Final · ${label}`)) }, icon('eye'), 'Lihat PDF final') : null,
+        r.ada_pautan ? el('button', { class: 'btn btn-sm', type: 'button', onclick: () => remindModal(r, () => { list = null; route(); }) }, icon('bell'), 'Ingatkan klien') : null,
         r.boleh_ubah ? el('a', { class: 'btn btn-secondary btn-sm', href: '#/ubah/' + encodeURIComponent(id) }, icon('pencil'), r.status === 'Draf' ? 'Sambung isi' : 'Ubah (pautan lama mati)') : null,
         r.ada_pautan ? el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: (e) => busy(e.currentTarget, async () => { try { const l = await getLink(); await copyText(l.pautan, 'Link kelulusan disalin.'); } catch (er) { toast(er.message, 'danger'); } }) }, icon('copy'), 'Salin link') : null,
-        r.ada_pautan ? el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: (e) => busy(e.currentTarget, async () => { try { const l = await getLink(); openWhatsApp(phone, linkText(label, l.pautan)); } catch (er) { toast(er.message, 'danger'); } }) }, icon('share'), 'WhatsApp') : null,
+        r.ada_pautan ? el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: (e) => busy(e.currentTarget, async () => { try { const l = await getLink(); openWhatsApp(phone, linkText(label, l.pautan)); } catch (er) { toast(er.message, 'danger'); } }) }, icon('share'), 'Hantar link WA') : null,
         r.boleh_pautan ? el('button', { class: 'btn btn-sm', type: 'button', onclick: (e) => busy(e.currentTarget, async () => {
           if (r.ada_pautan && !(await confirmDialog('Jana pautan baharu?', 'Pautan sedia ada akan mati. Guna "Salin link" jika klien belum terima.', { okLabel: 'Jana baharu' }))) return;
           try { const res = await call('regenerateLink', { report_id: id }); linkModal(res, label, phone); } catch (er) { toast(er.message, 'danger'); }

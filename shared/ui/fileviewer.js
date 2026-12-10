@@ -90,7 +90,7 @@ export function openFileViewer({ title, mime, data, bytes, nama }) {
 
   async function renderPdf() {
     const pages = el('div', { class: 'fv-pages' });
-    const msg = el('div', { class: 'fv-msg' }, 'Memuatkan sijil...');
+    const msg = el('div', { class: 'fv-msg' }, 'Memuatkan PDF...');
     const pageLbl = el('span', { class: 'num' }, '1 / 1');
     const zoomOut = el('button', { type: 'button', 'aria-label': 'Kecilkan' }, icon('minus'));
     const zoomIn = el('button', { type: 'button', 'aria-label': 'Besarkan' }, icon('plus'));
@@ -138,7 +138,7 @@ export function openFileViewer({ title, mime, data, bytes, nama }) {
       await draw();
     } catch (e) {
       if (closed) return;
-      clear(msg).append('Sijil tak dapat dipapar di sini. Tekan Muat turun untuk buka.');
+      clear(msg).append('PDF tak dapat dipapar di sini. Tekan Muat turun untuk buka.');
       if (!msg.isConnected) body.prepend(msg);
       console.error('pdf.js', e);
     }

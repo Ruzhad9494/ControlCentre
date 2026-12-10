@@ -1,6 +1,7 @@
 /**
  * Files.gs - fail GWR di Drive (BSD 5; TRD 6 "Drive").
- * - Folder VP-Files/GWR/<OMP|PSS>/{Images,Signatures,PDF}/<YYYY-MM> dimiliki akaun sistem sahaja.
+ * - Folder VP-Files/GWR/<OMP|PSS>/<YYYY-MM>/<Lokasi>_<Klien>_<DDMMYYYY>/ (konsep sistem lama: satu folder setiap
+ *   report, fail <folder>_Draft.pdf, _Final.pdf, _StaffSign, _ClientSign, _Image_<masa>_<n>), milik akaun sistem sahaja.
  *   Sistem lama: setiap gambar, tandatangan dan PDF dikongsi "ANYONE_WITH_LINK" -> TIDAK lagi.
  *   PDF final dihantar sebagai LAMPIRAN emel (BSD 5), bukan pautan Drive.
  * - Jenis fail disahkan dari ISI fail (magic bytes). ID fail tidak pernah diterima dari browser.
@@ -14,7 +15,6 @@ var FILE_TYPES = {
   'image/webp': 'webp',
   'application/pdf': 'pdf'
 };
-var FOLDERS = { gambar: 'Images', tandatangan: 'Signatures', pdf: 'PDF' };
 
 function childFolder_(parent, name) {
   var it = parent.getFoldersByName(name);
@@ -53,23 +53,47 @@ function parseUpload_(up, label) {
   return { bytes: bytes, mime: mime, ext: FILE_TYPES[mime] };
 }
 
-/** Simpan ke VP-Files/GWR/<dept>/<folder>/<YYYY-MM>. kind: gambar | tandatangan. Pulang fileId. */
-function storeFile_(parsed, ref, kind, dept) {
-  var folder = deptFolder_(dept, kind);
-  var stamp = Utilities.formatDate(new Date(), VP_TZ, 'yyyyMMdd-HHmmss');
-  var name = String(ref).replace(/[^A-Za-z0-9-]/g, '') + '_' + kind + '_' + stamp + '_' + Math.floor(Math.random() * 1000) + '.' + parsed.ext;
-  return folder.createFile(Utilities.newBlob(parsed.bytes, parsed.mime, name)).getId();
+/**
+ * Nama folder report ikut sistem lama (gwrpss buildFolderName): <Lokasi>_<Klien>_<DDMMYYYY>.
+ * Lokasi = bahagian sebelum koma pertama; huruf / nombor / _ sahaja.
+ */
+function reportFolderName_(r) {
+  var loc = String(textVal_(r.location) || 'Location').split(',')[0].trim().replace(/\s+/g, '_').replace(/[^a-zA-Z0-9_]/g, '') || 'Location';
+  var cli = String(textVal_(r.client_company) || 'Client').trim().replace(/\s+/g, '_').replace(/[^a-zA-Z0-9_]/g, '') || 'Client';
+  var d = dateStr_(r.tarikh);
+  return loc + '_' + cli + '_' + (d ? d.slice(8, 10) + d.slice(5, 7) + d.slice(0, 4) : 'Date');
 }
 
-function deptFolder_(dept, kind) {
+/**
+ * Folder satu report: VP-Files/GWR/<DEPT>/<YYYY-MM tarikh kerja>/<Lokasi>_<Klien>_<DDMMYYYY>
+ * (sistem lama: <Lokasi>_<Klien>_<DDMMYYYY> terus di bawah folder root, dikongsi awam; kini peribadi).
+ */
+function reportFolder_(r) {
   var root = DriveApp.getFolderById(prop_('ROOT_FOLDER_ID'));
-  var base = childFolder_(childFolder_(childFolder_(root, 'GWR'), dept), FOLDERS[kind]);
-  return childFolder_(base, Utilities.formatDate(new Date(), VP_TZ, 'yyyy-MM'));
+  var d = dateStr_(r.tarikh) || todayIso_();
+  var month = childFolder_(childFolder_(childFolder_(root, 'GWR'), String(r.dept)), d.slice(0, 7));
+  return childFolder_(month, reportFolderName_(r));
 }
 
-/** Simpan blob PDF yang dijana server. */
-function storePdf_(blob, dept) {
-  return deptFolder_(dept, 'pdf').createFile(blob).getId();
+/**
+ * Simpan fail report. kind: gambar | tandatangan (staf) | tandatangan_klien. Nama ikut sistem lama:
+ *   <folder>_Image_<masa>_<n>.<ext>, <folder>_StaffSign.<ext>, <folder>_ClientSign.<ext>.
+ * Report ID ditulis dalam keterangan fail Drive (mudah dijejak). Pulang fileId.
+ */
+function storeFile_(parsed, r, kind, n) {
+  var base = reportFolderName_(r);
+  var name = kind === 'gambar' ? base + '_Image_' + new Date().getTime() + '_' + (n || 0) + '.' + parsed.ext
+    : base + (kind === 'tandatangan_klien' ? '_ClientSign.' : '_StaffSign.') + parsed.ext;
+  var f = reportFolder_(r).createFile(Utilities.newBlob(parsed.bytes, parsed.mime, name));
+  try { f.setDescription(String(r.report_id)); } catch (e) { /* tidak kritikal */ }
+  return f.getId();
+}
+
+/** Simpan blob PDF yang dijana server (nama: <folder>_Draft.pdf / _Final.pdf). */
+function storePdf_(blob, r) {
+  var f = reportFolder_(r).createFile(blob);
+  try { f.setDescription(String(r.report_id)); } catch (e) { /* tidak kritikal */ }
+  return f.getId();
 }
 
 /** Muat naik pilihan: null jika tiada. */

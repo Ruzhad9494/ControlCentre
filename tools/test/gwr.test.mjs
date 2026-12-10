@@ -50,7 +50,7 @@ test('setupSystem: tab, folder GWR/OMP & PSS, trigger pautan luput', () => {
   gas.ctx.setupSystem();
   assert.deepEqual(gas.triggers.map((t) => t.handler), ['dailyExpire']);
   const g = gas.ctx.DriveApp.getFolderById('gwr-root').folders.find((f) => f.name === 'GWR');
-  assert.deepEqual(g.folders.map((f) => [f.name, f.folders.map((x) => x.name).sort().join(',')]).sort(), [['OMP', 'Images,PDF,Signatures'], ['PSS', 'Images,PDF,Signatures']]);
+  assert.deepEqual(g.folders.map((f) => [f.name, f.folders.length]).sort(), [['OMP', 0], ['PSS', 0]], 'folder report dicipta bila perlu');
   const h = gas.spreadsheet.getSheetByName('Reports').header();
   assert.ok(!h.includes('StaffToken') && !h.includes('ApprovalToken') && h.includes('approval_token_hash'));
 });
@@ -130,7 +130,13 @@ test('Hantar (F-30): wajib lengkap; staf dari sesi; PDF draf dijana server; toke
     'Menunggu Tandatangan Klien', 'Ali Technician', 'VERIFICATIONS / PENGESAHAN', 'SITE PHOTOS / LAMPIRAN GAMBAR', 'Page 1 of 3', 'Page 3 of 3', 'All Right Reserved by',
     ' ; 08:30 AM', 'data:image/png;base64,']) assert.ok(html.includes(s), s);
   assert.ok(html.includes('Page 1 of 3'));
-  assert.equal(gas.drive.files.get(row.draft_pdf_file_id).getName(), `LSS4_Bukit_Kayu_Hitam_TNB_Solar_${today().slice(8, 10)}${today().slice(5, 7)}${today().slice(0, 4)}_Draft.pdf`, 'nama fail ikut sistem lama');
+  const base = `LSS4_Bukit_Kayu_Hitam_TNB_Solar_${today().slice(8, 10)}${today().slice(5, 7)}${today().slice(0, 4)}`;
+  assert.equal(gas.drive.files.get(row.draft_pdf_file_id).getName(), base + '_Draft.pdf', 'nama fail ikut sistem lama');
+  // Struktur Drive: VP-Files/GWR/PSS/<YYYY-MM>/<Lokasi>_<Klien>_<DDMMYYYY>/ (satu folder setiap report)
+  const rf = gas.ctx.DriveApp.getFolderById('gwr-root').folders.find((f) => f.name === 'GWR').folders.find((f) => f.name === 'PSS').folders.find((f) => f.name === today().slice(0, 7)).folders.find((f) => f.name === base);
+  const names = rf.files.map((f) => f.getName());
+  assert.ok(names.includes(base + '_Draft.pdf') && names.includes(base + '_StaffSign.png'), names.join());
+  assert.ok(names.some((n) => new RegExp('^' + base + '_Image_\\d+_1\\.png$').test(n)), names.join());
   assert.equal(ok(await call(gas, U.mgr, 'listReports', {})).laporan[0].status, 'Menunggu klien');
 });
 
@@ -289,6 +295,66 @@ test('PIC staf dari borang: PDF final ke emel staf yang diisi; hantar semula eme
   assert.deepEqual(gas.mails.map((m) => m.to), ['boss@voltake.com']);
   assert.equal((await call(gas, U.tech2, 'resendEmail', { report_id: id })).status, 404, 'orang lain tak nampak');
   assert.equal(ok(await call(gas, U.mgr, 'resendEmail', { report_id: id })).dihantar, 'klien,staf,cc');
+});
+
+test('Nombor sebagai teks: telefon & PO ditulis dengan \' (0 di depan kekal); sel lama yang jadi nombor dipulihkan oleh setupSystem', async () => {
+  const gas = setupGwrGas();
+  const id = ok(await call(gas, U.eng, 'saveReport', { client_req_id: rid(), ...PROJECT, po_number: '4500012345', pic_phone: '0134874206', sign_client_phone: '0174046483' })).report_id;
+  const sh = gas.spreadsheet.getSheetByName('Reports');
+  const h = sh.header();
+  const line = sh.data.find((x) => x[h.indexOf('report_id')] === id);
+  assert.deepEqual([line[h.indexOf('pic_phone')], line[h.indexOf('sign_client_phone')], line[h.indexOf('po_number')]], ["'0134874206", "'0174046483", "'4500012345"], 'ditulis sebagai teks');
+  const d = ok(await call(gas, U.eng, 'getReport', { report_id: id }));
+  assert.deepEqual([d.pic_phone, d.sign_client_phone, d.po_number, d.telefon_klien], ['0134874206', '0174046483', '4500012345', '0174046483'], 'dibaca tanpa \'');
+  // data lama yang Sheets sudah tukar jadi nombor
+  line[h.indexOf('pic_phone')] = 134874206;
+  line[h.indexOf('sign_client_phone')] = 174046483;
+  line[h.indexOf('mos_number')] = 77;
+  assert.equal(ok(await call(gas, U.eng, 'getReport', { report_id: id })).pic_phone, '0134874206', 'paparan pulihkan 0');
+  gas.ctx.setupSystem();
+  assert.deepEqual([line[h.indexOf('pic_phone')], line[h.indexOf('sign_client_phone')], line[h.indexOf('mos_number')]], ["'0134874206", "'0174046483", "'77"], 'setupSystem baiki sel');
+  ok(await call(gas, U.eng, 'saveReport', { report_id: id, pic_phone: '+60 12-345 6789' }));
+  assert.equal(ok(await call(gas, U.eng, 'getReport', { report_id: id })).pic_phone, '+60 12-345 6789');
+});
+
+test('Peringatan klien (remindClient): emel / WhatsApp, pautan sama tidak dimatikan, dikira & dilog; hanya pautan aktif', async () => {
+  const gas = setupGwrGas();
+  const id = await prepared(gas);
+  assert.equal((await call(gas, U.tech, 'saveReport', { report_id: id, sign_client_email: 'bukan' })).status, 400, 'emel PIC tak sah');
+  assert.equal((await call(gas, U.tech, 'remindClient', { report_id: id, cara: 'emel' })).status, 409, 'Draf: tiada pautan');
+  ok(await call(gas, U.tech, 'saveReport', { report_id: id, ...FIELD, sign_client_email: 'Rahman@TNB.example' }));
+  ok(await call(gas, U.tech, 'addImages', { report_id: id, batch_id: rid(), images: [{ data: PNG_B64, desc: 'Site' }] }));
+  const sub = ok(await call(gas, U.tech, 'submitReport', { report_id: id, submit_id: rid(), tandatangan: { data: PNG_B64 } }));
+  const token = sub.pautan.split('?t=')[1];
+  assert.equal(ok(await call(gas, U.pub, 'getSignRequest', { token })).cadangan.emel, 'rahman@tnb.example', 'emel dicadang di halaman klien');
+  assert.equal((await call(gas, U.tech, 'remindClient', { report_id: id, cara: 'sms' })).status, 400);
+  gas.mails.length = 0;
+  const e1 = ok(await call(gas, U.tech, 'remindClient', { report_id: id, cara: 'emel' }));
+  assert.deepEqual([e1.emel, e1.bil, e1.hari, e1.pautan], ['rahman@tnb.example', 1, 1, sub.pautan]);
+  assert.equal(gas.mails.length, 1);
+  assert.equal(gas.mails[0].to, 'rahman@tnb.example');
+  assert.match(gas.mails[0].subject, /^Peringatan: Pengesahan Laporan Kerja PO-2026-001/);
+  assert.ok(gas.mails[0].body.includes(sub.pautan) && gas.mails[0].body.includes('Pautan sah sehingga'), gas.mails[0].body);
+  const w = ok(await call(gas, U.mgr, 'remindClient', { report_id: id, cara: 'whatsapp' }));
+  assert.deepEqual([w.bil, w.telefon, w.pautan], [2, '0123456789', sub.pautan]);
+  const e3 = ok(await call(gas, U.tech, 'remindClient', { report_id: id, cara: 'emel', emel: 'pm@tnb.example' }));
+  assert.equal(e3.emel, 'pm@tnb.example');
+  assert.equal(gas.mails.at(-1).to, 'pm@tnb.example');
+  const sum = ok(await call(gas, U.tech, 'listReports', {})).laporan[0];
+  assert.deepEqual([sum.bil_peringatan, sum.emel_pic_klien, typeof sum.peringatan_at], [3, 'pm@tnb.example', 'string']);
+  assert.equal(ok(await call(gas, U.pub, 'getSignRequest', { token })).report_id, id, 'pautan masih hidup');
+  assert.equal((await call(gas, U.omp, 'remindClient', { report_id: id, cara: 'emel' })).status, 404, 'department lain');
+  gas.mails.length = 0;
+  assert.equal(ok(await call(gas, U.tech2, 'remindClient', { report_id: id, cara: 'emel' })).bil, 4, 'rakan department boleh ingatkan report terbuka');
+  assert.equal(gas.spreadsheet.getSheetByName('AuditLog').rows().filter((a) => a.tindakan === 'REMIND_CLIENT').length, 4);
+  // pautan baharu -> kiraan bermula semula
+  const nr = ok(await call(gas, U.tech, 'regenerateLink', { report_id: id }));
+  assert.equal(ok(await call(gas, U.tech, 'getReport', { report_id: id })).bil_peringatan, 0);
+  const sh = gas.spreadsheet.getSheetByName('Reports');
+  const h = sh.header();
+  sh.data.find((x) => x[h.indexOf('report_id')] === id)[h.indexOf('approval_token_expires')] = new Date(Date.now() - 1000).toISOString();
+  assert.equal((await call(gas, U.tech, 'remindClient', { report_id: id, cara: 'whatsapp' })).status, 409, 'luput');
+  assert.ok(nr.pautan);
 });
 
 test('Import sistem lama: Draft -> Draf, Pending -> Luput (token lama terdedah), Approved dilangkau; ulang = dilangkau', () => {

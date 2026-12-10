@@ -2,7 +2,8 @@
 import { api } from '/shared/lib/api.js';
 import { el, clear } from '/shared/lib/escape.js';
 import { formatDateTime } from '/shared/lib/format.js';
-import { toast, openModal, badge } from '/shared/ui/components.js';
+import { toast, openModal, badge, busy } from '/shared/ui/components.js';
+import { viewRemoteFile } from '/shared/ui/fileviewer.js';
 
 export const MODULE = 'gwr';
 export const STATUS_KIND = { Draf: '', 'Menunggu klien': 'warning', Disahkan: 'success', Luput: 'danger', Dibatalkan: '' };
@@ -30,14 +31,12 @@ export async function blobUrl(payload) {
   return { url: URL.createObjectURL(new Blob([bytes], { type: f.mime })), mime: f.mime, nama: f.nama };
 }
 
-/** Buka PDF (tab baharu bila boleh, jika tidak muat turun). */
-export async function openPdf(payload) {
-  try {
-    const f = await blobUrl(payload);
-    const a = el('a', { href: f.url, download: f.nama, target: '_blank', rel: 'noopener' });
-    document.body.append(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(f.url), 60000);
-  } catch (e) { if (e.status !== 401) toast(e.message, 'danger'); }
+/**
+ * Papar PDF dalam popup (pdf.js) terus dari sistem, dengan butang Muat turun di dalamnya.
+ * Tidak muat turun automatik: ringan untuk telefon yang cuma nak tengok.
+ */
+export function openPdf(payload, title) {
+  return viewRemoteFile(callQuiet, payload, title || (payload.jenis === 'final' ? 'PDF final' : 'PDF draf'));
 }
 
 export async function copyText(text, okMsg = 'Disalin.') {
@@ -75,6 +74,57 @@ export function linkModal(res, label, phone) {
       { label: 'Salin teks penuh', class: 'btn-secondary', onClick: () => { copyText(text, 'Teks disalin.'); return false; } },
       { label: 'WhatsApp', onClick: () => { openWhatsApp(phone || res.telefon, text); return false; } },
       { label: 'Tutup', class: 'btn-ghost' },
+    ],
+  });
+}
+
+// ---------------------------------------------------------------- peringatan klien
+
+/** Hari ke-N sejak pautan dihantar (hari hantar = hari ke-1). 0 jika tiada tarikh. */
+export function hariKe(iso) {
+  const t = Date.parse(iso || '');
+  return Number.isFinite(t) ? Math.max(1, Math.floor((Date.now() - t) / 864e5) + 1) : 0;
+}
+const dmy = (iso) => { const t = Date.parse(iso || ''); if (!Number.isFinite(t)) return ''; const x = new Date(t + 8 * 3600e3).toISOString(); return `${x.slice(8, 10)}/${x.slice(5, 7)}/${x.slice(0, 4)}`; };
+
+/** "Hari ke-5 · Diingatkan 2x (terakhir 08/12/2026)" untuk report Menunggu klien. */
+export function pendingInfo(r) {
+  const n = hariKe(r.submitted_at);
+  const bil = Number(r.bil_peringatan) || 0;
+  return el('div', { class: 'caption gw-pend' + (n >= 3 ? ' lama' : '') },
+    n ? `Hari ke-${n}` : '', bil ? ` · Diingatkan ${bil}x (terakhir ${dmy(r.peringatan_at)})` : (n >= 3 ? ' · belum diingatkan' : ''));
+}
+
+export const reminderText = (label, res) => `Peringatan: Ground Work Report Form | ${label}\nMasih menunggu pengesahan tuan/puan (dihantar ${res.hari} hari lalu).\nSila tekan link di bawah untuk semak & tandatangan:\n\n${res.pautan}\n\nLink sah sehingga ${dmy(res.luput)}.\n\nTerima kasih,\nVoltake TEAM`;
+
+/**
+ * Popup "Ingatkan klien": satu klik emel (ke emel PIC klien) atau WhatsApp (teks peringatan + pautan sama).
+ * after(res) dipanggil selepas berjaya (muat semula senarai).
+ */
+export function remindModal(r, after) {
+  const label = `${r.po_number || r.report_id} | ${dmy(r.tarikh)}`;
+  const emel = inp({ type: 'email', maxlength: 120, value: r.emel_pic_klien || '', placeholder: 'emel@klien.com' });
+  const err = errBox();
+  const n = hariKe(r.submitted_at);
+  const bil = Number(r.bil_peringatan) || 0;
+  const done = (res, how) => { toast(`Peringatan ${how} dihantar (${res.bil}x).`, 'success'); if (after) after(res); };
+  openModal({
+    title: 'Ingatkan klien',
+    body: el('div', { class: 'stack' }, err,
+      el('p', { style: 'margin:0' }, el('strong', null, r.po_number || r.report_id), ` · ${r.client_company || '-'}`),
+      el('p', { style: 'margin:0' }, n ? `Hari ke-${n} menunggu tandatangan ` : 'Menunggu tandatangan ', el('strong', null, r.client_sign_name || r.pic_name || 'klien'), '.',
+        bil ? ` Sudah diingatkan ${bil}x, terakhir ${dmy(r.peringatan_at)}.` : ' Belum pernah diingatkan.'),
+      field('Emel PIC klien', emel, { hint: 'Emel peringatan + pautan tandatangan dihantar ke sini. Disimpan untuk peringatan seterusnya.' }),
+      el('p', { class: 'caption', style: 'margin:0' }, 'WhatsApp ke ', el('strong', { class: 'num' }, r.telefon_klien || '(tiada nombor, pilih kenalan)'), '. Pautan sama, tidak dimatikan.')),
+    actions: [
+      { label: 'Tutup', class: 'btn-ghost' },
+      { label: 'Ingatkan (WhatsApp)', class: 'btn-secondary', onClick: ({ close, button }) => busy(button, async () => {
+        try { const res = await call('remindClient', { report_id: r.report_id, cara: 'whatsapp' }); openWhatsApp(res.telefon || r.telefon_klien, reminderText(label, res)); close(); done(res, 'WhatsApp'); } catch (e) { showErr(err, e); }
+      }) },
+      { label: 'Ingatkan (Emel)', onClick: ({ close, button }) => busy(button, async () => {
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emel.value.trim())) { showErr(err, new Error('Isi emel PIC klien yang sah.')); emel.focus(); return; }
+        try { const res = await call('remindClient', { report_id: r.report_id, cara: 'emel', emel: emel.value.trim() }); close(); done(res, 'emel ke ' + res.emel); } catch (e) { showErr(err, e); }
+      }) },
     ],
   });
 }

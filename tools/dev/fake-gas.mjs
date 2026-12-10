@@ -88,6 +88,11 @@ http.createServer((req, res) => {
   let body = '';
   req.on('data', (c) => { body += c; });
   req.on('end', () => {
+    // Ujian e2e sahaja: emel yang "dihantar" oleh GAS GWR (MailApp palsu)
+    if (req.method === 'GET' && req.url === '/_mails') {
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(gw.mails.map((m) => ({ to: m.to, subject: m.subject, body: m.body }))));
+      return;
+    }
     const target = projects[req.url];
     if (req.method !== 'POST' || !target) { res.writeHead(404).end(); return; }
     const out = target.ctx.doPost({ postData: { contents: body } });

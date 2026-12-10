@@ -182,3 +182,30 @@ Uji ringkas selepas deploy:
 | 7 | Klien sign | Emel PDF final sampai ke emel staf dalam borang |
 | 8 | Technician cuba padam report pending | Tiada butang padam; manager boleh padam dengan sebab |
 | 9 | Manager > set Mula / Akhir > Excel / PDF | Fail senarai report julat itu dimuat turun |
+
+## Kemas kini 10/12/2026 (2): PDF popup, ingatkan klien, nombor teks, susunan Drive
+
+- **PDF draf & final dibuka dalam popup** dalam sistem (pdf.js), bukan muat turun terus. Butang **Muat turun** ada di dalam popup.
+- **Ingatkan klien** (tab Document dan halaman butiran, report Pending sahaja): satu klik **Emel** (emel peringatan + pautan ke emel PIC klien) atau **WhatsApp** (teks peringatan + pautan sama). Pautan tidak dimatikan. Lajur Approval status papar "Hari ke-N" dan "Diingatkan Nx (terakhir DD/MM/YYYY)"; 3 hari ke atas ditanda amber.
+- Borang seksyen 7: medan baharu **Emel PIC klien** (pilihan) untuk peringatan; emel ini juga diisi automatik di halaman tandatangan klien.
+- **Nombor kekal teks**: telefon, PO, quotation, MOS ditulis sebagai teks (0 di depan tidak hilang). `setupSystem` membaiki sel lama yang sudah jadi nombor (cth 134874206 -> 0134874206).
+- **Drive ikut konsep gwrpss**: satu folder setiap report.
+
+```
+VP-Files/GWR/<OMP|PSS>/<YYYY-MM tarikh kerja>/<Lokasi>_<Klien>_<DDMMYYYY>/
+  <Lokasi>_<Klien>_<DDMMYYYY>_Draft.pdf
+  <Lokasi>_<Klien>_<DDMMYYYY>_Final.pdf
+  <Lokasi>_<Klien>_<DDMMYYYY>_StaffSign.png
+  <Lokasi>_<Klien>_<DDMMYYYY>_ClientSign.png
+  <Lokasi>_<Klien>_<DDMMYYYY>_Image_<masa>_<n>.jpg
+```
+
+Lokasi = teks sebelum koma pertama, ruang jadi `_`, hanya huruf/nombor/`_`. Report ID ditulis dalam keterangan (description) setiap fail. Fail peribadi (tiada perkongsian awam). Fail lama kekal di `GWR/<dept>/{Images,Signatures,PDF}/<YYYY-MM>`.
+
+Langkah (Apps Script `VP-gwr`):
+
+1. Paste semula: **`Actions`**, **`Schema`**, **`Setup`**, **`Files`**, **`Pdf`**. Ctrl+S.
+2. Run **`setupSystem`**. Lajur baharu `sign_client_email`, `peringatan_at`, `bil_peringatan`; log menyebut "Nombor dipulihkan sebagai teks: N" jika ada sel dibaiki.
+3. **Deploy > Manage deployments >** pensel **> Version: New version > Deploy**.
+
+Uji ringkas: Document > View draft (popup, bukan muat turun); report Pending > Ingatkan klien > Emel / WhatsApp; semak nombor PIC bermula dengan 0; hantar report baharu dan semak folder Drive `GWR/<dept>/<YYYY-MM>/<Lokasi>_<Klien>_<DDMMYYYY>/`.

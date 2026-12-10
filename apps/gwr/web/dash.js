@@ -8,7 +8,7 @@ import { C, kpi, kpiRow, donut, rankBars, timeline } from '/shared/ui/charts.js'
 import { buildXlsx, XLSX_MIME } from '/shared/lib/xlsx.js';
 import { downloadBytes } from '/shared/ui/fileviewer.js';
 import { newReport, brandHeader, brandFooters, table } from '/shared/lib/pdfreport.js';
-import { call, inp, sel, errBox, showErr, hasIssue, openPdf, copyText, openWhatsApp, linkText, statusBadge, STATUS_EN, field } from '/gwr/util.js';
+import { call, inp, sel, errBox, showErr, hasIssue, openPdf, copyText, openWhatsApp, linkText, statusBadge, STATUS_EN, field, remindModal, pendingInfo } from '/gwr/util.js';
 
 const PAGE = 20;
 const STATUS_COLOR = { Draf: C.neutral, 'Menunggu klien': C.warning, Disahkan: C.good, Luput: C.critical, Dibatalkan: '#64748b' };
@@ -254,17 +254,18 @@ export function renderDashboard(view, env, st) {
     }) }, icon('copy'), 'Salin link approval') : null;
     const waBtn = pending && r.ada_pautan ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', 'aria-label': 'WhatsApp pautan kepada klien', onclick: (e) => busy(e.currentTarget, async () => {
       try { const l = await call('getLink', { report_id: r.report_id }); openWhatsApp(l.telefon || r.telefon_klien, linkText(label, l.pautan)); } catch (er) { toast(er.message, 'danger'); }
-    }) }, icon('share'), 'WhatsApp') : null;
+    }) }, icon('share'), 'Hantar link WA') : null;
+    const remindBtn = pending && r.ada_pautan ? el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => remindModal(r, async () => { data = await env.reload(); draw(); }) }, icon('bell'), 'Ingatkan klien') : null;
     const mailBtn = r.status === 'Disahkan' && r.ada_final && (penuh || r.milik_saya) ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => emailModal(r) }, icon('file-text'), 'Emel') : null;
     const delBtn = r.boleh_padam ? el('button', { class: 'btn btn-ghost btn-sm gw-danger', type: 'button', onclick: () => deleteModal(r, async () => { data = await env.reload(); draw(); }) }, icon('x'), 'Padam') : null;
     return el('tr', null,
       el('td', { 'data-label': 'Report info' }, el('a', { href: '#/r/' + encodeURIComponent(r.report_id) }, el('strong', null, r.po_number || '-')), el('div', { class: 'caption num' }, `${r.report_id} · ${d(r.tarikh)}`), el('div', { class: 'caption' }, r.client_company || '')),
       el('td', { 'data-label': 'PIC klien' }, el('div', null, r.client_sign_name || r.pic_name || '-'), r.telefon_klien ? el('div', { class: 'caption num' }, r.telefon_klien) : null),
-      el('td', { 'data-label': 'Draft PDF' }, r.ada_draf ? el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: (e) => busy(e.currentTarget, () => openPdf({ report_id: r.report_id, jenis: 'draf' })) }, icon('external-link'), 'View draft') : el('span', { class: 'caption' }, 'Belum dihantar')),
+      el('td', { 'data-label': 'Draft PDF' }, r.ada_draf ? el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: (e) => busy(e.currentTarget, () => openPdf({ report_id: r.report_id, jenis: 'draf' }, `Draf · ${label}`)) }, icon('eye'), 'View draft') : el('span', { class: 'caption' }, 'Belum dihantar')),
       el('td', { 'data-label': 'Approval status' }, r.status === 'Disahkan' ? badge('Client signed', 'success') : pending ? badge('Pending sign', 'warning') : statusBadge(r.status),
-        r.approved_at ? el('div', { class: 'caption' }, formatDateTime(r.approved_at)) : null, copyBtn),
-      el('td', { 'data-label': 'Final PDF' }, r.ada_final ? el('button', { class: 'btn btn-sm', type: 'button', onclick: (e) => busy(e.currentTarget, () => openPdf({ report_id: r.report_id, jenis: 'final' })) }, icon('download'), 'Download final') : el('span', { class: 'caption' }, '-')),
-      el('td', { 'data-label': 'Tindakan' }, el('div', { class: 'gw-acts' }, waBtn, mailBtn, delBtn, !waBtn && !mailBtn && !delBtn ? el('span', { class: 'caption' }, '-') : null)));
+        r.approved_at ? el('div', { class: 'caption' }, formatDateTime(r.approved_at)) : null, pending ? pendingInfo(r) : null, copyBtn),
+      el('td', { 'data-label': 'Final PDF' }, r.ada_final ? el('button', { class: 'btn btn-sm', type: 'button', onclick: (e) => busy(e.currentTarget, () => openPdf({ report_id: r.report_id, jenis: 'final' }, `Final · ${label}`)) }, icon('eye'), 'View final') : el('span', { class: 'caption' }, '-')),
+      el('td', { 'data-label': 'Tindakan' }, el('div', { class: 'gw-acts' }, remindBtn, waBtn, mailBtn, delBtn, !remindBtn && !waBtn && !mailBtn && !delBtn ? el('span', { class: 'caption' }, '-') : null)));
   }
 
   append(clear(view),

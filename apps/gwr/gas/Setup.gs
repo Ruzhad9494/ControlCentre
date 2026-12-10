@@ -25,6 +25,8 @@ function setupSystem() {
   var added = ensureSettings_(ss);
   if (added.length) report.push('Settings +' + added.join(','));
   formatTextColumns_(ss);
+  var fixed = repairTextColumns_(ss);
+  if (fixed) report.push('Nombor dipulihkan sebagai teks: ' + fixed);
   applyValidation_(ss);
   var folders = ensureFolders_();
   ensureTriggers_();
@@ -51,10 +53,38 @@ function formatTextColumns_(ss) {
   var sh = ss.getSheetByName('Reports');
   var header = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
   ['report_id', 'client_req_id', 'tarikh', 'po_number', 'quotation_number', 'mos_number', 'pic_phone', 'sign_client_phone', 'client_sign_phone', 'time_in', 'time_out',
-    'staff_signature_file_id', 'draft_pdf_file_id', 'client_signature_file_id', 'final_pdf_file_id', 'approval_token_hash', 'approval_nonce'].forEach(function (f) {
+    'staff_signature_file_id', 'draft_pdf_file_id', 'client_signature_file_id', 'final_pdf_file_id', 'approval_token_hash', 'approval_nonce', 'project_id'].forEach(function (f) {
     var col = header.indexOf(f) + 1;
     if (col) sh.getRange(2, col, Math.max(sh.getMaxRows() - 1, 1), 1).setNumberFormat('@');
   });
+}
+
+/**
+ * Pulihkan sel PO / telefon yang Sheets sudah tukar jadi nombor (0134874206 -> 134874206).
+ * Telefon: 0 di depan dipulihkan (phoneVal_). Ditulis semula dengan ' supaya kekal teks. Pulang bilangan sel.
+ */
+function repairTextColumns_(ss) {
+  var sh = ss.getSheetByName('Reports');
+  var last = sh.getLastRow();
+  if (last < 2) return 0;
+  var header = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
+  var n = 0;
+  TEXT_COLS.forEach(function (k) {
+    var col = header.indexOf(k) + 1;
+    if (!col) return;
+    var rg = sh.getRange(2, col, last - 1, 1);
+    var vals = rg.getValues();
+    var changed = false;
+    vals.forEach(function (row) {
+      if (typeof row[0] !== 'number') return;
+      var v = PHONE_COLS.indexOf(k) >= 0 ? phoneVal_(row[0]) : String(row[0]);
+      row[0] = asText_(v);
+      changed = true;
+      n++;
+    });
+    if (changed) rg.setValues(vals);
+  });
+  return n;
 }
 
 function applyValidation_(ss) {
@@ -69,12 +99,12 @@ function applyValidation_(ss) {
   });
 }
 
-/** Folder BSD 5: VP-Files/GWR/<OMP|PSS>/{Images,Signatures,PDF}. */
+/** Folder BSD 5: VP-Files/GWR/<OMP|PSS>. Folder bulan + report dicipta bila fail pertama disimpan (Files.gs reportFolder_). */
 function ensureFolders_() {
   var root = DriveApp.getFolderById(prop_('ROOT_FOLDER_ID'));
   var base = childFolder_(root, 'GWR');
-  DEPTS.forEach(function (d) { var f = childFolder_(base, d); Object.keys(FOLDERS).forEach(function (k) { childFolder_(f, FOLDERS[k]); }); });
-  return [root.getName(), 'GWR/{' + DEPTS.join(',') + '}/{Images,Signatures,PDF}'];
+  DEPTS.forEach(function (d) { childFolder_(base, d); });
+  return [root.getName(), 'GWR/{' + DEPTS.join(',') + '}/<YYYY-MM>/<Lokasi>_<Klien>_<DDMMYYYY>'];
 }
 
 /** Trigger BSD 6: harian 3:00 tandakan pautan klien luput. Tiada pendua. */
@@ -171,22 +201,22 @@ function importOldData() {
         var jobDesc = String(col_(o, ['jobdesc'])).trim();
         var sd = String(col_(o, ['jobshutdown'])).trim().toUpperCase();
         var dt = oldDate_(col_(o, ['date']));
-        appendObj_(sh, t.header, Object.assign(auditRow_(by), {
+        appendObj_(sh, t.header, cellsOut_(Object.assign(auditRow_(by), {
           report_id: nextId_(ss, 'GWR-' + dept, 5), dept: dept, client_req_id: key, tarikh: dt,
           po_number: String(col_(o, ['ponumber'])).trim(), quotation_number: String(col_(o, ['quotationnumber'])).trim(), mos_number: String(col_(o, ['mosnumber'])).trim(), project_id: '',
           client_company: String(col_(o, ['clientcompany'])).trim(), project_title: String(col_(o, ['projecttitle'])).trim(), location: String(col_(o, ['location'])).trim(),
           time_in: String(col_(o, ['timein'])).trim(), time_out: String(col_(o, ['timeout'])).trim(),
-          pic_name: String(col_(o, ['picname'])).trim(), pic_phone: String(col_(o, ['picphone'])).trim().replace(/^'/, ''),
+          pic_name: String(col_(o, ['picname'])).trim(), pic_phone: phoneVal_(col_(o, ['picphone'])),
           job_items_json: JSON.stringify(jobDesc ? [{ desc: jobDesc, remark: '', shutdown: sd.indexOf('YES') === 0, voltage: '' }] : []), job_desc: jobDesc,
           job_shutdown: sd || 'NO', ptw: String(col_(o, ['ptw'])).trim().toUpperCase() === 'YES' ? 'YES' : 'NO',
           unresolved_issue: String(col_(o, ['unresolvedissue'])).trim(), manpower_json: JSON.stringify(man), manpower: manStr,
-          sign_client_name: String(col_(o, ['clientsignname'])).trim(), sign_client_position: String(col_(o, ['clientsignposition'])).trim(), sign_client_phone: String(col_(o, ['clientsignphone'])).trim().replace(/^'/, ''),
+          sign_client_name: String(col_(o, ['clientsignname'])).trim(), sign_client_position: String(col_(o, ['clientsignposition'])).trim(), sign_client_phone: phoneVal_(col_(o, ['clientsignphone'])),
           staff_email: normEmail_(col_(o, ['staffemail'])), staff_name: String(col_(o, ['staffname'])).trim(), staff_position: String(col_(o, ['staffposition'])).trim(),
           staff_signature_file_id: driveIdFromUrl_(col_(o, ['staffsignatureid'])), image_ids_json: JSON.stringify(imgs), upload_keys: '',
           draft_pdf_file_id: driveIdFromUrl_(col_(o, ['draftpdfid'])), approval_token_hash: '', approval_token_expires: '',
           status: st === 'pending' ? 'Luput' : 'Draf', submitted_at: st === 'pending' ? nowIso_() : '',
           client_sign_name: '', client_sign_position: '', client_sign_phone: '', client_email: '', client_signature_file_id: '', final_pdf_file_id: '', approved_at: '', client_ip_hash: '', emel_dihantar: ''
-        }));
+        })));
         seen[key] = true;
         n++;
       });

@@ -165,3 +165,7 @@ body.gw-wide { --max-w: 1480px; }
 .gw-issue { border: 1px solid var(--border); border-left: 4px solid var(--danger); border-radius: var(--radius-ctl); padding: var(--sp-3); display: grid; gap: var(--sp-2); background: var(--surface); }
 .gw-issue-t { display: flex; gap: var(--sp-2); align-items: flex-start; background: rgba(220, 60, 61, .06); border-radius: 8px; padding: var(--sp-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .gw-issue-t .icon { color: var(--danger); flex: none; margin-top: 2px; }
+
+/* Peringatan klien: hari ke-N menunggu (3 hari ke atas = amber) */
+.gw-pend { margin-top: 2px; }
+.gw-pend.lama { color: var(--warning); font-weight: 600; }

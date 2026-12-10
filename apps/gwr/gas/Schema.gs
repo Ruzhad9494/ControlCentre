@@ -28,7 +28,9 @@ var REPORT_HEADERS = [
   'client_sign_name', 'client_sign_position', 'client_sign_phone', 'client_email', 'client_signature_file_id',
   'final_pdf_file_id', 'approved_at', 'client_ip_hash', 'emel_dihantar',
   // 10/12/2026: penghantar sebenar (PIC staf boleh berbeza) + nonce pautan HMAC (Salin Link)
-  'submitted_by', 'approval_nonce'
+  'submitted_by', 'approval_nonce',
+  // 10/12/2026 (2): emel PIC klien (peringatan) + log peringatan
+  'sign_client_email', 'peringatan_at', 'bil_peringatan'
 ];
 
 var SCHEMA = {

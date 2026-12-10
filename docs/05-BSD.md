@@ -194,6 +194,9 @@ Dari `HEADERS` GWR v4.2 lama, dengan perubahan keselamatan.
 | staff_email, staff_name, staff_position | text | ya | PIC staf, diisi dalam borang (lalai dari sesi SSO). `staff_email` = penerima PDF final (10/12/2026) |
 | submitted_by | text | bila hantar | Emel login yang menekan Hantar (pemilik report untuk dashboard) |
 | approval_nonce | text | bila hantar | Nonce pautan klien. Token = HMAC-SHA256(MODULE_SECRET, `gwr-link:<report_id>:<nonce>`) supaya Salin Link boleh diulang; hanya hash token disimpan |
+| sign_client_email | text | tidak | Emel PIC klien (pilihan) untuk peringatan; dicadang di halaman tandatangan (10/12/2026) |
+| peringatan_at | datetime | tidak | Masa peringatan klien terakhir (emel / WhatsApp) |
+| bil_peringatan | number | tidak | Bilangan peringatan untuk pautan semasa; kembali 0 bila pautan baharu dijana |
 | staff_signature_file_id | text | ya | |
 | image_file_ids | JSON text | tidak | Senarai ID gambar |
 | draft_pdf_file_id | text | ya | |
@@ -413,7 +416,7 @@ Senarai `ACTION_ROLES` penuh untuk setiap modul ditulis dalam `apps/<modul>/gas/
 |---|---|---|---|---|
 | hr | `HR/Photos`, `HR/Signatures`, `HR/Resumes`, `HR/Forms` | JPG/PNG (gambar, tandatangan), PDF (resume) | 5MB | hr_admin, interviewer (dept) melalui `getFile`; tandatangan HR sahaja |
 | claimpro | `ClaimPro/Receipts/YYYY-MM`, `ClaimPro/Payments` (bukti terima staf + bukti bayaran syarikat) | JPG/PNG/HEIC/WEBP/PDF | 10MB sefail, 10 resit | pemilik tuntutan, claimpro `admin`/`ketua` |
-| gwr | `GWR/<dept>/Images`, `Signatures`, `PDF` | JPG/PNG, PDF | 5MB/gambar, 10 gambar | staf pemilik, dept (engineer ke atas) melalui `getFile`. PDF final dihantar sebagai lampiran emel kepada staf & klien (tiada perkongsian Drive) |
+| gwr | `GWR/<dept>/<YYYY-MM>/<Lokasi>_<Klien>_<DDMMYYYY>/` satu folder setiap report (konsep gwrpss): `<folder>_Draft.pdf`, `_Final.pdf`, `_StaffSign`, `_ClientSign`, `_Image_<masa>_<n>`; report ID dalam keterangan fail. Fail sebelum 10/12/2026 kekal di `GWR/<dept>/{Images,Signatures,PDF}` | JPG/PNG, PDF | 5MB/gambar, 10 gambar | staf pemilik, dept (engineer ke atas) melalui `getFile`. PDF final dihantar sebagai lampiran emel kepada staf & klien (tiada perkongsian Drive) |
 | ams | `AMS/Photos`, `AMS/Certs`, `AMS/Audits`, `AMS/Returns` | JPG/PNG/HEIC/WEBP/PDF | 10MB (sama ClaimPro) | sijil & gambar aset: semua role ams; gambar audit: admin/auditor; gambar pulang: admin + peminjam |
 | compliance | `Compliance/Vehicles`, `Chargeman`, `StaffCerts`, `IC` | PDF/JPG/PNG/HEIC/WEBP | 10MB | hr_admin, pss, pemilik sijil; folder IC: hr_admin & pss sahaja |
 | claimreport | `ClaimReport/DO/YYYY` | PDF, XLSX | - | role claimreport |

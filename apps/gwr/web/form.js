@@ -162,6 +162,7 @@ export async function renderForm(view, id, env) {
     sign_client_name: inp({ maxlength: 100, value: r?.sign_client_name || '' }),
     sign_client_position: inp({ maxlength: 120, value: r?.sign_client_position || '' }),
     sign_client_phone: inp({ type: 'tel', maxlength: 20, value: r?.sign_client_phone || '', placeholder: 'cth: 0123456789' }),
+    sign_client_email: inp({ type: 'email', maxlength: 120, value: r?.sign_client_email || '', placeholder: 'pilihan: emel@klien.com' }),
     staff_name: inp({ maxlength: 100, value: (mine && r?.staff_name) || mem.nama || me.nama || '' }),
     staff_position: inp({ maxlength: 120, value: (mine && r?.staff_position) || mem.jawatan || me.designation || cap(env.level()) }),
     staff_email: inp({ type: 'email', maxlength: 120, autocomplete: 'email', value: (mine && r?.staff_email) || mem.emel || me.email || '', placeholder: 'cth: aiman@voltake.com' }),
@@ -237,6 +238,7 @@ export async function renderForm(view, id, env) {
       time_in: f.time_in.value, time_out: f.time_out.value, ptw: f.ptw.checked, unresolved_issue: f.unresolved_issue.value,
       job_items: jobs.value(), manpower_items: man.value(),
       sign_client_name: f.sign_client_name.value, sign_client_position: f.sign_client_position.value, sign_client_phone: f.sign_client_phone.value,
+      sign_client_email: f.sign_client_email.value.trim(),
       staff_name: f.staff_name.value.trim(), staff_position: f.staff_position.value.trim(), staff_email: f.staff_email.value.trim(),
     };
     if (canProject) ['tarikh', 'po_number', 'quotation_number', 'mos_number', 'client_company', 'project_title', 'location', 'pic_name', 'pic_phone'].forEach((k) => { o[k] = f[k].value; });
@@ -247,6 +249,7 @@ export async function renderForm(view, id, env) {
     if (f.time_in.value && f.time_out.value && f.time_out.value < f.time_in.value) return 'Time out mesti selepas time in';
     if (!r && !f.po_number.value.trim()) return 'Isi No. PO dahulu (draf disimpan ikut No. PO)';
     if (f.staff_email.value.trim() && !EMAIL_RE.test(f.staff_email.value.trim())) return 'Emel staf tak sah';
+    if (f.sign_client_email.value.trim() && !EMAIL_RE.test(f.sign_client_email.value.trim())) return 'Emel PIC klien tak sah';
     if (!submit) return '';
     const miss = [];
     if (!f.tarikh.value) miss.push('Tarikh');
@@ -329,7 +332,8 @@ export async function renderForm(view, id, env) {
       el('p', { class: 'caption', style: 'margin:0' }, 'Dikecilkan sendiri supaya cepat naik walaupun signal lemah. 6 gambar setiap muka.'), imgHost),
     sec(7, 'PIC klien (tandatangan)',
       el('label', { class: 'check' }, samePic, 'Sama seperti PIC klien projek'),
-      field('Nama PIC klien', f.sign_client_name), field('Jawatan PIC klien', f.sign_client_position), field('Telefon PIC klien (WhatsApp)', f.sign_client_phone)),
+      field('Nama PIC klien', f.sign_client_name), field('Jawatan PIC klien', f.sign_client_position), field('Telefon PIC klien (WhatsApp)', f.sign_client_phone),
+      field('Emel PIC klien', f.sign_client_email, { hint: 'Pilihan. Untuk peringatan emel jika klien lambat sign; juga dicadang di halaman tandatangan.' })),
     sec(8, 'PIC staf & tandatangan',
       field('Nama technician / staf', f.staff_name, { required: true }),
       field('Jawatan', f.staff_position),
