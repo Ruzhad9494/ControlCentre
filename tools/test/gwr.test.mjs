@@ -297,24 +297,31 @@ test('PIC staf dari borang: PDF final ke emel staf yang diisi; hantar semula eme
   assert.equal(ok(await call(gas, U.mgr, 'resendEmail', { report_id: id })).dihantar, 'klien,staf,cc');
 });
 
-test('Nombor sebagai teks: telefon & PO ditulis dengan \' (0 di depan kekal); sel lama yang jadi nombor dipulihkan oleh setupSystem', async () => {
+test('Nombor sebagai teks: sel telefon & PO diformat Plain text sebelum ditulis; setupSystem baiki sel lama (nombor / teks tanpa 0 / ada \')', async () => {
   const gas = setupGwrGas();
   const id = ok(await call(gas, U.eng, 'saveReport', { client_req_id: rid(), ...PROJECT, po_number: '4500012345', pic_phone: '0134874206', sign_client_phone: '0174046483' })).report_id;
   const sh = gas.spreadsheet.getSheetByName('Reports');
   const h = sh.header();
-  const line = sh.data.find((x) => x[h.indexOf('report_id')] === id);
-  assert.deepEqual([line[h.indexOf('pic_phone')], line[h.indexOf('sign_client_phone')], line[h.indexOf('po_number')]], ["'0134874206", "'0174046483", "'4500012345"], 'ditulis sebagai teks');
+  const ri = sh.data.findIndex((x) => x[h.indexOf('report_id')] === id);
+  const line = sh.data[ri];
+  assert.deepEqual([line[h.indexOf('pic_phone')], line[h.indexOf('sign_client_phone')], line[h.indexOf('po_number')]], ['0134874206', '0174046483', '4500012345'], 'teks biasa, tiada \'');
+  const fmt = (k) => sh.formats.some((f) => f.f === '@' && f.row === ri + 1 && f.col === h.indexOf(k) + 1);
+  assert.ok(['pic_phone', 'sign_client_phone', 'po_number', 'client_sign_phone'].every(fmt), 'sel baris baharu diformat @ sebelum ditulis');
   const d = ok(await call(gas, U.eng, 'getReport', { report_id: id }));
-  assert.deepEqual([d.pic_phone, d.sign_client_phone, d.po_number, d.telefon_klien], ['0134874206', '0174046483', '4500012345', '0174046483'], 'dibaca tanpa \'');
-  // data lama yang Sheets sudah tukar jadi nombor
-  line[h.indexOf('pic_phone')] = 134874206;
-  line[h.indexOf('sign_client_phone')] = 174046483;
+  assert.deepEqual([d.pic_phone, d.sign_client_phone, d.po_number, d.telefon_klien], ['0134874206', '0174046483', '4500012345', '0174046483']);
+  // data lama yang Sheets sudah rosakkan
+  line[h.indexOf('pic_phone')] = 134874206;            // nombor
+  line[h.indexOf('sign_client_phone')] = '174046483';  // teks tanpa 0 (sel @ selepas rosak)
+  line[h.indexOf('client_sign_phone')] = "'0123456789"; // ' tertinggal
   line[h.indexOf('mos_number')] = 77;
+  line[h.indexOf('quotation_number')] = 'QT-9';
   assert.equal(ok(await call(gas, U.eng, 'getReport', { report_id: id })).pic_phone, '0134874206', 'paparan pulihkan 0');
-  gas.ctx.setupSystem();
-  assert.deepEqual([line[h.indexOf('pic_phone')], line[h.indexOf('sign_client_phone')], line[h.indexOf('mos_number')]], ["'0134874206", "'0174046483", "'77"], 'setupSystem baiki sel');
-  ok(await call(gas, U.eng, 'saveReport', { report_id: id, pic_phone: '+60 12-345 6789' }));
-  assert.equal(ok(await call(gas, U.eng, 'getReport', { report_id: id })).pic_phone, '+60 12-345 6789');
+  const rep = gas.ctx.setupSystem();
+  assert.ok(rep.includes('Nombor dibaiki sebagai teks: 4'), rep.join(' | '));
+  assert.deepEqual(['pic_phone', 'sign_client_phone', 'client_sign_phone', 'mos_number', 'quotation_number', 'po_number'].map((k) => line[h.indexOf(k)]),
+    ['0134874206', '0174046483', '0123456789', '77', 'QT-9', '4500012345']);
+  ok(await call(gas, U.eng, 'saveReport', { report_id: id, pic_phone: '60123456789' }));
+  assert.equal(ok(await call(gas, U.eng, 'getReport', { report_id: id })).pic_phone, '60123456789', '60... tidak ditambah 0');
 });
 
 test('Peringatan klien (remindClient): emel / WhatsApp, pautan sama tidak dimatikan, dikira & dilog; hanya pautan aktif', async () => {

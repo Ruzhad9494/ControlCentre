@@ -88,20 +88,28 @@ function isPreparer_(user) { return PREPARERS.indexOf(level_(user)) >= 0; }
 function textVal_(v) { return String(unsanitize_(v === null || v === undefined ? '' : v)).replace(/^'(?=[0-9+])/, ''); }
 
 /**
- * Lajur nombor yang MESTI kekal teks (0 di depan telefon, PO bernombor). Sheets tukar "0134874206" jadi nombor
- * 134874206 bila baris baharu di luar julat berformat '@' -> tulis dengan ' di depan (Sheets simpan sebagai teks,
- * ' tidak dipaparkan). Hanya semasa tulis; objek dalam memori kekal bersih.
+ * Lajur nombor yang MESTI kekal teks (0 di depan telefon, PO bernombor). Sheets tukar "0134874206" jadi 134874206
+ * bila sel tidak berformat Plain text ('@'), contohnya baris baharu di luar julat yang diformat semasa setup.
+ * Cara: format sel itu '@' DAHULU, kemudian tulis teks biasa (tanpa ' di depan).
  */
 var TEXT_COLS = ['po_number', 'quotation_number', 'mos_number', 'project_id', 'pic_phone', 'sign_client_phone', 'client_sign_phone'];
 var PHONE_COLS = ['pic_phone', 'sign_client_phone', 'client_sign_phone'];
-function asText_(v) {
-  var s = String(v === null || v === undefined ? '' : v);
-  return /^[0-9+][0-9\s()+-]*$/.test(s) ? "'" + s : s;
+
+function textFormatRow_(sh, header, rowNum) {
+  TEXT_COLS.forEach(function (k) { var c = header.indexOf(k) + 1; if (c) sh.getRange(rowNum, c, 1, 1).setNumberFormat('@'); });
 }
-function cellsOut_(f) {
-  var o = {};
-  Object.keys(f).forEach(function (k) { o[k] = TEXT_COLS.indexOf(k) >= 0 && f[k] !== '' && f[k] !== null && f[k] !== undefined ? asText_(f[k]) : f[k]; });
-  return o;
+/** updateRowObj_ + format teks bila ada lajur nombor-teks. */
+function writeRow_(sh, header, rowNum, f) {
+  if (Object.keys(f).some(function (k) { return TEXT_COLS.indexOf(k) >= 0; })) textFormatRow_(sh, header, rowNum);
+  updateRowObj_(sh, header, rowNum, f);
+}
+/** appendObj_ versi selamat-teks: baris baharu diformat '@' pada lajur nombor-teks sebelum nilai ditulis. */
+function appendRowText_(sh, header, obj) {
+  var rowNum = sh.getLastRow() + 1;
+  if (rowNum > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), 1);
+  textFormatRow_(sh, header, rowNum);
+  var line = header.map(function (h) { return Object.prototype.hasOwnProperty.call(obj, h) ? sanitizeForSheet(obj[h]) : ''; });
+  sh.getRange(rowNum, 1, 1, header.length).setValues([line]);
 }
 /** Telefon yang sudah rosak jadi nombor (134874206) -> pulihkan 0 di depan (nombor Malaysia). */
 function phoneVal_(v) {
@@ -435,7 +443,7 @@ function saveReport_(ss, user, p) {
     f.updated_at = now; f.updated_by = user.email;
     if (cur) {
       if (String(cur.status) !== 'Draf') { f.status = 'Draf'; f.approval_token_hash = ''; f.approval_token_expires = ''; f.approval_nonce = ''; }
-      updateRowObj_(sh, t2.header, cur._row, cellsOut_(f));
+      writeRow_(sh, t2.header, cur._row, f);
       saved = Object.assign({}, cur, f);
     } else {
       var dept = String(p.dept || depts[0]).toUpperCase();
@@ -444,7 +452,7 @@ function saveReport_(ss, user, p) {
         report_id: nextId_(ss, 'GWR-' + dept, 5), dept: dept, client_req_id: reqId, status: 'Draf', image_ids_json: '[]', upload_keys: '',
         staff_email: user.email, staff_name: String(user.nama || ''), staff_signature_file_id: '', draft_pdf_file_id: '', final_pdf_file_id: '', emel_dihantar: ''
       }, f);
-      appendObj_(sh, t2.header, cellsOut_(saved));
+      appendRowText_(sh, t2.header, saved);
     }
   } finally {
     lock.releaseLock();
@@ -488,7 +496,7 @@ function addImages_(ss, user, p) {
     k2.push(batch);
     var f = { image_ids_json: JSON.stringify(imgs), upload_keys: k2.slice(-60).join(','), updated_at: nowIso_(), updated_by: user.email };
     if (String(r.status) !== 'Draf') { f.status = 'Draf'; f.approval_token_hash = ''; f.approval_token_expires = ''; f.approval_nonce = ''; }
-    updateRowObj_(sh, t.header, r._row, cellsOut_(f));
+    writeRow_(sh, t.header, r._row, f);
     count = imgs.length;
   } catch (e) {
     ids.forEach(function (x) { trashFile_(x.id); });
@@ -558,7 +566,7 @@ function submitReport_(ss, user, p) {
     oldPdf = String(r.draft_pdf_file_id || '');
     var merged = Object.assign({}, r, f);
     f.draft_pdf_file_id = buildPdf_(merged, s, false);
-    updateRowObj_(sh, t.header, r._row, cellsOut_(f));
+    writeRow_(sh, t.header, r._row, f);
     saved = Object.assign(merged, f);
   } catch (e) {
     trashFile_(sigId);
@@ -584,7 +592,7 @@ function rotateToken_(ss, user, r0, s, why) {
     var r = t.rows.filter(function (x) { return !isDeleted_(x) && String(x.report_id) === String(r0.report_id); })[0];
     if (!r || ['Menunggu klien', 'Luput'].indexOf(String(r.status)) < 0) throw httpError_(409, 'Report telah berubah. Muat semula.');
     var f = { status: 'Menunggu klien', approval_token_hash: sha256Hex_(token), approval_nonce: nonce, peringatan_at: '', bil_peringatan: 0, approval_token_expires: new Date(Date.now() + days * 864e5).toISOString(), updated_at: nowIso_(), updated_by: user.email };
-    updateRowObj_(sh, t.header, r._row, cellsOut_(f));
+    writeRow_(sh, t.header, r._row, f);
     saved = Object.assign({}, r, f);
   } finally {
     lock.releaseLock();
@@ -669,7 +677,7 @@ function remindClient_(ss, user, p) {
     }
     f.peringatan_at = nowIso_();
     f.bil_peringatan = bil;
-    updateRowObj_(sh, t.header, r._row, cellsOut_(f));
+    writeRow_(sh, t.header, r._row, f);
   } finally {
     lock.releaseLock();
   }
@@ -840,7 +848,7 @@ function clientApprove_(ss, user, p) {
     };
     var merged = Object.assign({}, r, f);
     try { f.final_pdf_file_id = buildPdf_(merged, s, true); } catch (e) { f.final_pdf_file_id = ''; Logger.log('PDF final gagal: ' + e); }
-    updateRowObj_(sh, t.header, r._row, cellsOut_(f));
+    writeRow_(sh, t.header, r._row, f);
     saved = Object.assign(merged, f);
   } catch (e) {
     trashFile_(sigId);

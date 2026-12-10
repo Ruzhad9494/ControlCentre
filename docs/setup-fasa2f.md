@@ -188,7 +188,7 @@ Uji ringkas selepas deploy:
 - **PDF draf & final dibuka dalam popup** dalam sistem (pdf.js), bukan muat turun terus. Butang **Muat turun** ada di dalam popup.
 - **Ingatkan klien** (tab Document dan halaman butiran, report Pending sahaja): satu klik **Emel** (emel peringatan + pautan ke emel PIC klien) atau **WhatsApp** (teks peringatan + pautan sama). Pautan tidak dimatikan. Lajur Approval status papar "Hari ke-N" dan "Diingatkan Nx (terakhir DD/MM/YYYY)"; 3 hari ke atas ditanda amber.
 - Borang seksyen 7: medan baharu **Emel PIC klien** (pilihan) untuk peringatan; emel ini juga diisi automatik di halaman tandatangan klien.
-- **Nombor kekal teks**: telefon, PO, quotation, MOS ditulis sebagai teks (0 di depan tidak hilang). `setupSystem` membaiki sel lama yang sudah jadi nombor (cth 134874206 -> 0134874206).
+- **Nombor kekal teks**: sel telefon, PO, quotation, MOS diformat Plain text sebelum ditulis (0 di depan tidak hilang). `setupSystem` membaiki sel lama: nombor, teks tanpa 0 (cth 134874206 -> 0134874206) dan `'` yang tertinggal. Log sentiasa tulis "Nombor dibaiki sebagai teks: N".
 - **Drive ikut konsep gwrpss**: satu folder setiap report.
 
 ```
@@ -205,7 +205,7 @@ Lokasi = teks sebelum koma pertama, ruang jadi `_`, hanya huruf/nombor/`_`. Repo
 Langkah (Apps Script `VP-gwr`):
 
 1. Paste semula: **`Actions`**, **`Schema`**, **`Setup`**, **`Files`**, **`Pdf`**. Ctrl+S.
-2. Run **`setupSystem`**. Lajur baharu `sign_client_email`, `peringatan_at`, `bil_peringatan`; log menyebut "Nombor dipulihkan sebagai teks: N" jika ada sel dibaiki.
+2. Run **`setupSystem`**. Log mesti tunjuk `Reports +sign_client_email,peringatan_at,bil_peringatan` (kali pertama sahaja) dan `Nombor dibaiki sebagai teks: N`. Jika tiada `+sign_client_email`, fail `Schema` belum dikemas kini.
 3. **Deploy > Manage deployments >** pensel **> Version: New version > Deploy**.
 
 Uji ringkas: Document > View draft (popup, bukan muat turun); report Pending > Ingatkan klien > Emel / WhatsApp; semak nombor PIC bermula dengan 0; hantar report baharu dan semak folder Drive `GWR/<dept>/<YYYY-MM>/<Lokasi>_<Klien>_<DDMMYYYY>/`.

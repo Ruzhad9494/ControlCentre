@@ -26,7 +26,7 @@ function setupSystem() {
   if (added.length) report.push('Settings +' + added.join(','));
   formatTextColumns_(ss);
   var fixed = repairTextColumns_(ss);
-  if (fixed) report.push('Nombor dipulihkan sebagai teks: ' + fixed);
+  report.push('Nombor dibaiki sebagai teks: ' + fixed);
   applyValidation_(ss);
   var folders = ensureFolders_();
   ensureTriggers_();
@@ -60,8 +60,11 @@ function formatTextColumns_(ss) {
 }
 
 /**
- * Pulihkan sel PO / telefon yang Sheets sudah tukar jadi nombor (0134874206 -> 134874206).
- * Telefon: 0 di depan dipulihkan (phoneVal_). Ditulis semula dengan ' supaya kekal teks. Pulang bilangan sel.
+ * Pulihkan sel PO / telefon yang Sheets sudah rosakkan:
+ *  - disimpan sebagai nombor (134874206), atau teks tanpa 0 (sel '@' selepas rosak: "134874206")
+ *  - ' tertinggal di depan ("'0134874206")
+ * Telefon: 0 di depan dipulihkan (phoneVal_: 8-10 digit bermula 1-9, bukan 60...). Lajur diformat '@' dan
+ * ditulis semula sebagai teks biasa. Pulang bilangan sel yang dibaiki.
  */
 function repairTextColumns_(ss) {
   var sh = ss.getSheetByName('Reports');
@@ -76,12 +79,12 @@ function repairTextColumns_(ss) {
     var vals = rg.getValues();
     var changed = false;
     vals.forEach(function (row) {
-      if (typeof row[0] !== 'number') return;
-      var v = PHONE_COLS.indexOf(k) >= 0 ? phoneVal_(row[0]) : String(row[0]);
-      row[0] = asText_(v);
-      changed = true;
-      n++;
+      var v = row[0];
+      if (v === '' || v === null || v === undefined) return;
+      var fixed = PHONE_COLS.indexOf(k) >= 0 ? phoneVal_(v) : textVal_(v);
+      if (typeof v === 'number' || fixed !== String(v)) { row[0] = fixed; changed = true; n++; }
     });
+    rg.setNumberFormat('@');
     if (changed) rg.setValues(vals);
   });
   return n;
@@ -201,7 +204,7 @@ function importOldData() {
         var jobDesc = String(col_(o, ['jobdesc'])).trim();
         var sd = String(col_(o, ['jobshutdown'])).trim().toUpperCase();
         var dt = oldDate_(col_(o, ['date']));
-        appendObj_(sh, t.header, cellsOut_(Object.assign(auditRow_(by), {
+        appendRowText_(sh, t.header, Object.assign(auditRow_(by), {
           report_id: nextId_(ss, 'GWR-' + dept, 5), dept: dept, client_req_id: key, tarikh: dt,
           po_number: String(col_(o, ['ponumber'])).trim(), quotation_number: String(col_(o, ['quotationnumber'])).trim(), mos_number: String(col_(o, ['mosnumber'])).trim(), project_id: '',
           client_company: String(col_(o, ['clientcompany'])).trim(), project_title: String(col_(o, ['projecttitle'])).trim(), location: String(col_(o, ['location'])).trim(),
@@ -216,7 +219,7 @@ function importOldData() {
           draft_pdf_file_id: driveIdFromUrl_(col_(o, ['draftpdfid'])), approval_token_hash: '', approval_token_expires: '',
           status: st === 'pending' ? 'Luput' : 'Draf', submitted_at: st === 'pending' ? nowIso_() : '',
           client_sign_name: '', client_sign_position: '', client_sign_phone: '', client_email: '', client_signature_file_id: '', final_pdf_file_id: '', approved_at: '', client_ip_hash: '', emel_dihantar: ''
-        })));
+        }));
         seen[key] = true;
         n++;
       });
