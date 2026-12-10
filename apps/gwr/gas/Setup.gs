@@ -51,7 +51,7 @@ function formatTextColumns_(ss) {
   var sh = ss.getSheetByName('Reports');
   var header = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
   ['report_id', 'client_req_id', 'tarikh', 'po_number', 'quotation_number', 'mos_number', 'pic_phone', 'sign_client_phone', 'client_sign_phone', 'time_in', 'time_out',
-    'staff_signature_file_id', 'draft_pdf_file_id', 'client_signature_file_id', 'final_pdf_file_id', 'approval_token_hash'].forEach(function (f) {
+    'staff_signature_file_id', 'draft_pdf_file_id', 'client_signature_file_id', 'final_pdf_file_id', 'approval_token_hash', 'approval_nonce'].forEach(function (f) {
     var col = header.indexOf(f) + 1;
     if (col) sh.getRange(2, col, Math.max(sh.getMaxRows() - 1, 1), 1).setNumberFormat('@');
   });

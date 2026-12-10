@@ -107,7 +107,7 @@ Admin > Akses modul > **GWR**: setiap staf OMP / PSS diberi satu role (`manager`
 | 11 | Folder `VP-Files/GWR` | Tiada "anyone with link" |
 | 12 | `VP-GWR` > File > Share > Publish to web | Tiada yang diterbitkan |
 
-Batalkan report ujian (manager > Batalkan) sebelum go-live.
+Padam report ujian (Dashboard > Document > Padam) sebelum go-live.
 
 **Go-live:**
 1. Sheet `VP-Access` > tab Modules > baris `gwr` > `status` = **`aktif`**.
@@ -146,3 +146,39 @@ Kalau Apps Script `VP-gwr` sudah disetup, buat ini sekali:
 
 Nota: penukar HTML ke PDF Google tidak sama 100% dengan pelayar. Susun atur dibina dengan jadual (bukan flex/grid) supaya
 selamat. Jika ada bahagian yang lari (contoh muka kosong tambahan), hantar screenshot PDF `ujiPdf` untuk diselaraskan.
+
+## Kemas kini 10/12/2026: borang + pratonton, cari draf, padam, dashboard 5 tab
+
+Perubahan (ikut sistem lama gwrpss dan keputusan 10/12/2026):
+
+- **Semua role staf boleh cipta & hantar report sendiri** (technician juga). Technician yang sambung draf orang lain: maklumat projek dikunci.
+- **Pratonton A4 langsung** semasa isi borang (borang kiri, pratonton kanan; telefon: butang Borang / Pratonton). PDF rasmi tetap dijana server.
+- **Cari Maklumat Draf & Pending** dalam borang: isi No. PO atau biar kosong, tekan Cari Maklumat. Senarai Draf / Pending department dengan butang **Pilih** dan **Salin link**.
+- **Gambar wajib minimum 1** sebelum hantar. Draf boleh disimpan tanpa gambar (No. PO sahaja wajib).
+- **PIC staf**: nama, jawatan dan **emel staf** diisi dalam borang (lalai dari login). PDF final dihantar ke emel ini selepas klien sign.
+- **Tandatangan staf**: **Lukis terus** atau **Upload gambar** (latar putih dibuang sendiri, boleh dimatikan).
+- **Salin link** boleh diulang tanpa matikan pautan (token HMAC + `approval_nonce`). Pautan lama sebelum kemas kini ini: tekan "Jana pautan baharu" sekali.
+- **Padam** (padam lembut, rekod & fail disimpan untuk audit): manager / superadmin boleh padam apa-apa status (sebab wajib jika sudah dihantar). Staf lain hanya boleh padam **draf yang dia cipta sendiri**; yang lain hubungi manager / superadmin.
+- **Dashboard**: Overview (KPI, donut status, graf 10 hari, recent reports), Job Monitoring, Issue & Risk, Performance (manager sahaja), Document (View draft, status approval + Salin link, Download final, Emel, WhatsApp, Padam). Penapis Mula / Akhir + Refresh, **muat turun senarai report Excel / PDF ikut julat tarikh**.
+- **Siapa nampak apa**: manager / superadmin nampak semua report department dalam skop. Role lain nampak **report sendiri sahaja** dalam dashboard (draf / pending department masih boleh dicari melalui Cari Maklumat untuk sambung kerja).
+
+Langkah (Apps Script `VP-gwr`):
+
+1. Paste semula dari GitHub folder `apps/gwr/gas/`: **`Actions`**, **`Schema`**, **`Setup`**, **`Notify`**. Ctrl+S.
+2. Run **`setupSystem`**. Tab Reports dapat lajur baharu `submitted_by` dan `approval_nonce` (di hujung).
+3. **Deploy > Manage deployments >** pensel **> Version: New version > Deploy**. URL `/exec` kekal.
+4. Cloudflare: tiada perubahan env. Frontend dikemas kini sendiri selepas push ke `main`.
+
+Uji ringkas selepas deploy:
+
+| # | Langkah | Jangkaan |
+|---|---|---|
+| 1 | Technician > Report baru, isi PO & klien | Pratonton kanan berubah ikut taipan |
+| 2 | Simpan draf tanpa gambar | Berjaya, muncul dalam dashboard technician |
+| 3 | Akaun lain > Report baru > Cari Maklumat (kosong) | Draf tadi tersenarai, Pilih buka borang |
+| 4 | Hantar tanpa gambar | Ditolak "Gambar (minimum 1)" |
+| 5 | Upload gambar sign atas kertas putih | Latar hilang, sign hitam dalam pratonton muka 2 |
+| 6 | Hantar, kemudian Document > Salin link approval | Pautan sama dengan yang dihantar |
+| 7 | Klien sign | Emel PDF final sampai ke emel staf dalam borang |
+| 8 | Technician cuba padam report pending | Tiada butang padam; manager boleh padam dengan sebab |
+| 9 | Manager > set Mula / Akhir > Excel / PDF | Fail senarai report julat itu dimuat turun |

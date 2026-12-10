@@ -74,7 +74,8 @@ async function run(job, call, onProgress) {
   }
   if (job.step === 'submit') {
     onProgress('Menjana PDF & pautan klien...');
-    const r = await call('submitReport', { report_id: job.report_id, submit_id: job.submit_id, tandatangan: { data: job.signature }, staff_position: job.staff_position });
+    const r = await call('submitReport', { report_id: job.report_id, submit_id: job.submit_id, tandatangan: { data: job.signature }, staff_position: job.staff_position,
+      staff_name: job.fields?.staff_name, staff_email: job.fields?.staff_email });
     job.step = 'done';
     return r;
   }

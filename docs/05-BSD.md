@@ -191,7 +191,9 @@ Dari `HEADERS` GWR v4.2 lama, dengan perubahan keselamatan.
 | manpower | text | ya | |
 | job_shutdown | enum | ya | `NO`, `YES - LV`, `YES - MV`, `YES - LV/MV` |
 | ptw | enum | ya | `YES`, `NO` |
-| staff_email, staff_name, staff_position | text | ya | Dari sesi SSO, bukan input |
+| staff_email, staff_name, staff_position | text | ya | PIC staf, diisi dalam borang (lalai dari sesi SSO). `staff_email` = penerima PDF final (10/12/2026) |
+| submitted_by | text | bila hantar | Emel login yang menekan Hantar (pemilik report untuk dashboard) |
+| approval_nonce | text | bila hantar | Nonce pautan klien. Token = HMAC-SHA256(MODULE_SECRET, `gwr-link:<report_id>:<nonce>`) supaya Salin Link boleh diulang; hanya hash token disimpan |
 | staff_signature_file_id | text | ya | |
 | image_file_ids | JSON text | tidak | Senarai ID gambar |
 | draft_pdf_file_id | text | ya | |
@@ -360,7 +362,7 @@ Had `admin` Portal dan `hr_admin` (semakan server, `protectedTarget_`): tak bole
 | VP-HR.Interviews | hr_admin R semua + CRU sendiri · interviewer CRU (sendiri; satu penilaian setiap pemohon) |
 | VP-CostCalc.Rates | admin CRU · user R |
 | VP-CostCalc.Estimates | user CRU (sendiri), R (semua dalam dept) · admin CRUD |
-| VP-GWR.Reports | technician/chargeman CRU (sendiri, U hanya status `Draf`) · engineer/supervisor R (dept) + CRU sendiri · manager R (dept) + D (dengan sebab) · public U medan klien sahaja melalui token sah · viewer R |
+| VP-GWR.Reports | (10/12/2026) semua role staf CRU report sendiri; R/U draf & pending department melalui Cari Maklumat; dashboard = report sendiri · D draf yang dicipta sendiri · manager / superadmin R semua dept dalam skop + D apa-apa status (sebab wajib jika sudah dihantar, padam lembut) · public U medan klien sahaja melalui token sah |
 | VP-AMS.Assets, CalibrationLog | admin CRUD (D = lupus lembut) · auditor R · staff R semua aset (ikut sistem lama; tanpa emel pemegang) |
 | VP-AMS.Audits | auditor CR · admin CR (sistem lama: admin juga audit) · staff tiada akses |
 | VP-AMS.Movements | semua role C (pinjam, troli), R/U sendiri (pulang) · admin R semua + U (sahkan pemulangan / terima terus) |

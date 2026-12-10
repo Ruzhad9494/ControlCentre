@@ -1,15 +1,16 @@
 /**
  * Actions.gs - web app GWR (F-30 hingga F-34; BSD 3.4, 4.1, 4.2, 4.3; IPD 2F).
  *
- * Role (BSD 4.1; sistem lama v4.2: login kata laluan "manager" / "engineer" (OMP: "supervisor") / "technician"):
- *   manager, supervisor, engineer, chargeman  isi maklumat projek (PO, quotation, MOS, klien, tajuk, lokasi, PIC),
- *                                            nampak semua report department sendiri
- *   technician                               sambung draf yang disediakan (maklumat projek dikunci, sistem lama
- *                                            applyRoleUI), nampak report sendiri + draf terbuka department
- *   manager sahaja                           batalkan report (sistem lama: padam dengan PIN admin)
- *   public (melalui /public/api + Turnstile) semak & tandatangan dengan token sekali guna
+ * Role (BSD 4.1; kemas kini 10/12/2026):
+ *   semua role staf     cipta & hantar report sendiri (technician juga), sambung draf / pending department
+ *                       (Cari Maklumat Draf & Pending), dashboard = report SENDIRI sahaja
+ *   manager, superadmin dashboard penuh department, padam report apa-apa status (dengan sebab)
+ *   pemilik             padam draf sendiri yang silap; yang lain minta manager / superadmin
+ *   maklumat projek     boleh diubah oleh pencipta report, manager / supervisor / engineer / chargeman;
+ *                       technician yang sambung draf orang lain: medan projek dikunci (sistem lama applyRoleUI)
+ *   public (melalui /public/api + Turnstile) semak & tandatangan dengan token
  * Department: skop `dept=OMP,PSS` di Akses modul, kosong = department staf. Mesti OMP atau PSS.
- * Identiti staf (emel, nama) dari sesi: sistem lama ditaip sendiri dalam borang.
+ * PIC staf (nama, jawatan, emel) diisi dalam borang, lalai dari sesi. PDF final dihantar ke emel staf itu.
  */
 
 // Literal (bukan LEVELS dari Schema.gs): Apps Script muat fail ikut susunan, Actions dimuat dahulu.
@@ -21,6 +22,10 @@ var ACTION_ROLES = {
   addImages:       STAFF_ROLES,
   submitReport:    STAFF_ROLES,
   regenerateLink:  STAFF_ROLES,
+  getLink:         STAFF_ROLES,
+  searchDrafts:    STAFF_ROLES,
+  deleteReport:    STAFF_ROLES,
+  resendEmail:     STAFF_ROLES,
   getFile:         STAFF_ROLES,
   cancelReport:    ['manager'],
   getSignRequest:  ['public'],
@@ -54,6 +59,10 @@ function routeGwr_(req) {
     case 'addImages':      return addImages_(ss, user, p);
     case 'submitReport':   return submitReport_(ss, user, p);
     case 'regenerateLink': return regenerateLink_(ss, user, p);
+    case 'getLink':        return getLink_(ss, user, p);
+    case 'searchDrafts':   return searchDrafts_(ss, user, p);
+    case 'deleteReport':   return deleteReport_(ss, user, p);
+    case 'resendEmail':    return resendEmail_(ss, user, p);
     case 'getFile':        return getFile_(ss, user, p);
     case 'cancelReport':   return cancelReport_(ss, user, p);
     case 'getSignRequest': return getSignRequest_(ss, p);
@@ -168,13 +177,37 @@ function reportsRows_(ss) {
   return readTable_(sheet_(ss, 'Reports')).rows.filter(function (r) { return !isDeleted_(r) && String(r.report_id); });
 }
 
-function isMine_(r, user) { return String(r.staff_email) === String(user.email) || String(r.created_by) === String(user.email); }
+function isMine_(r, user) {
+  var e = String(user.email);
+  return String(r.staff_email) === e || String(r.created_by) === e || String(r.submitted_by || '') === e;
+}
+function isManager_(user) { return level_(user) === 'manager'; }
 
-/** Boleh lihat: dept dalam skop; technician hanya report sendiri + yang masih terbuka (untuk sambung draf). */
+/**
+ * Boleh buka: dept dalam skop; manager / superadmin semua; yang lain report sendiri + yang masih terbuka
+ * (Draf / Menunggu klien / Luput) supaya boleh sambung draf orang lain melalui Cari Maklumat.
+ */
 function canView_(r, user) {
   if (userDepts_(user).indexOf(String(r.dept)) < 0) return false;
-  if (level_(user) !== 'technician') return true;
+  if (isManager_(user)) return true;
   return isMine_(r, user) || OPEN_STATUSES.indexOf(String(r.status)) >= 0;
+}
+
+/** Dashboard / senarai: manager / superadmin semua dalam skop, yang lain report sendiri sahaja. */
+function canList_(r, user) {
+  if (userDepts_(user).indexOf(String(r.dept)) < 0) return false;
+  return isManager_(user) || isMine_(r, user);
+}
+
+/** Padam: manager / superadmin apa-apa status; pemilik (pencipta) draf sendiri sahaja. */
+function canDelete_(r, user) {
+  if (isManager_(user)) return true;
+  return String(r.status) === 'Draf' && String(r.created_by) === String(user.email);
+}
+
+/** Medan projek: pencipta report atau role penyedia (sistem lama: manager / engineer). */
+function canEditProject_(r, user) {
+  return !r || isPreparer_(user) || String(r.created_by) === String(user.email);
 }
 
 function mustReport_(rows, user, id, action) {
@@ -191,13 +224,29 @@ function expired_(r) {
   return String(r.status) === 'Luput' || (String(r.status) === 'Menunggu klien' && isFinite(e) && e < Date.now());
 }
 
-function newToken_() {
-  return (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '').toLowerCase().slice(0, 64);
+function hex_(bytes) {
+  return bytes.map(function (b) { return ('0' + ((b + 256) % 256).toString(16)).slice(-2); }).join('');
+}
+
+/**
+ * Token pautan klien = HMAC-SHA256(MODULE_SECRET, 'gwr-link:<report_id>:<nonce>'), 64 hex.
+ * Sheet simpan nonce + hash token sahaja: token tidak boleh dibina tanpa rahsia skrip, tetapi staf boleh
+ * "Salin Link" semula (getLink) tanpa mematikan pautan. Pautan baharu = nonce baharu (yang lama mati).
+ */
+function linkToken_(reportId, nonce) {
+  return hex_(Utilities.computeHmacSha256Signature('gwr-link:' + reportId + ':' + nonce, prop_('MODULE_SECRET')));
+}
+function newNonce_() {
+  return (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '').toLowerCase().slice(0, 40);
 }
 
 function signLink_(s, token) {
   var base = String(s.portal_url || '').replace(/\/+$/, '');
   return (base || '') + '/public/gwr-sign/?t=' + token;
+}
+
+function linkPhone_(r) {
+  return textVal_(r.sign_client_phone || r.pic_phone);
 }
 
 function auditRow_(by) {
@@ -211,10 +260,14 @@ function summary_(r, user) {
   return {
     report_id: String(r.report_id), dept: String(r.dept), tarikh: dateStr_(r.tarikh), po_number: textVal_(r.po_number),
     client_company: textVal_(r.client_company), project_title: textVal_(r.project_title), location: textVal_(r.location),
-    staff_name: textVal_(r.staff_name), status: st, job_shutdown: String(r.job_shutdown || ''), ptw: String(r.ptw || ''),
+    staff_name: textVal_(r.staff_name), staff_position: textVal_(r.staff_position), status: st, job_shutdown: String(r.job_shutdown || ''), ptw: String(r.ptw || ''),
+    time_in: textVal_(r.time_in), time_out: textVal_(r.time_out), pic_name: textVal_(r.pic_name), telefon_klien: linkPhone_(r),
+    client_sign_name: textVal_(r.client_sign_name), client_email: textVal_(r.client_email),
     unresolved_issue: textVal_(r.unresolved_issue), submitted_at: isoStr_(r.submitted_at), approved_at: isoStr_(r.approved_at),
     pautan_luput: isoStr_(r.approval_token_expires), ada_draf: String(r.draft_pdf_file_id || '') !== '', ada_final: String(r.final_pdf_file_id || '') !== '',
-    milik_saya: isMine_(r, user), dikemas_kini: isoStr_(r.updated_at)
+    ada_pautan: st === 'Menunggu klien' && String(r.approval_nonce || '') !== '' && String(r.approval_token_hash || '') !== '',
+    bil_gambar: parseArr_(r.image_ids_json).length, emel_dihantar: String(r.emel_dihantar || ''),
+    milik_saya: isMine_(r, user), boleh_padam: canDelete_(r, user), dikemas_kini: isoStr_(r.updated_at)
   };
 }
 
@@ -222,9 +275,28 @@ function summary_(r, user) {
 
 function listReports_(ss, user) {
   var depts = requireDepts_(user);
-  var rows = reportsRows_(ss).filter(function (r) { return canView_(r, user); });
+  var rows = reportsRows_(ss).filter(function (r) { return canList_(r, user); });
   rows.sort(function (a, b) { return dateStr_(b.tarikh).localeCompare(dateStr_(a.tarikh)) || isoStr_(b.updated_at).localeCompare(isoStr_(a.updated_at)); });
-  return { depts: depts, tahap: level_(user), boleh_sedia: isPreparer_(user), laporan: rows.slice(0, 1500).map(function (r) { return summary_(r, user); }) };
+  return {
+    depts: depts, tahap: level_(user), boleh_sedia: isPreparer_(user), penuh: isManager_(user),
+    laporan: rows.slice(0, 3000).map(function (r) { return summary_(r, user); })
+  };
+}
+
+/**
+ * Cari Maklumat Draf & Pending (sistem lama search_po). payload: { po? } (kosong = semua).
+ * Semua staf dalam department: report terbuka (Draf / Menunggu klien / Luput), terbaru dahulu, 60 maksimum.
+ */
+function searchDrafts_(ss, user, p) {
+  requireDepts_(user);
+  var q = String(p.po || '').trim().toLowerCase();
+  if (q.length > 60) throw httpError_(400, 'No. PO terlalu panjang');
+  var rows = reportsRows_(ss).filter(function (r) {
+    if (OPEN_STATUSES.indexOf(String(r.status)) < 0 || !canView_(r, user)) return false;
+    return !q || textVal_(r.po_number).toLowerCase().indexOf(q) >= 0 || textVal_(r.client_company).toLowerCase().indexOf(q) >= 0;
+  });
+  rows.sort(function (a, b) { return isoStr_(b.updated_at).localeCompare(isoStr_(a.updated_at)); });
+  return { hasil: rows.slice(0, 60).map(function (r) { return summary_(r, user); }) };
 }
 
 function getReport_(ss, user, p) {
@@ -238,11 +310,12 @@ function getReport_(ss, user, p) {
   out.gambar = parseArr_(r.image_ids_json).map(function (im, i) { return { index: i, desc: im.desc || '' }; });
   out.ada_tandatangan_staf = String(r.staff_signature_file_id || '') !== '';
   out.ada_tandatangan_klien = String(r.client_signature_file_id || '') !== '';
-  var lvl = level_(user);
+  out.staff_email = textVal_(r.staff_email);
   out.boleh_ubah = ['Draf', 'Menunggu klien', 'Luput'].indexOf(out.status) >= 0;
-  out.boleh_ubah_projek = out.boleh_ubah && isPreparer_(user);
+  out.boleh_ubah_projek = out.boleh_ubah && canEditProject_(r, user);
   out.boleh_pautan = (out.status === 'Menunggu klien' || out.status === 'Luput') && out.ada_draf && (isPreparer_(user) || isMine_(r, user));
-  out.boleh_batal = lvl === 'manager' && ['Disahkan', 'Dibatalkan'].indexOf(out.status) < 0;
+  out.boleh_batal = isManager_(user) && ['Disahkan', 'Dibatalkan'].indexOf(out.status) < 0;
+  out.boleh_emel = out.status === 'Disahkan' && out.ada_final && (isManager_(user) || isMine_(r, user));
   return out;
 }
 
@@ -254,13 +327,14 @@ function getReport_(ss, user, p) {
  *   time_in, time_out, job_items, ptw, unresolved_issue, manpower_items, sign_client_name/position/phone, staff_position,
  *   gambar_susunan?: [{ index, desc }] (susun / buang / ubah keterangan gambar sedia ada) }
  * Report yang Menunggu klien / Luput diubah -> kembali Draf, pautan klien lama mati. Disahkan / Dibatalkan dikunci
- * (sistem lama assertNotApproved). Technician tak boleh cipta report baharu atau ubah maklumat projek.
+ * (sistem lama assertNotApproved). Medan projek diabaikan untuk technician yang sambung draf orang lain.
+ * staff_name / staff_position / staff_email: PIC staf (emel = penerima PDF final).
  */
 function saveReport_(ss, user, p) {
   var depts = requireDepts_(user);
-  var prep = isPreparer_(user);
   var f = {};
-  if (prep) {
+  var proj = {};
+  (function (f) {
     if (p.tarikh !== undefined) {
       var t = String(p.tarikh || '').trim();
       if (t && !validDate_(t)) throw httpError_(400, 'Tarikh tak sah');
@@ -270,7 +344,7 @@ function saveReport_(ss, user, p) {
       ['client_company', 'Klien', LIMITS.teks], ['project_title', 'Tajuk projek', 300], ['location', 'Lokasi', 200], ['pic_name', 'PIC klien', LIMITS.nama]]
       .forEach(function (x) { if (p[x[0]] !== undefined) f[x[0]] = cleanText_(p[x[0]], x[1], x[2]); });
     if (p.pic_phone !== undefined) f.pic_phone = cleanPhone_(p.pic_phone, 'Telefon PIC');
-  }
+  })(proj);
   if (p.time_in !== undefined) f.time_in = cleanDt_(p.time_in, 'Time in');
   if (p.time_out !== undefined) f.time_out = cleanDt_(p.time_out, 'Time out');
   if (f.time_in && f.time_out && f.time_out < f.time_in) throw httpError_(400, 'Time out mesti selepas time in');
@@ -280,9 +354,14 @@ function saveReport_(ss, user, p) {
   if (p.unresolved_issue !== undefined) f.unresolved_issue = cleanText_(p.unresolved_issue, 'Unresolved issue', LIMITS.panjang);
   var man = cleanManpower_(p.manpower_items);
   if (man) { f.manpower_json = JSON.stringify(man); f.manpower = manpowerText_(man); }
-  [['sign_client_name', 'Nama PIC klien', LIMITS.nama], ['sign_client_position', 'Jawatan PIC klien', LIMITS.teks], ['staff_position', 'Jawatan staf', LIMITS.teks]]
+  [['sign_client_name', 'Nama PIC klien', LIMITS.nama], ['sign_client_position', 'Jawatan PIC klien', LIMITS.teks], ['staff_position', 'Jawatan staf', LIMITS.teks],
+    ['staff_name', 'Nama staf', LIMITS.nama]]
     .forEach(function (x) { if (p[x[0]] !== undefined) f[x[0]] = cleanText_(p[x[0]], x[1], x[2]); });
   if (p.sign_client_phone !== undefined) f.sign_client_phone = cleanPhone_(p.sign_client_phone, 'Telefon PIC klien');
+  if (p.staff_email !== undefined && String(p.staff_email || '').trim()) {
+    f.staff_email = normEmail_(p.staff_email);
+    if (!f.staff_email) throw httpError_(400, 'Emel staf tak sah');
+  }
 
   var reqId = String(p.client_req_id || '').trim();
   if (reqId && !/^[A-Za-z0-9-]{8,64}$/.test(reqId)) throw httpError_(400, 'client_req_id tak sah');
@@ -303,9 +382,10 @@ function saveReport_(ss, user, p) {
         if (!canView_(cur, user)) throw httpError_(404, 'Report tidak dijumpai');
         return { report_id: String(cur.report_id), duplicate: true, report: summary_(cur, user) };
       }
-      if (!prep) throw httpError_(403, 'Technician hanya boleh sambung draf yang disediakan oleh manager / supervisor / engineer / chargeman. Cari draf ikut No. PO.');
       if (!reqId) throw httpError_(400, 'client_req_id wajib');
+      if (!String(proj.po_number || '').trim()) throw httpError_(400, 'No. PO wajib untuk simpan draf');
     }
+    if (canEditProject_(cur, user)) Object.keys(proj).forEach(function (k) { f[k] = proj[k]; });
     if (cur && ['Disahkan', 'Dibatalkan'].indexOf(String(cur.status)) >= 0) {
       throw httpError_(409, 'Report ' + cur.report_id + ' sudah ' + cur.status + ' dan tidak boleh diubah. Tekan "Borang baru" untuk report seterusnya.');
     }
@@ -324,7 +404,7 @@ function saveReport_(ss, user, p) {
     var now = nowIso_();
     f.updated_at = now; f.updated_by = user.email;
     if (cur) {
-      if (String(cur.status) !== 'Draf') { f.status = 'Draf'; f.approval_token_hash = ''; f.approval_token_expires = ''; }
+      if (String(cur.status) !== 'Draf') { f.status = 'Draf'; f.approval_token_hash = ''; f.approval_token_expires = ''; f.approval_nonce = ''; }
       updateRowObj_(sh, t2.header, cur._row, f);
       saved = Object.assign({}, cur, f);
     } else {
@@ -332,7 +412,7 @@ function saveReport_(ss, user, p) {
       if (depts.indexOf(dept) < 0) throw httpError_(403, 'Department ' + dept + ' di luar skop anda');
       saved = Object.assign(auditRow_(user.email), {
         report_id: nextId_(ss, 'GWR-' + dept, 5), dept: dept, client_req_id: reqId, status: 'Draf', image_ids_json: '[]', upload_keys: '',
-        staff_email: '', staff_name: '', staff_signature_file_id: '', draft_pdf_file_id: '', final_pdf_file_id: '', emel_dihantar: ''
+        staff_email: user.email, staff_name: String(user.nama || ''), staff_signature_file_id: '', draft_pdf_file_id: '', final_pdf_file_id: '', emel_dihantar: ''
       }, f);
       appendObj_(sh, t2.header, saved);
     }
@@ -376,7 +456,7 @@ function addImages_(ss, user, p) {
     if (imgs.length > MAX_IMAGES) throw httpError_(400, 'Maksimum ' + MAX_IMAGES + ' gambar satu report');
     k2.push(batch);
     var f = { image_ids_json: JSON.stringify(imgs), upload_keys: k2.slice(-60).join(','), updated_at: nowIso_(), updated_by: user.email };
-    if (String(r.status) !== 'Draf') { f.status = 'Draf'; f.approval_token_hash = ''; f.approval_token_expires = ''; }
+    if (String(r.status) !== 'Draf') { f.status = 'Draf'; f.approval_token_hash = ''; f.approval_token_expires = ''; f.approval_nonce = ''; }
     updateRowObj_(sh, t.header, r._row, f);
     count = imgs.length;
   } catch (e) {
@@ -396,13 +476,13 @@ function missingForSubmit_(r) {
   var miss = need.filter(function (x) { return !String(r[x[0]] || '').trim(); }).map(function (x) { return x[1]; });
   if (!parseArr_(r.job_items_json).length) miss.push('Job description');
   if (!parseArr_(r.manpower_json).length) miss.push('Manpower');
+  if (!parseArr_(r.image_ids_json).length) miss.push('Gambar (minimum 1)');
   return miss;
 }
 
 /**
- * payload: { report_id, submit_id, tandatangan: { data } (wajib), staff_position? }.
- * Staf = pengguna sesi. Server jana PDF draf, token 32 bait (hanya hash disimpan), luput N hari.
- * Pulang pautan SEKALI (token mentah tidak boleh dibaca semula: guna regenerateLink).
+ * payload: { report_id, submit_id, tandatangan: { data } (wajib), staff_name?, staff_position?, staff_email? }.
+ * PIC staf dari borang (lalai: pengguna sesi). Server jana PDF draf, token HMAC (hash + nonce disimpan), luput N hari.
  * submit_id sama dihantar semula: pulang pautan BAHARU untuk report yang sama (token lama tak pernah sampai).
  */
 function submitReport_(ss, user, p) {
@@ -419,9 +499,14 @@ function submitReport_(ss, user, p) {
   var sig = parseUpload_(p.tandatangan, 'Tandatangan');
   if (!/^image\//.test(sig.mime)) throw httpError_(400, 'Tandatangan tak sah');
   var position = cleanText_(p.staff_position !== undefined ? p.staff_position : pre.staff_position, 'Jawatan staf', LIMITS.teks) || level_(user).replace(/^./, function (c) { return c.toUpperCase(); });
+  var sname = cleanText_(p.staff_name !== undefined && String(p.staff_name).trim() ? p.staff_name : String(user.nama || ''), 'Nama staf', LIMITS.nama);
+  if (sname.length < 2) throw httpError_(400, 'Nama staf wajib');
+  var semail = String(p.staff_email || '').trim() ? normEmail_(p.staff_email) : normEmail_(user.email);
+  if (!semail) throw httpError_(400, 'Emel staf tak sah (PDF final dihantar ke emel ini)');
   var sigId = storeFile_(sig, pre.report_id, 'tandatangan', String(pre.dept));
   var sh = sheet_(ss, 'Reports');
-  var token = newToken_();
+  var nonce = newNonce_();
+  var token = linkToken_(String(pre.report_id), nonce);
   var days = Number(s.pautan_luput_hari) > 0 ? Number(s.pautan_luput_hari) : 7;
   var saved, oldSig = '', oldPdf = '';
   var lock = LockService.getScriptLock();
@@ -432,8 +517,8 @@ function submitReport_(ss, user, p) {
     if (['Draf', 'Menunggu klien', 'Luput'].indexOf(String(r.status)) < 0) throw httpError_(409, 'Report sudah ' + r.status);
     var now = nowIso_();
     var f = {
-      staff_email: user.email, staff_name: String(user.nama || ''), staff_position: position, staff_signature_file_id: sigId,
-      status: 'Menunggu klien', submitted_at: now, approval_token_hash: sha256Hex_(token),
+      staff_email: semail, staff_name: sname, staff_position: position, staff_signature_file_id: sigId, submitted_by: user.email,
+      status: 'Menunggu klien', submitted_at: now, approval_token_hash: sha256Hex_(token), approval_nonce: nonce,
       approval_token_expires: new Date(Date.now() + days * 864e5).toISOString(),
       upload_keys: String(r.upload_keys || '').split(',').filter(String).concat(['S' + sid]).slice(-60).join(','),
       updated_at: now, updated_by: user.email
@@ -457,7 +542,8 @@ function submitReport_(ss, user, p) {
 
 function rotateToken_(ss, user, r0, s, why) {
   var sh = sheet_(ss, 'Reports');
-  var token = newToken_();
+  var nonce = newNonce_();
+  var token = linkToken_(String(r0.report_id), nonce);
   var days = Number(s.pautan_luput_hari) > 0 ? Number(s.pautan_luput_hari) : 7;
   var saved;
   var lock = LockService.getScriptLock();
@@ -466,7 +552,7 @@ function rotateToken_(ss, user, r0, s, why) {
     var t = readTable_(sh);
     var r = t.rows.filter(function (x) { return !isDeleted_(x) && String(x.report_id) === String(r0.report_id); })[0];
     if (!r || ['Menunggu klien', 'Luput'].indexOf(String(r.status)) < 0) throw httpError_(409, 'Report telah berubah. Muat semula.');
-    var f = { status: 'Menunggu klien', approval_token_hash: sha256Hex_(token), approval_token_expires: new Date(Date.now() + days * 864e5).toISOString(), updated_at: nowIso_(), updated_by: user.email };
+    var f = { status: 'Menunggu klien', approval_token_hash: sha256Hex_(token), approval_nonce: nonce, approval_token_expires: new Date(Date.now() + days * 864e5).toISOString(), updated_at: nowIso_(), updated_by: user.email };
     updateRowObj_(sh, t.header, r._row, f);
     saved = Object.assign({}, r, f);
   } finally {
@@ -484,6 +570,72 @@ function regenerateLink_(ss, user, p) {
   return rotateToken_(ss, user, r, settingsMap_(ss), 'REGENERATE_LINK');
 }
 
+/**
+ * payload: { report_id }. Salin semula pautan klien yang masih hidup (sistem lama "Salin Link" di Cari Maklumat).
+ * Token dibina semula dari nonce; tidak mematikan pautan. Report lama tanpa nonce: guna regenerateLink.
+ */
+function getLink_(ss, user, p) {
+  var r = mustReport_(reportsRows_(ss), user, p.report_id, 'getLink');
+  if (String(r.status) !== 'Menunggu klien' || expired_(r)) throw httpError_(409, 'Tiada pautan aktif. Tekan "Jana pautan baharu".');
+  var nonce = String(r.approval_nonce || '');
+  var token = nonce ? linkToken_(String(r.report_id), nonce) : '';
+  if (!token || sha256Hex_(token) !== String(r.approval_token_hash)) throw httpError_(409, 'Pautan ini dari versi lama dan tidak boleh disalin. Tekan "Jana pautan baharu".');
+  audit_(user.email, 'COPY_LINK', String(r.report_id), '');
+  return { report_id: String(r.report_id), pautan: signLink_(settingsMap_(ss), token), luput: isoStr_(r.approval_token_expires), telefon: linkPhone_(r) };
+}
+
+/**
+ * payload: { report_id, sebab }. Padam lembut (deleted = TRUE): rekod & fail disimpan untuk audit, pautan klien mati.
+ * Manager / superadmin: apa-apa status, sebab wajib. Pemilik: draf sendiri sahaja.
+ */
+function deleteReport_(ss, user, p) {
+  var mgr = isManager_(user);
+  var sebab = cleanText_(p.sebab, 'Sebab', 300);
+  var sh = sheet_(ss, 'Reports');
+  var r;
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    var t = readTable_(sh);
+    r = mustReport_(t.rows.filter(function (x) { return !isDeleted_(x); }), user, p.report_id, 'deleteReport');
+    if (!canDelete_(r, user)) {
+      audit_(user.email, 'FORBIDDEN', 'deleteReport', String(r.report_id));
+      throw httpError_(403, String(r.status) === 'Draf' ? 'Hanya pencipta draf, manager atau superadmin boleh padam draf ini.' : 'Report yang sudah dihantar hanya boleh dipadam oleh manager / superadmin. Hubungi mereka.');
+    }
+    if (mgr && String(r.status) !== 'Draf' && sebab.length < 3) throw httpError_(400, 'Sebab wajib diisi');
+    updateRowObj_(sh, t.header, r._row, {
+      deleted: 'TRUE', deleted_reason: (sebab || 'Draf dipadam oleh pemilik') + ' [status: ' + r.status + ']',
+      approval_token_hash: '', approval_token_expires: '', approval_nonce: '', updated_at: nowIso_(), updated_by: user.email
+    });
+  } finally {
+    lock.releaseLock();
+  }
+  audit_(user.email, 'DELETE_REPORT', String(r.report_id), String(r.status) + '; PO ' + textVal_(r.po_number) + (sebab ? '; ' + sebab : ''));
+  return true;
+}
+
+/**
+ * payload: { report_id, emel? }. Hantar semula PDF final. emel diberi: ke emel itu sahaja; kosong: klien + staf + cc.
+ * Manager / superadmin atau pemilik.
+ */
+function resendEmail_(ss, user, p) {
+  var r = mustReport_(reportsRows_(ss), user, p.report_id, 'resendEmail');
+  if (!isManager_(user) && !isMine_(r, user)) throw httpError_(403, 'Tiada kebenaran');
+  if (String(r.status) !== 'Disahkan' || !String(r.final_pdf_file_id || '')) throw httpError_(409, 'Hanya report Disahkan yang ada PDF final');
+  var s = settingsMap_(ss);
+  var sent;
+  if (String(p.emel || '').trim()) {
+    var to = normEmail_(p.emel);
+    if (!to) throw httpError_(400, 'Emel tak sah');
+    sent = notifyOne_(r, to) ? to : '';
+  } else {
+    sent = notifyApproved_(ss, r, s);
+  }
+  if (!sent) throw httpError_(502, 'Emel gagal dihantar. Cuba lagi.');
+  audit_(user.email, 'RESEND_EMAIL', String(r.report_id), sent);
+  return { dihantar: sent };
+}
+
 /** payload: { report_id, sebab }. Manager sahaja (sistem lama: padam dengan PIN admin). Rekod & fail disimpan. */
 function cancelReport_(ss, user, p) {
   var sebab = cleanText_(p.sebab, 'Sebab', 300);
@@ -496,7 +648,7 @@ function cancelReport_(ss, user, p) {
     var t = readTable_(sh);
     r = mustReport_(t.rows.filter(function (x) { return !isDeleted_(x); }), user, p.report_id, 'cancelReport');
     if (['Disahkan', 'Dibatalkan'].indexOf(String(r.status)) >= 0) throw httpError_(409, 'Report sudah ' + r.status);
-    updateRowObj_(sh, t.header, r._row, { status: 'Dibatalkan', approval_token_hash: '', approval_token_expires: '', deleted_reason: 'Dibatalkan: ' + sebab, updated_at: nowIso_(), updated_by: user.email });
+    updateRowObj_(sh, t.header, r._row, { status: 'Dibatalkan', approval_token_hash: '', approval_token_expires: '', approval_nonce: '', deleted_reason: 'Dibatalkan: ' + sebab, updated_at: nowIso_(), updated_by: user.email });
   } finally {
     lock.releaseLock();
   }
@@ -587,7 +739,7 @@ function clientApprove_(ss, user, p) {
     var now = nowIso_();
     var f = {
       status: 'Disahkan', client_sign_name: nama, client_sign_position: jawatan, client_sign_phone: telefon, client_email: emel,
-      client_signature_file_id: sigId, approved_at: now, approval_token_hash: '', approval_token_expires: '',
+      client_signature_file_id: sigId, approved_at: now, approval_token_hash: '', approval_token_expires: '', approval_nonce: '',
       client_ip_hash: String(user.ip_hash || ''), updated_at: now, updated_by: 'klien'
     };
     var merged = Object.assign({}, r, f);

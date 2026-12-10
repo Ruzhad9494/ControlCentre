@@ -26,7 +26,9 @@ var REPORT_HEADERS = [
   'staff_email', 'staff_name', 'staff_position', 'staff_signature_file_id', 'image_ids_json', 'upload_keys',
   'draft_pdf_file_id', 'approval_token_hash', 'approval_token_expires', 'status', 'submitted_at',
   'client_sign_name', 'client_sign_position', 'client_sign_phone', 'client_email', 'client_signature_file_id',
-  'final_pdf_file_id', 'approved_at', 'client_ip_hash', 'emel_dihantar'
+  'final_pdf_file_id', 'approved_at', 'client_ip_hash', 'emel_dihantar',
+  // 10/12/2026: penghantar sebenar (PIC staf boleh berbeza) + nonce pautan HMAC (Salin Link)
+  'submitted_by', 'approval_nonce'
 ];
 
 var SCHEMA = {

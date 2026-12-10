@@ -42,6 +42,17 @@ function notifyApproved_(ss, r, s) {
   return sent.join(',');
 }
 
+/** Hantar semula PDF final ke satu emel (Document: tindakan emel). */
+function notifyOne_(r, to) {
+  var pdf = null;
+  try { pdf = DriveApp.getFileById(String(r.final_pdf_file_id)).getBlob(); } catch (e) { pdf = null; }
+  if (!pdf) return false;
+  return mail_(to, '[GWR ' + r.dept + '] PDF final - ' + (textVal_(r.po_number) || r.report_id) + (r.client_company ? ' - ' + textVal_(r.client_company) : ''),
+    'Salam,\n\nBerikut PDF final Ground Work Report yang telah disahkan klien.\n\nReport ID    : ' + r.report_id + '\nTarikh kerja : ' + dateStr_(r.tarikh) +
+    '\nNo. PO       : ' + (textVal_(r.po_number) || '-') + '\nKlien        : ' + (textVal_(r.client_company) || '-') +
+    '\nDisahkan oleh: ' + textVal_(r.client_sign_name) + ' (' + textVal_(r.client_sign_position) + ')\n\nEmel automatik Voltake Portal.', [pdf]);
+}
+
 /** Harian 3:00: pautan klien yang tamat -> Luput (hash dikosongkan, pautan mati). Staf boleh jana pautan baharu. */
 function dailyExpire() {
   var ss = SpreadsheetApp.openById(prop_('SPREADSHEET_ID'));
@@ -55,7 +66,7 @@ function dailyExpire() {
       if (isDeleted_(r) || String(r.status) !== 'Menunggu klien') return;
       var e = Date.parse(isoStr_(r.approval_token_expires));
       if (!isFinite(e) || e >= Date.now()) return;
-      updateRowObj_(sh, t.header, r._row, { status: 'Luput', approval_token_hash: '', updated_at: nowIso_(), updated_by: 'system' });
+      updateRowObj_(sh, t.header, r._row, { status: 'Luput', approval_token_hash: '', approval_nonce: '', updated_at: nowIso_(), updated_by: 'system' });
       n++;
     });
   } finally {

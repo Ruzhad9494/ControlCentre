@@ -3,7 +3,7 @@
 // - navigasi halaman: network dahulu, fallback cache, kemudian /offline.html
 // - fail statik: cache dahulu, kemas kini di belakang (stale-while-revalidate)
 // Naikkan VERSION setiap kali senarai SHELL berubah.
-const VERSION = 'vp-shell-2026-12-09-2';
+const VERSION = 'vp-shell-2026-12-10-1';
 // GWR (/gwr/...) dalam SHELL: digunakan di site tanpa line (F-31), app + barisan offline mesti ada dalam cache.
 const SHELL = [
   '/', '/login/', '/no-access/', '/about/', '/install/', '/admin/', '/offline.html',
@@ -15,7 +15,9 @@ const SHELL = [
   '/shared/lib/api.js', '/shared/lib/escape.js', '/shared/lib/format.js', '/shared/lib/privacy.js', '/shared/lib/page.js',
   '/assets/dashboard.js', '/assets/login.js', '/assets/no-access.js', '/assets/about.js', '/assets/install.js',
   '/assets/admin.js', '/assets/offline.js',
-  '/gwr/', '/gwr/app.js', '/gwr/outbox.js', '/gwr/gwr.css', '/shared/lib/fileprep.js', '/shared/lib/signature.js',
+  '/gwr/', '/gwr/app.js', '/gwr/outbox.js', '/gwr/gwr.css', '/gwr/util.js', '/gwr/form.js', '/gwr/preview.js', '/gwr/dash.js',
+  '/shared/lib/fileprep.js', '/shared/lib/signature.js', '/shared/ui/charts.js', '/shared/ui/fileviewer.js', '/shared/lib/xlsx.js',
+  '/shared/lib/pdfreport.js', '/shared/ui/report-logo.png',
 ];
 const NETWORK_ONLY = /^\/(api|auth|public\/api)\//;
 

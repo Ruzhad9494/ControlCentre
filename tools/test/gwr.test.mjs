@@ -55,12 +55,16 @@ test('setupSystem: tab, folder GWR/OMP & PSS, trigger pautan luput', () => {
   assert.ok(!h.includes('StaffToken') && !h.includes('ApprovalToken') && h.includes('approval_token_hash'));
 });
 
-test('Role & department: technician tak boleh cipta report / ubah maklumat projek; staf bukan OMP/PSS ditolak', async () => {
+test('Role & department: technician boleh cipta report sendiri; tak boleh ubah projek draf orang lain; staf bukan OMP/PSS ditolak', async () => {
   const gas = setupGwrGas();
-  assert.equal((await call(gas, U.tech, 'saveReport', { client_req_id: rid(), ...PROJECT })).status, 403);
+  const own = ok(await call(gas, U.tech, 'saveReport', { client_req_id: rid(), ...PROJECT, po_number: 'PO-TECH-1' }));
+  assert.match(own.report_id, /^GWR-PSS-\d{4}-00001$/);
+  ok(await call(gas, U.tech, 'saveReport', { report_id: own.report_id, client_company: 'Klien Tech' }));
+  assert.equal(ok(await call(gas, U.tech, 'getReport', { report_id: own.report_id })).client_company, 'Klien Tech', 'pencipta boleh ubah projek');
+  assert.equal((await call(gas, U.tech, 'saveReport', { client_req_id: rid(), client_company: 'X' })).status, 400, 'PO wajib untuk draf baru');
   assert.equal((await call(gas, U.hr, 'listReports', {})).status, 403, 'department HR');
   const id = await prepared(gas);
-  assert.match(id, /^GWR-PSS-\d{4}-00001$/);
+  assert.match(id, /^GWR-PSS-\d{4}-00002$/);
   const r = ok(await call(gas, U.tech, 'saveReport', { report_id: id, po_number: 'PO-PALSU', client_company: 'Lain', ...FIELD }));
   const d = ok(await call(gas, U.tech, 'getReport', { report_id: id }));
   assert.deepEqual([d.po_number, d.client_company], ['PO-2026-001', 'TNB Solar'], 'medan projek technician diabaikan');
@@ -101,15 +105,19 @@ test('Hantar (F-30): wajib lengkap; staf dari sesi; PDF draf dijana server; toke
   const id = await prepared(gas);
   const bad = await call(gas, U.tech, 'submitReport', { report_id: id, submit_id: rid(), tandatangan: { data: PNG_B64 } });
   assert.equal(bad.status, 400);
-  assert.match(bad.error, /Time in.*Job description.*Manpower/);
+  assert.match(bad.error, /Time in.*Job description.*Manpower.*Gambar \(minimum 1\)/);
   ok(await call(gas, U.tech, 'saveReport', { report_id: id, ...FIELD }));
+  assert.match((await call(gas, U.tech, 'submitReport', { report_id: id, submit_id: rid(), tandatangan: { data: PNG_B64 } })).error, /^Lengkapkan dahulu: Gambar \(minimum 1\)$/, 'gambar wajib');
+  ok(await call(gas, U.tech, 'addImages', { report_id: id, batch_id: rid(), images: [{ data: PNG_B64, desc: 'Site' }] }));
   assert.equal((await call(gas, U.tech, 'submitReport', { report_id: id, submit_id: rid() })).status, 400, 'tandatangan wajib');
+  assert.equal((await call(gas, U.tech, 'submitReport', { report_id: id, submit_id: rid(), tandatangan: { data: PNG_B64 }, staff_email: 'bukan-emel' })).status, 400, 'emel staf tak sah');
   const r = ok(await call(gas, U.tech, 'submitReport', { report_id: id, submit_id: rid(), tandatangan: { data: PNG_B64 } }));
   assert.match(r.pautan, /^https:\/\/cc\.example\.test\/public\/gwr-sign\/\?t=[a-f0-9]{64}$/);
   const token = r.pautan.split('?t=')[1];
   const row = gas.spreadsheet.getSheetByName('Reports').rows()[0];
   assert.equal(row.status, 'Menunggu klien');
-  assert.deepEqual([row.staff_email, row.staff_name], ['ali@gmail.com', 'Ali Technician']);
+  assert.deepEqual([row.staff_email, row.staff_name, row.submitted_by], ['ali@gmail.com', 'Ali Technician', 'ali@gmail.com']);
+  assert.equal(row.approval_nonce.length, 40);
   assert.ok(!JSON.stringify(row).includes(token), 'token mentah tidak disimpan');
   assert.equal(row.approval_token_hash.length, 64);
   const days = (Date.parse(row.approval_token_expires) - Date.now()) / 864e5;
@@ -121,6 +129,7 @@ test('Hantar (F-30): wajib lengkap; staf dari sesi; PDF draf dijana server; toke
     'UNRESOLVED ISSUE &amp; ACTION TO BE TAKEN', 'Kabel MV perlu ganti', 'MANPOWER / PAX', '<td class="mr">Technician</td><td class="mx">2</td><td>Ali, Abu</td>', 'Total: 2 pax',
     'Menunggu Tandatangan Klien', 'Ali Technician', 'VERIFICATIONS / PENGESAHAN', 'SITE PHOTOS / LAMPIRAN GAMBAR', 'Page 1 of 3', 'Page 3 of 3', 'All Right Reserved by',
     ' ; 08:30 AM', 'data:image/png;base64,']) assert.ok(html.includes(s), s);
+  assert.ok(html.includes('Page 1 of 3'));
   assert.equal(gas.drive.files.get(row.draft_pdf_file_id).getName(), `LSS4_Bukit_Kayu_Hitam_TNB_Solar_${today().slice(8, 10)}${today().slice(5, 7)}${today().slice(0, 4)}_Draft.pdf`, 'nama fail ikut sistem lama');
   assert.equal(ok(await call(gas, U.mgr, 'listReports', {})).laporan[0].status, 'Menunggu klien');
 });
@@ -174,6 +183,7 @@ test('Hantar semula submit_id sama (jawapan hilang): report sama, pautan baharu,
   const gas = setupGwrGas();
   const id = await prepared(gas);
   ok(await call(gas, U.tech, 'saveReport', { report_id: id, ...FIELD }));
+  ok(await call(gas, U.tech, 'addImages', { report_id: id, batch_id: rid(), images: [{ data: PNG_B64, desc: 'Site' }] }));
   const sid = rid();
   const a = ok(await call(gas, U.tech, 'submitReport', { report_id: id, submit_id: sid, tandatangan: { data: PNG_B64 } }));
   const b = ok(await call(gas, U.tech, 'submitReport', { report_id: id, submit_id: sid, tandatangan: { data: PNG_B64 } }));
@@ -187,18 +197,28 @@ test('Hantar semula submit_id sama (jawapan hilang): report sama, pautan baharu,
   assert.equal((await call(gas, U.pub, 'getSignRequest', { token: b.pautan.split('?t=')[1] })).status, 404);
 });
 
-test('Dashboard (F-33): manager/engineer nampak semua dept; technician report sendiri + draf terbuka; batal = manager sahaja', async () => {
+test('Dashboard (F-33): manager penuh; yang lain report sendiri; cari draf & pending department; batal = manager', async () => {
   const gas = setupGwrGas();
   const mine = await submitted(gas, U.tech);
   const other = await submitted(gas, U.tech2);
   const tok = other.token;
   ok(await call(gas, U.pub, 'clientApprove', { token: tok, nama: 'Klien', jawatan: 'PM', telefon: '0123456789', emel: 'k@x.example', tandatangan: { data: PNG_B64 }, setuju: true }));
   const draft = await prepared(gas);
-  const asTech = ok(await call(gas, U.tech, 'listReports', {})).laporan.map((r) => r.report_id).sort();
-  assert.deepEqual(asTech, [mine.id, draft].sort(), 'tiada report Disahkan technician lain');
-  assert.equal((await call(gas, U.tech, 'getReport', { report_id: other.id })).status, 404);
-  assert.equal(ok(await call(gas, U.eng, 'listReports', {})).laporan.length, 3);
+  const asTech = ok(await call(gas, U.tech, 'listReports', {}));
+  assert.deepEqual(asTech.laporan.map((r) => r.report_id), [mine.id], 'technician: report sendiri sahaja');
+  assert.equal(asTech.penuh, false);
+  assert.deepEqual(ok(await call(gas, U.eng, 'listReports', {})).laporan.map((r) => r.report_id), [], 'engineer: report sendiri sahaja');
+  const asMgr = ok(await call(gas, U.mgr, 'listReports', {}));
+  assert.equal(asMgr.laporan.length, 3);
+  assert.equal(asMgr.penuh, true);
   assert.equal(ok(await call(gas, U.omp, 'listReports', {})).laporan.length, 0);
+  // Cari Maklumat Draf & Pending: semua report terbuka department (bukan Disahkan)
+  const found = ok(await call(gas, U.tech2, 'searchDrafts', {})).hasil.map((r) => r.report_id).sort();
+  assert.deepEqual(found, [mine.id, draft].sort());
+  assert.deepEqual(ok(await call(gas, U.tech2, 'searchDrafts', { po: 'tiada-po' })).hasil, []);
+  assert.equal(ok(await call(gas, U.tech2, 'searchDrafts', { po: 'po-2026' })).hasil.length, 2);
+  assert.equal(ok(await call(gas, U.tech2, 'getReport', { report_id: draft })).status, 'Draf', 'boleh buka draf untuk sambung');
+  assert.equal((await call(gas, U.tech, 'getReport', { report_id: other.id })).status, 404, 'Disahkan orang lain tak boleh dibuka');
   assert.equal(ok(await call(gas, U.tech, 'getFile', { report_id: mine.id, jenis: 'draf' })).mime, 'application/pdf');
   assert.equal(ok(await call(gas, U.tech, 'getFile', { report_id: mine.id, jenis: 'gambar', index: 1 })).mime, 'image/png');
   assert.equal((await call(gas, U.eng, 'cancelReport', { report_id: draft, sebab: 'salah PO' })).status, 403);
@@ -207,6 +227,68 @@ test('Dashboard (F-33): manager/engineer nampak semua dept; technician report se
   assert.equal((await call(gas, U.mgr, 'cancelReport', { report_id: other.id, sebab: 'cuba' })).status, 409, 'Disahkan tak boleh dibatal');
   const st = ok(await call(gas, U.mgr, 'listReports', {})).laporan.find((r) => r.report_id === draft).status;
   assert.equal(st, 'Dibatalkan');
+});
+
+test('Salin Link (getLink): token HMAC dibina semula tanpa matikan pautan; mati bila report diubah / pautan baharu', async () => {
+  const gas = setupGwrGas();
+  const { id, token } = await submitted(gas);
+  const a = ok(await call(gas, U.tech2, 'getLink', { report_id: id }));
+  assert.equal(a.pautan.split('?t=')[1], token, 'pautan sama');
+  assert.equal(a.telefon, '0123456789');
+  assert.equal(ok(await call(gas, U.pub, 'getSignRequest', { token })).report_id, id, 'masih hidup');
+  assert.equal(ok(await call(gas, U.mgr, 'searchDrafts', {})).hasil[0].ada_pautan, true);
+  const n = ok(await call(gas, U.tech, 'regenerateLink', { report_id: id }));
+  assert.notEqual(n.pautan, a.pautan);
+  assert.equal(ok(await call(gas, U.tech, 'getLink', { report_id: id })).pautan, n.pautan);
+  // pautan lama (tanpa nonce, sistem sebelum ini)
+  const sh = gas.spreadsheet.getSheetByName('Reports');
+  const h = sh.header();
+  sh.data.find((x) => x[h.indexOf('report_id')] === id)[h.indexOf('approval_nonce')] = '';
+  assert.equal((await call(gas, U.tech, 'getLink', { report_id: id })).status, 409);
+  ok(await call(gas, U.tech, 'saveReport', { report_id: id, unresolved_issue: 'ubah' }));
+  assert.equal((await call(gas, U.tech, 'getLink', { report_id: id })).status, 409, 'Draf: tiada pautan');
+});
+
+test('Padam (soft delete): pemilik draf sendiri; manager apa-apa status dengan sebab; rekod & fail disimpan', async () => {
+  const gas = setupGwrGas();
+  const techDraft = ok(await call(gas, U.tech, 'saveReport', { client_req_id: rid(), ...PROJECT, po_number: 'PO-SILAP' })).report_id;
+  const mgrDraft = await prepared(gas);
+  const sent = await submitted(gas, U.tech);
+  assert.equal((await call(gas, U.tech2, 'deleteReport', { report_id: techDraft })).status, 403, 'bukan pemilik');
+  assert.equal((await call(gas, U.tech, 'deleteReport', { report_id: mgrDraft })).status, 403, 'draf orang lain');
+  const no = await call(gas, U.tech, 'deleteReport', { report_id: sent.id });
+  assert.equal(no.status, 403, 'pending sendiri: minta manager');
+  assert.match(no.error, /manager \/ superadmin/);
+  ok(await call(gas, U.tech, 'deleteReport', { report_id: techDraft }));
+  assert.equal((await call(gas, U.mgr, 'deleteReport', { report_id: sent.id })).status, 400, 'sebab wajib bila sudah dihantar');
+  ok(await call(gas, U.mgr, 'deleteReport', { report_id: sent.id, sebab: 'PO salah, buat semula' }));
+  assert.equal((await call(gas, U.pub, 'getSignRequest', { token: sent.token })).status, 404, 'pautan mati');
+  const rows = gas.spreadsheet.getSheetByName('Reports').rows();
+  assert.equal(rows.length, 3, 'rekod disimpan');
+  assert.deepEqual(rows.filter((r) => r.deleted === 'TRUE').map((r) => r.report_id).sort(), [techDraft, sent.id].sort());
+  assert.match(rows.find((r) => r.report_id === sent.id).deleted_reason, /PO salah.*Menunggu klien/);
+  assert.deepEqual(ok(await call(gas, U.mgr, 'listReports', {})).laporan.map((r) => r.report_id), [mgrDraft]);
+  assert.equal((await call(gas, U.mgr, 'getReport', { report_id: sent.id })).status, 404);
+});
+
+test('PIC staf dari borang: PDF final ke emel staf yang diisi; hantar semula emel (resendEmail)', async () => {
+  const gas = setupGwrGas();
+  const id = ok(await call(gas, U.tech, 'saveReport', { client_req_id: rid(), ...PROJECT, ...FIELD, staff_name: 'Ali bin Abu', staff_position: 'Senior Technician', staff_email: 'Ali.Peribadi@Gmail.com' })).report_id;
+  ok(await call(gas, U.tech, 'addImages', { report_id: id, batch_id: rid(), images: [{ data: PNG_B64, desc: 'Site' }] }));
+  const s = ok(await call(gas, U.tech, 'submitReport', { report_id: id, submit_id: rid(), tandatangan: { data: PNG_B64 }, staff_name: 'Ali bin Abu', staff_position: 'Senior Technician', staff_email: 'ali.peribadi@gmail.com' }));
+  const row = gas.spreadsheet.getSheetByName('Reports').rows()[0];
+  assert.deepEqual([row.staff_name, row.staff_position, row.staff_email, row.submitted_by], ['Ali bin Abu', 'Senior Technician', 'ali.peribadi@gmail.com', 'ali@gmail.com']);
+  assert.ok(pdfText(gas, row.draft_pdf_file_id).includes('Ali bin Abu'));
+  assert.equal((await call(gas, U.tech, 'resendEmail', { report_id: id })).status, 409, 'belum Disahkan');
+  gas.mails.length = 0;
+  ok(await call(gas, U.pub, 'clientApprove', { token: s.pautan.split('?t=')[1], nama: 'Klien', jawatan: 'PM', telefon: '0123456789', emel: 'k@x.example', tandatangan: { data: PNG_B64 }, setuju: true }));
+  assert.ok(gas.mails.some((m) => m.to === 'ali.peribadi@gmail.com' && m.attachments.length === 1), 'staf terima PDF final');
+  assert.equal(ok(await call(gas, U.tech, 'listReports', {})).laporan.length, 1, 'penghantar masih nampak report');
+  gas.mails.length = 0;
+  assert.equal(ok(await call(gas, U.tech, 'resendEmail', { report_id: id, emel: 'boss@voltake.com' })).dihantar, 'boss@voltake.com');
+  assert.deepEqual(gas.mails.map((m) => m.to), ['boss@voltake.com']);
+  assert.equal((await call(gas, U.tech2, 'resendEmail', { report_id: id })).status, 404, 'orang lain tak nampak');
+  assert.equal(ok(await call(gas, U.mgr, 'resendEmail', { report_id: id })).dihantar, 'klien,staf,cc');
 });
 
 test('Import sistem lama: Draft -> Draf, Pending -> Luput (token lama terdedah), Approved dilangkau; ulang = dilangkau', () => {
