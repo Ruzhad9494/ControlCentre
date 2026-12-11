@@ -6,7 +6,7 @@ import { el, clear, append } from '/shared/lib/escape.js';
 import { formatDate, formatDateTime, todayIso } from '/shared/lib/format.js';
 import { icon, toast, openModal, confirmDialog, busy, badge, emptyState, renderHeader, registerSW } from '/shared/ui/components.js';
 
-const DEPARTMENTS = ['HR', 'COMMERCIAL', 'PSS', 'OMP', 'ADMIN', 'ACCOUNT', 'STRATEGIC', 'MGMT', 'IT'];
+const DEPARTMENTS = ['HR', 'COMMERCIAL', 'PSS', 'OMP', 'ADMIN', 'ACCOUNT', 'STRATEGIC', 'MGMT', 'IT', 'PROJECT'];
 const STATUS_KIND = { aktif: 'success', tamat: 'danger', gantung: 'warning' };
 const HASIL_KIND = { ok: 'success', tiada_staf: 'warning', tamat: 'danger', sub_tak_padan: 'danger', email_tak_sah: 'warning', rate_limit: 'danger' };
 

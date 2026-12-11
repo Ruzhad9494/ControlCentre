@@ -3,7 +3,7 @@
 // - navigasi halaman: network dahulu, fallback cache, kemudian /offline.html
 // - fail statik: cache dahulu, kemas kini di belakang (stale-while-revalidate)
 // Naikkan VERSION setiap kali senarai SHELL berubah.
-const VERSION = 'vp-shell-2026-12-11-3';
+const VERSION = 'vp-shell-2026-12-11-4';
 // GWR (/gwr/...) dalam SHELL: digunakan di site tanpa line (F-31), app + barisan offline mesti ada dalam cache.
 const SHELL = [
   '/', '/login/', '/no-access/', '/about/', '/install/', '/admin/', '/offline.html',

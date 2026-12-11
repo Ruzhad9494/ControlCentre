@@ -126,7 +126,7 @@ test('validasi dropdown dipasang pada department/status/jenis_emel/Modules.statu
   const staff = gas.spreadsheet.getSheetByName('Staff');
   const lists = staff.validations.map((v) => ({ col: staff.header()[v.col - 1], list: [...v.rule.list], allow: v.rule.allowInvalid }));
   const dept = lists.find((x) => x.col === 'department');
-  assert.deepEqual(dept.list, ['HR', 'COMMERCIAL', 'PSS', 'OMP', 'ADMIN', 'ACCOUNT', 'STRATEGIC', 'MGMT', 'IT']);
+  assert.deepEqual(dept.list, ['HR', 'COMMERCIAL', 'PSS', 'OMP', 'ADMIN', 'ACCOUNT', 'STRATEGIC', 'MGMT', 'IT', 'PROJECT']);
   assert.equal(dept.allow, false);
   assert.deepEqual(lists.find((x) => x.col === 'status').list, ['aktif', 'tamat', 'gantung']);
   assert.deepEqual(lists.find((x) => x.col === 'jenis_emel').list, ['syarikat', 'gmail']);

@@ -148,3 +148,13 @@ Dalam Apps Script `VP-access`, ikut susunan ini:
 Sebelum langkah 3, Admin > Akses modul papar amaran "format lama" dan simpan akan ditolak.
 `setupSystem` selamat dijalankan semula: kalau tab dah format matriks, ia cuma tambah lajur modul baharu dan kemas kini nama.
 
+
+## Kemas kini 11/12/2026 (2): department PROJECT
+
+Department baharu `PROJECT` untuk team Project. GWR kekal OMP dan PSS sahaja buat masa ini.
+
+1. Paste semula **`Schema`** dari `apps/access/gas/Schema.gs` dalam `VP-access`.
+2. **Deploy > Manage deployments > Edit > Version: New version > Deploy.**
+3. Run **`setupSystem`** supaya dropdown department dalam tab Staff ada `PROJECT`.
+
+Kemudian di portal: Admin > Staf boleh pilih PROJECT. Role HR `interviewer` boleh diberi skop PROJECT.

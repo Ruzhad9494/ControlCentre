@@ -25,7 +25,7 @@ var SCHEMA = {
 };
 
 var ENUMS = {
-  department: ['HR', 'COMMERCIAL', 'PSS', 'OMP', 'ADMIN', 'ACCOUNT', 'STRATEGIC', 'MGMT', 'IT'],
+  department: ['HR', 'COMMERCIAL', 'PSS', 'OMP', 'ADMIN', 'ACCOUNT', 'STRATEGIC', 'MGMT', 'IT', 'PROJECT'],
   staff_status: ['aktif', 'tamat', 'gantung'],
   jenis_emel: ['syarikat', 'gmail'],
   module_status: ['aktif', 'maintenance', 'belum_live'],

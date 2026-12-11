@@ -69,7 +69,7 @@ Relationship merentas spreadsheet hanya melalui nilai kunci (`email`, `project_i
 | mfa_disahkan | bool | ya | tidak | FALSE | HR tanda selepas semak 2-Step Verification hidup semasa onboard (Q-12). Tidak dikuatkuasa sistem |
 | last_login_at | datetime | tidak | tidak | - | Untuk kesan akaun tak aktif |
 | nama | text | ya | tidak | - | Nama penuh |
-| department | enum | ya | tidak | - | `HR`, `COMMERCIAL`, `PSS`, `OMP`, `ADMIN`, `ACCOUNT`, `STRATEGIC` (Strategic Planning), `MGMT`, `IT` |
+| department | enum | ya | tidak | - | `HR`, `COMMERCIAL`, `PSS`, `OMP`, `ADMIN`, `ACCOUNT`, `STRATEGIC` (Strategic Planning), `MGMT`, `IT`, `PROJECT` (ditambah 11/12/2026) |
 | designation | text | ya | tidak | - | Jawatan rasmi, **maklumat sahaja** untuk bantu Admin pilih akses. Contoh `Head of Strategic Planner`, `Manager of Power System Solutions`, `Manager of Operation Maintenance and Performance`, `Engineer`, `Technician`. Tidak beri akses secara automatik |
 | status | enum | ya | tidak | `aktif` | `aktif`, `tamat`, `gantung` |
 | token_version | number | ya | tidak | 1 | Naikkan untuk paksa semua sesi tamat |
