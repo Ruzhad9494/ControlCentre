@@ -91,7 +91,7 @@ Kemudian dalam editor:
 1. Run **`checkConfig`**. Log: `checkConfig OK (ENV=prod)`.
 2. Run **`setupSystem`**. Google akan minta kebenaran **Drive** dan **hantar emel**; benarkan. Log: `setupSystem selesai: VP-ClaimPro | ClaimTypes (baru) seed=6 | Claims (baru) | Approvals (baru) | Settings (baru) seed=7 | ...`
 3. Buka Sheet `VP-ClaimPro` > tab **Settings**, isi lajur `value`:
-   - `portal_url`: contoh `https://voltake-portal.pages.dev` (tanpa `/` di hujung)
+   - `portal_url`: `https://portal.voltake.com` (tanpa `/` di hujung)
    - `admin_notify_emails`: emel yang terima "tuntutan baru" dan "beza bayaran" (satu peti emel HR, atau beberapa emel dipisah koma)
    - `head_report_email`: emel Head of HR (laporan bulanan beza bayaran)
 4. Tab **ClaimTypes**: 6 jenis ikut sistem lama (Perjalanan, Makan & Minum, Keraian, Penginapan, Perubatan, Lain-lain) dengan peraturan lama: Perubatan had RM350 setahun setiap staf; Makan & Minum had ikut sesi (Siang RM10, Malam RM15, kedua-dua RM25) x pax; semua jenis perlu sekurang-kurangnya satu resit. Sejak 09/12/2026 sesi makan dan kadar diurus di portal (Laporan > Jenis tuntutan > **Sesi makan**); hanya Malam RM15 aktif. Perbandingan penuh lama vs baharu: `docs/rujukan-sistem-lama.md`.

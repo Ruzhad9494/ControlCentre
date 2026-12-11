@@ -9,6 +9,7 @@
 //   - Sijil PDF dipapar terus (pdf.js) dengan Muat turun; data disimpan sementara supaya tukar tab segera
 // Kemas kini 11/12/2026: mohon lanjut tarikh pulang (admin lulus / tolak, sebahagian aset, sejarah), admin lanjut bagi
 //   pihak peminjam, tempahan aset (tab Tempah) dengan semakan bertindih, tab admin "Lanjut & tempahan".
+import '/shared/lib/host.js';   // alamat pages.dev -> portal.voltake.com (mesti pertama)
 import { bootModule } from '/shared/lib/page.js';
 import { api } from '/shared/lib/api.js';
 import { el, clear, append } from '/shared/lib/escape.js';

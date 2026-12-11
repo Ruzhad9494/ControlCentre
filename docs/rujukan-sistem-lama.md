@@ -32,7 +32,7 @@ Sumber: `voltake-energy/claimpro` (`Appscript/Code.gs`, `index.html`), dibaca 20
 | Sekurang-kurangnya satu resit semasa hantar | Sama (boleh dimatikan per jenis oleh admin) |
 | Sehingga 10 fail setiap tuntutan, 10MB sefail; PDF, PNG, JPG, HEIC, WEBP | Sama. Jenis fail disahkan dari isi fail, bukan nama |
 | Admin rekod bayaran dengan **bukti wajib**; satu bukti untuk beberapa tuntutan seorang staf; jumlah boleh kurang (Separa Dibayar), tak boleh lebih | `recordPayment`: sama. Skrin Laporan > Belum dibayar dikumpul ikut staf |
-| Simpan rekod 7 tahun (LHDN) | Arkib ke `Archive_YYYY` selepas 24 bulan; simpan 7 tahun (BSD 8) |
+| Simpan rekod 7 tahun (LHDN) | Arkib ke `Archive_YYYY` selepas 12 bulan; simpan 7 tahun (BSD 8) |
 
 ### Perbezaan yang DISENGAJAKAN (keputusan pemilik dalam PRD)
 

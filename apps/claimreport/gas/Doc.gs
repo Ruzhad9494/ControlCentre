@@ -9,6 +9,18 @@
  * dalam template kekal); fail TIDAK dikongsi awam.
  */
 
+/**
+ * Tulis nilai token ke sel templat (semakan sistem 11/12/2026, M3).
+ * Teks biasa: format sel '@' (teks) dahulu, supaya Sheets tak tukar "0124445566" jadi nombor (0 hilang)
+ * atau "1/2" jadi tarikh dalam PDF/Excel DO. Teks bermula = + - @ kekal cara lama: prefix ' dalam sel
+ * Automatic (tersorok, tak jadi formula, tiada ' dalam PDF). Nombor kekal nombor.
+ */
+function writeToken_(cell, v) {
+  var val = sanitizeForSheet(v);
+  if (typeof val === 'string' && val !== '' && val.charAt(0) !== "'") cell.setNumberFormat('@');
+  cell.setValue(val);
+}
+
 function generateDocument_(ss, d, s) {
   var tab = s.template_tab || 'Template';
   var templateSheet = ss.getSheetByName(tab);
@@ -56,7 +68,7 @@ function generateDocument_(ss, d, s) {
           cell.setValue(new Date(d.tarikh + 'T00:00:00'));
           cell.setNumberFormat('dd/mm/yyyy');
         } else if (Object.prototype.hasOwnProperty.call(tokens, v)) {
-          sh.getRange(y + 1, x + 1).setValue(sanitizeForSheet(tokens[v]));
+          writeToken_(sh.getRange(y + 1, x + 1), tokens[v]);
         }
       }
     }

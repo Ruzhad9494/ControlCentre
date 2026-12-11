@@ -62,7 +62,7 @@ Kemudian dalam editor:
 1. Run **`checkConfig`**. Log: `checkConfig OK (ENV=prod)`.
 2. Run **`setupSystem`**. Benarkan kebenaran **Drive** dan **hantar emel**. Log: `setupSystem selesai: VP-AMS | Assets (baru) | CalibrationLog (baru) | Audits (baru) | Movements (baru) | Settings (baru) | ...`
 3. Sheet `VP-AMS` > tab **Settings**, isi lajur `value`:
-   - `portal_url`: contoh `https://voltake-portal.pages.dev` (tanpa `/` di hujung)
+   - `portal_url`: `https://portal.voltake.com` (tanpa `/` di hujung)
    - `admin_notify_emails`: emel admin aset (pemulangan menunggu pengesahan + laporan Isnin)
    - `amaran_kalibrasi_hari`: biar `30` (sistem lama: "Lagi Sebulan")
    - `sekat_pinjam_luput`: `TRUE` = aset yang kalibrasinya dah luput tak boleh dipinjam. Tukar ke `FALSE` jika mahu ikut sistem lama (tiada sekatan)

@@ -1,4 +1,5 @@
 // S-01 Login (F-01; TRD 5.1). Butang rasmi Google Identity Services, ux_mode redirect.
+import '/shared/lib/host.js';   // alamat pages.dev -> portal.voltake.com (mesti pertama)
 import { getMe, takeNext } from '/shared/lib/api.js';
 import { el, clear } from '/shared/lib/escape.js';
 import { renderPrivacy } from '/shared/lib/privacy.js';

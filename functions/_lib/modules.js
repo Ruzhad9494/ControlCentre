@@ -16,8 +16,16 @@ export const MODULES = {
 };
 
 /**
+ * Modul yang menerima role Portal `viewer` (baca sahaja) dalam ACTION_ROLES Apps Script.
+ * Modul lain (ClaimPro, AMS, Compliance, HR, GWR) mengandungi data peribadi / ikut pemilik: viewer tiada akses.
+ * Semakan 11/12/2026 (M6): dahulu viewer nampak 8 kad tetapi 5 modul pulang 403. Diuji sepadan dengan ACTION_ROLES.
+ */
+export const VIEWER_MODULES = ['costcalc', 'claimreport', 'voltrack'];
+
+/**
  * Role yang dihantar ke Apps Script untuk modul ni (semakan kasar + halus).
- * '*' superadmin/viewer sentiasa dibawa ke modul. Modul `access` terima superadmin + admin (Portal) + hr_admin (dari modul hr).
+ * '*' superadmin sentiasa dibawa ke modul; '*' viewer ke VIEWER_MODULES sahaja.
+ * Modul `access` terima superadmin + admin (Portal) + hr_admin (dari modul hr).
  * Role Portal `admin` (09/12/2026) HANYA untuk modul `access`: tiada kuasa tambahan dalam modul lain.
  */
 export function rolesForModule(moduleId, roles) {
@@ -28,7 +36,8 @@ export function rolesForModule(moduleId, roles) {
     return out;
   }
   const own = (roles && roles[moduleId]) || [];
-  return [...new Set([...own, ...portal.filter((r) => r === 'superadmin' || r === 'viewer')])];
+  const carried = portal.filter((r) => r === 'superadmin' || (r === 'viewer' && VIEWER_MODULES.includes(moduleId)));
+  return [...new Set([...own, ...carried])];
 }
 
 /** Nama env yang kosong / tiada dalam deployment semasa (nama sahaja, bukan nilai). */

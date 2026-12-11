@@ -334,9 +334,22 @@ test('API: had 120 permintaan / minit / staf -> 429', async () => {
     addStaff(gas, { staff_id: 'VE0500', email: 'laju@gmail.com' });
     addAccess(gas, 'laju@gmail.com', 'claimpro', 'staff');
     const { cookie } = await login(gas, 'laju@gmail.com');
-    let res;
-    for (let i = 0; i < 121; i++) res = await api.onRequest(apiCtx(apiRequest('claimpro', 'a', {}, cookie), 'claimpro', 'a'));
-    assert.equal(res.status, 429);
+    // Bekukan masa: had ikut tetingkap minit tetap, jadi 121 permintaan yang merentas sempadan minit
+    // pernah tak dapat 429 (ujian kadang gagal). Masa beku = selepas login (iat sesi tak di masa depan).
+    const realNow = Date.now;
+    const frozen = realNow();
+    Date.now = () => frozen;
+    try {
+      let res;
+      for (let i = 0; i < 120; i++) {
+        res = await api.onRequest(apiCtx(apiRequest('claimpro', 'a', {}, cookie), 'claimpro', 'a'));
+        assert.notEqual(res.status, 429, 'permintaan ke-' + (i + 1));
+      }
+      res = await api.onRequest(apiCtx(apiRequest('claimpro', 'a', {}, cookie), 'claimpro', 'a'));
+      assert.equal(res.status, 429, 'permintaan ke-121');
+    } finally {
+      Date.now = realNow;
+    }
   } finally { f.restore(); }
 });
 

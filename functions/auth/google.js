@@ -5,6 +5,7 @@ import { getAccess, logLoginEvent } from '../_lib/access.js';
 import { createSession, sessionCookie } from '../_lib/session.js';
 import { rateLimit } from '../_lib/cache.js';
 import { clientIp, ipHash, parseCookies, redirect, safeEqual } from '../_lib/util.js';
+import { isLegacyHost } from '../_lib/host.js';
 
 export const LOGIN_LIMIT = 10;          // TRD 6 #5: 10 percubaan / 5 minit / IP
 export const LOGIN_WINDOW_SEC = 300;
@@ -21,7 +22,7 @@ export async function onRequestPost(context) {
   const ua = (request.headers.get('User-Agent') || '').slice(0, 300);
   const ih = await ipHash(env.ACCESS_SECRET || 'x', ip);
 
-  const rl = await rateLimit('login:' + ih, LOGIN_LIMIT, LOGIN_WINDOW_SEC);
+  const rl = await rateLimit('login:' + ih, LOGIN_LIMIT, LOGIN_WINDOW_SEC, Date.now(), { memory: isLegacyHost(request.url) });
   if (!rl.ok) {
     if (rl.count === LOGIN_LIMIT + 1) await background(context, logLoginEvent(env, 'rate_limit', { ipHash: ih, userAgent: ua }));
     return redirect('/login/?e=rate');

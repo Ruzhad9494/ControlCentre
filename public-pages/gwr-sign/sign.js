@@ -2,6 +2,7 @@
 // Sistem lama (GWR v4.2 Approval.html): klien buka ?token=..., lihat PDF draf, isi nama / jawatan / telefon / emel,
 // tandatangan dan tekan Approve; PDF final dijana di pelayar klien. Kini: token sekali guna + luput, Turnstile,
 // PDF final dijana di SERVER dan dihantar ke emel klien, staf dan pengurus.
+import '/shared/lib/host.js';   // alamat pages.dev -> portal.voltake.com (mesti pertama)
 import { el, clear, append } from '/shared/lib/escape.js';
 import { icon, toast, busy, badge } from '/shared/ui/components.js';
 import { signaturePad } from '/shared/lib/signature.js';

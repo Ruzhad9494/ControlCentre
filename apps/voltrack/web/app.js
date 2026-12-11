@@ -3,6 +3,7 @@
 // pembayaran, notifikasi aktif, ringkasan klien), 4 jadual fasa (Operation = Approved, Claim = Full Report siap,
 // LOD = Outstanding), borang setiap fasa dengan pilihan dropdown yang sama, notifikasi tindakan (generateProjectNotifications).
 // Beza: login Google + Akses modul (tab Users & password dibuang), medan dikira di server, push OneSignal -> emel harian.
+import '/shared/lib/host.js';   // alamat pages.dev -> portal.voltake.com (mesti pertama)
 import { bootModule } from '/shared/lib/page.js';
 import { api } from '/shared/lib/api.js';
 import { el, clear, append } from '/shared/lib/escape.js';

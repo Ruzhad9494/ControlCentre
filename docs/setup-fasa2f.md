@@ -47,7 +47,7 @@ $b = New-Object byte[] 48; [Security.Cryptography.RandomNumberGenerator]::Create
 1. Run **`checkConfig`** → `checkConfig OK (ENV=prod)`.
 2. Run **`setupSystem`** (benarkan Drive, emel dan trigger). Folder `VP-Files/GWR/OMP` dan `GWR/PSS`, setiap satu dengan `Images`, `Signatures`, `PDF`, dicipta.
 3. Tab **Settings**, isi `value`:
-   - `portal_url`: contoh `https://voltake-portal.pages.dev` (**wajib**: pautan klien dibina dari sini)
+   - `portal_url`: `https://portal.voltake.com` (**wajib**: pautan klien dibina dari sini)
    - `pautan_luput_hari`: biar `7`
    - `emel_cc_OMP`, `emel_cc_PSS`: emel yang dapat salinan PDF final (contoh manager department), pisah koma
    - `company_*`: kepala PDF. Nilai awal diambil dari sistem lama; semak.

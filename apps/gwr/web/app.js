@@ -3,6 +3,7 @@
 // pratonton A4 langsung, Cari Maklumat Draf & Pending, tandatangan lukis / upload (latar dibuang), barisan offline,
 // pautan klien + Salin Link + WhatsApp, dashboard 5 tab (Overview, Job Monitoring, Issue & Risk, Performance, Document).
 // PDF draf/final dijana di SERVER. Manager / superadmin nampak semua report department; yang lain report sendiri.
+import '/shared/lib/host.js';   // alamat pages.dev -> portal.voltake.com (mesti pertama)
 import { bootModule } from '/shared/lib/page.js';
 import { el, clear, append } from '/shared/lib/escape.js';
 import { formatDate, formatDateTime } from '/shared/lib/format.js';

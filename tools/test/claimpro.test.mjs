@@ -547,22 +547,37 @@ test('Peringatan 14 hari: emel staf, ulang 7 hari sekali sahaja; tak ganggu clai
   assert.equal(gas.ctx.dailyReminders(), 1, 'ulang selepas 7 hari');
 });
 
-test('Arkib: Dibayar > 24 bulan ke Archive_<tahun>, baris lain kekal; emel beza bulanan', async () => {
+test('Arkib: Dibayar > 12 bulan ke Archive_<tahun>, baris lain kekal, teks "=..." kekal teks; had satu larian', async () => {
   const gas = setupClaimProGas();
-  const a = await submitted(gas, U.ali, { tarikh: '2024-03-10' });
+  assert.equal(gas.ctx.ARCHIVE_AFTER_MONTHS, 12, 'keputusan 11/12/2026: 12 bulan');
+  const a = await submitted(gas, U.ali, { tarikh: '2024-03-10', keterangan: '=HYPERLINK("http://x.contoh","klik")' });
   const b = await submitted(gas, U.ali, { tarikh: '2024-04-10' });
-  for (const id of [a, b]) ok(await call(gas, U.hr, 'decideClaim', { claim_id: id, keputusan: 'Lulus' }));
-  ok(await call(gas, U.ali, 'confirmReceived', { claim_id: a, received_date: today(), received_amount_rm: 48.5 }));
+  const c = await submitted(gas, U.ali, { tarikh: daysAgo(2) });
+  for (const id of [a, b, c]) ok(await call(gas, U.hr, 'decideClaim', { claim_id: id, keputusan: 'Lulus' }));
+  for (const id of [a, c]) ok(await call(gas, U.ali, 'confirmReceived', { claim_id: id, received_date: today(), received_amount_rm: 48.5 }));
   const sh = gas.spreadsheet.getSheetByName('Claims');
   const h = sh.header();
   const rowOf = (id) => sh.data.find((x, i) => i > 0 && x[h.indexOf('claim_id')] === id);
-  rowOf(a)[h.indexOf('received_date')] = '2024-05-01';
+  rowOf(a)[h.indexOf('received_date')] = daysAgo(13 * 31);   // > 12 bulan: diarkib
+  rowOf(c)[h.indexOf('received_date')] = daysAgo(11 * 30);   // < 12 bulan: kekal
+  // getValues pulang teks tanpa prefix ' (Sheets sorok): salinan arkib mesti disanitize semula
+  rowOf(a)[h.indexOf('keterangan')] = '=HYPERLINK("http://x.contoh","klik")';
   assert.equal(gas.ctx.dailyArchive(), 1);
-  assert.deepEqual(sh.rows().map((r) => r.claim_id), [b], 'claim belum dibayar kekal');
+  assert.deepEqual(sh.rows().map((r) => r.claim_id), [b, c], 'belum dibayar & dibayar < 12 bulan kekal');
   const arch = gas.spreadsheet.getSheetByName('Archive_2024');
   assert.equal(arch.rows()[0].claim_id, a);
+  assert.equal(arch.rows()[0].keterangan, '\'=HYPERLINK("http://x.contoh","klik")', 'bukan formula aktif dalam Archive');
   assert.deepEqual(arch.header(), sh.header());
   assert.equal(gas.ctx.dailyArchive(), 0, 'idempotent');
+
+  // Had satu larian: baki dipindah larian berikutnya
+  gas.ctx.ARCHIVE_MAX_PER_RUN = 1;
+  for (const id of [b]) { ok(await call(gas, U.ali, 'confirmReceived', { claim_id: id, received_date: today(), received_amount_rm: 48.5 })); rowOf(id)[h.indexOf('received_date')] = daysAgo(400); }
+  rowOf(c)[h.indexOf('received_date')] = daysAgo(400);
+  assert.equal(gas.ctx.dailyArchive(), 1);
+  assert.equal(gas.ctx.dailyArchive(), 1);
+  assert.equal(gas.ctx.dailyArchive(), 0);
+  assert.equal(sh.rows().length, 0);
 });
 
 test('Tandatangan salah ditolak sebelum Sheet dibuka; modul lain tak boleh guna secret ClaimPro', async () => {

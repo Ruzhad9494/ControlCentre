@@ -69,6 +69,13 @@ test('Jana DO (F-70): No. DO ikut sistem lama, bil berjujukan, template diisi, P
   assert.deepEqual([cell(19, 2), cell(19, 3), cell(19, 9)], [3, 'SG110CX', 'PALLET'], 'baris item ditambah (insertRowsAfter)');
   assert.equal(cell(21, 3), '3 PALLET, 10 PCS', 'TOTAL bergerak ke bawah selepas item');
   assert.equal(cell(19, 10), '=H17', 'formula lain template disalin, bukan dibuang');
+  // Semakan 11/12/2026 (M3): sel token teks diformat '@' supaya telefon "0124445566" tak hilang 0 dalam PDF/Excel
+  assert.equal(cell(9, 6), '0124445566');
+  const tempSheet = [...[...gas.drive.temps.values()][0].sheets.values()][0];
+  const fmt = (r0, c) => tempSheet.formats.filter((f) => f.row === r0 && f.col === c).map((f) => f.f);
+  assert.deepEqual(fmt(9, 6), ['@'], 'TO_TEL teks');
+  assert.deepEqual(fmt(9, 2), ['@'], 'FROM_TEL teks');
+  assert.deepEqual(fmt(3, 9), ['dd/mm/yyyy'], '{{DATE}} kekal format tarikh');
   assert.match(String(cell(3, 9)), /^\d{4}-\d{2}-\d{2}T/, '{{DATE}} jadi objek tarikh (bukan teks)');
   assert.equal(gas.drive.files.get(row.pdf_file_id).getName(), '1. RW2606230354_MA2606230111_JD.pdf');
   assert.equal(gas.drive.files.get(row.xlsx_file_id).getName(), '1. RW2606230354_MA2606230111_JD.xlsx');

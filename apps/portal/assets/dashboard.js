@@ -1,4 +1,5 @@
 // S-02 Dashboard (F-02, F-09; DBD 6 banner + grid kad; AFD 5).
+import '/shared/lib/host.js';   // alamat pages.dev -> portal.voltake.com (mesti pertama)
 import { getMe, takeNext } from '/shared/lib/api.js';
 import { el, clear, append } from '/shared/lib/escape.js';
 import { icon, renderHeader, registerSW } from '/shared/ui/components.js';

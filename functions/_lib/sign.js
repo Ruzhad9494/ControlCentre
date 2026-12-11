@@ -22,6 +22,9 @@ export class GasError extends Error {
   }
 }
 
+/** Teks halaman ralat Google bila had execution serentak / kuota dicapai (Inggeris atau Melayu). */
+const GOOGLE_BUSY_RE = /too many simultaneous|simultaneous invocations|service invoked too many times|try again later|temporarily unavailable|terlalu banyak|cuba lagi kemudian/i;
+
 /**
  * Hantar ke Apps Script. Pulang data (bila ok) atau buang GasError(status, mesej).
  * Apps Script tak boleh set status HTTP, jadi status dibawa dalam body { ok, status, error }.
@@ -41,7 +44,9 @@ export async function callGas(url, secret, action, payload, user, { fetchImpl = 
       signal: ctrl.signal,
     });
   } catch (e) {
-    throw new GasError(e && e.name === 'AbortError' ? 504 : 502, 'Pelayan modul tidak dapat dihubungi');
+    // Tamat masa: Apps Script mungkin masih berjalan dan berjaya simpan. Staf perlu semak dahulu (semakan 11/12/2026, M2).
+    if (e && e.name === 'AbortError') throw new GasError(504, 'Pelayan lambat bertindak balas. Jika anda baru simpan atau hantar, semak senarai dahulu sebelum cuba lagi.');
+    throw new GasError(502, 'Pelayan modul tidak dapat dihubungi');
   } finally {
     clearTimeout(timer);
   }
@@ -50,6 +55,10 @@ export async function callGas(url, secret, action, payload, user, { fetchImpl = 
   try {
     out = JSON.parse(text);
   } catch {
+    // Google pulang HTML bila had serentak / kuota dicapai atau pelayan sementara bermasalah: sistem sibuk, boleh cuba lagi.
+    if (res.status === 429 || res.status >= 500 || GOOGLE_BUSY_RE.test(text.slice(0, 20000))) {
+      throw new GasError(503, 'Sistem sedang sibuk. Cuba lagi sebentar.');
+    }
     throw new GasError(502, 'Respons modul tidak sah');
   }
   if (!out || out.ok !== true) {

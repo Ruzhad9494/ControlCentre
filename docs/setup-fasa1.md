@@ -158,3 +158,50 @@ Department baharu `PROJECT` untuk team Project. GWR kekal OMP dan PSS sahaja bua
 3. Run **`setupSystem`** supaya dropdown department dalam tab Staff ada `PROJECT`.
 
 Kemudian di portal: Admin > Staf boleh pilih PROJECT. Role HR `interviewer` boleh diberi skop PROJECT.
+
+
+## Kemas kini 11/12/2026 (3): hasil semakan sistem (Fasa A)
+
+Apa yang berubah:
+
+- **Simpan perubahan** dalam semua modul kini tulis lajur yang berubah sahaja. Formula atau teks yang dah selamat
+  (contoh pautan resit, telefon `0123...`) tak lagi "hidup semula" bila baris itu diubah, dan dua staf yang ubah lajur
+  berbeza pada baris sama tak lagi tindih kerja masing-masing.
+- **Baris ganti berformat**: bila tab tinggal kurang 20 baris kosong, 500 baris ditambah dengan format baris 2, jadi
+  baris baharu kekal format teks (`AuditLog` dan `LoginLog` dikecualikan).
+- **Sistem sibuk**: ralat Google bila terlalu ramai serentak (kunci, "too many simultaneous invocations") kini dipapar
+  sebagai "Sistem sedang sibuk. Cuba lagi sebentar." Bacaan (senarai, papan pemuka) dicuba semula 2 kali secara
+  automatik. Simpan / hantar **tidak** dicuba semula sendiri supaya tiada rekod berganda.
+- **Alamat lama** `voltake-portal.pages.dev` dialih ke `https://portal.voltake.com` (path sama), kecuali bila offline
+  atau outbox GWR masih ada report belum sync.
+- Role Portal **`viewer`** hanya nampak kad Cost Calculator, ClaimReport dan Voltrack (modul yang memang dia boleh baca).
+- **ClaimPro** arkib tuntutan Dibayar selepas **12 bulan** (asal 24), maksimum 300 sekali jalan.
+- **ClaimReport**: telefon dalam DO kekal `0` di depan dalam PDF dan Excel.
+
+Langkah dalam Apps Script (tiada `setupSystem`, URL `/exec` kekal sama, env Cloudflare tak berubah):
+
+1. Dalam **9 projek** (`VP-access`, `VP-costcalc`, `VP-claimpro`, `VP-ams`, `VP-compliance`, `VP-hr`, `VP-gwr`,
+   `VP-claimreport`, `VP-voltrack`): paste semula **`VPSheet`** dan **`VPAuth`** dari `shared/gas/`. Ctrl+S.
+2. `VP-claimpro` sahaja: paste juga **`Notify`** dari `apps/claimpro/gas/Notify.gs`.
+3. `VP-claimreport` sahaja: paste juga **`Doc`** dari `apps/claimreport/gas/Doc.gs`.
+4. Setiap projek: **Deploy > Manage deployments > Edit > Version: New version > Deploy.**
+
+Sebelum langkah 4 dibuat untuk sesuatu modul, modul itu masih jalan dengan kod lama (tiada yang rosak, cuma
+pembetulan belum aktif).
+
+Kesan kepada staf:
+
+- Staf yang buka `voltake-portal.pages.dev` akan dialih ke `portal.voltake.com` dan perlu **log masuk sekali lagi**
+  (cookie sesi terikat pada domain).
+- PWA yang dipasang dari `pages.dev`: buang ikon lama, buka `https://portal.voltake.com` dan pasang semula.
+- GWR: kalau ada report dalam outbox di `pages.dev`, biar ia sync dahulu. Halaman tak dialih selagi outbox belum kosong,
+  dan login di `pages.dev` masih dibenarkan untuk kes ini. Sebab itu **jangan buang** origin `pages.dev` dari OAuth client.
+- `portal_url` dalam tab Settings patut `https://portal.voltake.com`. Kalau masih `pages.dev`, pautan dalam emel tetap
+  jalan (dialih), cuma tambah satu lompatan.
+
+Uji:
+
+1. Buka `https://voltake-portal.pages.dev/claimpro/` dalam incognito: mesti beralih ke `https://portal.voltake.com/claimpro/`.
+2. ClaimReport: jana satu DO dengan telefon `0124445566`. PDF dan Excel mesti tunjuk `0` di depan.
+3. ClaimPro: hantar satu tuntutan ujian dengan keterangan `=1+1`, kemudian lulus. Dalam Sheet `VP-ClaimPro` > Claims,
+   lajur `keterangan` mesti tunjuk `=1+1` sebagai teks, bukan `2`.

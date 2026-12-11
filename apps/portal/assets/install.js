@@ -1,4 +1,5 @@
 // S-07 Panduan install PWA (F-04).
+import '/shared/lib/host.js';   // alamat pages.dev -> portal.voltake.com (mesti pertama)
 import { el } from '/shared/lib/escape.js';
 import { icon, registerSW, toast } from '/shared/ui/components.js';
 

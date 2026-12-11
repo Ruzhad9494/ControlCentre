@@ -11,6 +11,7 @@ import { callGas, GasError } from '../../_lib/sign.js';
 import { rateLimit } from '../../_lib/cache.js';
 import { assertSameOrigin, requireSession, errorResponse, HttpError } from '../../_lib/guard.js';
 import { json, sha256Hex } from '../../_lib/util.js';
+import { isLegacyHost } from '../../_lib/host.js';
 
 export const API_LIMIT = 120;
 export const MAX_BODY_BYTES = 15 * 1024 * 1024;
@@ -32,7 +33,7 @@ export async function onRequest(context) {
 
     const { session, access } = await requireSession(context);
 
-    const rl = await rateLimit('api:' + (await sha256Hex(session.sub)), API_LIMIT, 60);
+    const rl = await rateLimit('api:' + (await sha256Hex(session.sub)), API_LIMIT, 60, Date.now(), { memory: isLegacyHost(request.url) });
     if (!rl.ok) throw new HttpError(429, 'Terlalu banyak permintaan. Cuba sebentar lagi.', { 'Retry-After': '60' });
 
     const roles = rolesForModule(moduleId, access.roles);

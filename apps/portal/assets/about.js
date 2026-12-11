@@ -1,4 +1,5 @@
 // S-08 About / More Info (F-09).
+import '/shared/lib/host.js';   // alamat pages.dev -> portal.voltake.com (mesti pertama)
 import { getMe, APP_VERSION } from '/shared/lib/api.js';
 import { el } from '/shared/lib/escape.js';
 import { renderPrivacy } from '/shared/lib/privacy.js';

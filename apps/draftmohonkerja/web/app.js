@@ -3,6 +3,7 @@
 // (7 hari), jadual dengan carian/penapis, butiran pemohon, kemas kini status/department/tarikh interview/catatan
 // dengan kiraan tukar tarikh, urus jawatan, borang A4 untuk dicetak.
 // Papan interviewer lama (pautan token per department) diganti role `interviewer` + skop department di server.
+import '/shared/lib/host.js';   // alamat pages.dev -> portal.voltake.com (mesti pertama)
 import { bootModule } from '/shared/lib/page.js';
 import { api } from '/shared/lib/api.js';
 import { el, clear, append } from '/shared/lib/escape.js';

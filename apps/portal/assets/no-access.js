@@ -1,4 +1,5 @@
 // S-03 Tiada akses / ralat (AFD 3 Journey login, AFD 4).
+import '/shared/lib/host.js';   // alamat pages.dev -> portal.voltake.com (mesti pertama)
 import { el, clear } from '/shared/lib/escape.js';
 
 const REASONS = {

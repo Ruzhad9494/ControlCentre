@@ -47,7 +47,7 @@ $b = New-Object byte[] 48; [Security.Cryptography.RandomNumberGenerator]::Create
 1. Run **`checkConfig`** → `checkConfig OK (ENV=prod)`.
 2. Run **`setupSystem`** (benarkan Drive + emel). Log: `setupSystem selesai: VP-HR | Positions (baru) | Applicants (baru) | Interviews (baru) | Settings (baru) | ...`
 3. Tab **Settings**, isi `value`:
-   - `portal_url`: contoh `https://voltake-portal.pages.dev`
+   - `portal_url`: `https://portal.voltake.com`
    - `hr_notify_emails`: emel HR yang dimaklumkan bila ada permohonan baru (pisah koma)
    - `retention_bulan`: biar `12` (pemohon Ditolak / Tarik diri dianonimkan selepas 12 bulan)
    - `benarkan_jawatan_lain`: `TRUE` = pemohon boleh taip jawatan sendiri (macam sistem lama)
@@ -79,7 +79,7 @@ Run **`importOldData`**. Log contoh: `importOldData: Jawatan: 6, Pemohon aktif: 
 ## Langkah 7 - Cloudflare Turnstile (anti-bot borang awam)
 
 1. Cloudflare dashboard > **Turnstile** > **Add widget**.
-2. Widget name: `Voltake Mohon Kerja`. Hostnames: `voltake-portal.pages.dev` (dan `cc.voltake.com` jika domain itu digunakan). Widget mode: **Managed**. Create.
+2. Widget name: `Voltake Mohon Kerja`. Hostnames: `portal.voltake.com` dan `voltake-portal.pages.dev`. Widget mode: **Managed**. Create.
 3. Salin **Site Key** dan **Secret Key**.
 
 ## Langkah 8 - Cloudflare env (Production)

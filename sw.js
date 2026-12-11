@@ -3,7 +3,7 @@
 // - navigasi halaman: network dahulu, fallback cache, kemudian /offline.html
 // - fail statik: cache dahulu, kemas kini di belakang (stale-while-revalidate)
 // Naikkan VERSION setiap kali senarai SHELL berubah.
-const VERSION = 'vp-shell-2026-12-11-4';
+const VERSION = 'vp-shell-2026-12-11-5';
 // GWR (/gwr/...) dalam SHELL: digunakan di site tanpa line (F-31), app + barisan offline mesti ada dalam cache.
 const SHELL = [
   '/', '/login/', '/no-access/', '/about/', '/install/', '/admin/', '/offline.html',
@@ -12,7 +12,7 @@ const SHELL = [
   '/shared/ui/fonts/manrope-latin-400-normal.woff2', '/shared/ui/fonts/manrope-latin-500-normal.woff2',
   '/shared/ui/fonts/manrope-latin-600-normal.woff2', '/shared/ui/fonts/manrope-latin-700-normal.woff2',
   '/shared/ui/fonts/manrope-latin-800-normal.woff2',
-  '/shared/lib/api.js', '/shared/lib/escape.js', '/shared/lib/format.js', '/shared/lib/privacy.js', '/shared/lib/page.js',
+  '/shared/lib/host.js', '/shared/lib/api.js', '/shared/lib/escape.js', '/shared/lib/format.js', '/shared/lib/privacy.js', '/shared/lib/page.js',
   '/assets/dashboard.js', '/assets/login.js', '/assets/no-access.js', '/assets/about.js', '/assets/install.js',
   '/assets/admin.js', '/assets/offline.js',
   '/gwr/', '/gwr/app.js', '/gwr/outbox.js', '/gwr/gwr.css', '/gwr/util.js', '/gwr/form.js', '/gwr/preview.js', '/gwr/dash.js',

@@ -3,6 +3,7 @@
 // sendiri), Akademik, Pengalaman, Kecemasan, Lain-lain (rekod jenayah, gaji, 2 rujukan), Persetujuan & tandatangan.
 // Dibuang (PRD Q-09): No. SOCSO & KWSP (dikumpul selepas tawaran). Tambahan: notis privasi PDPA + persetujuan
 // berversi, Turnstile, resume PDF pilihan. Pengesahan sebenar di server (Apps Script); di sini untuk bantu pemohon.
+import '/shared/lib/host.js';   // alamat pages.dev -> portal.voltake.com (mesti pertama)
 import { el, clear, append } from '/shared/lib/escape.js';
 import { icon, toast, openModal, busy } from '/shared/ui/components.js';
 import { toBase64 } from '/shared/lib/fileprep.js';

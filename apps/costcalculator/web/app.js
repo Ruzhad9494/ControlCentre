@@ -1,5 +1,6 @@
 // Cost Calculator (F-20 hingga F-22; AFD S-20, S-21, S-22; IPD 2A).
 // Kiraan preview di browser (calc.js); server kira semula bila simpan. Kadar dibaca dari server sahaja.
+import '/shared/lib/host.js';   // alamat pages.dev -> portal.voltake.com (mesti pertama)
 import { bootModule } from '/shared/lib/page.js';
 import { api } from '/shared/lib/api.js';
 import { el, clear, append } from '/shared/lib/escape.js';

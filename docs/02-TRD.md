@@ -186,7 +186,7 @@ Angka dari dokumentasi rasmi, dibaca 19/11/2026. Lajur "nilai" guna kuota **Work
 | Platform | Had | Nilai | Kesan pada projek |
 |---|---|---|---|
 | Apps Script | Masa per execution | 6 minit | Cukup. Jana PDF/Excel DO perlu dijaga bawah 30 saat untuk UX |
-| Apps Script | Execution serentak per user | 30 | Semua request jalan sebagai `systems@voltake.com`, jadi **30 serentak per modul untuk semua staf**. Puncak dijangka < 30. Ini had paling kritikal |
+| Apps Script | Execution serentak per user | 30 | Semua request **semua modul** jalan sebagai `systems@voltake.com`, jadi had 30 ini dikongsi oleh 9 modul dan semua staf, bukan 30 per modul (dibetulkan 11/12/2026). Lebihan ditolak Google dengan ralat "too many simultaneous invocations"; gateway tukar jadi 503 "Sistem sedang sibuk" dan frontend cuba semula bacaan secara automatik. Ini had paling kritikal |
 | Apps Script | Execution serentak per script | 1,000 | Tak relevan |
 | Apps Script | URL Fetch / hari (Workspace) | 100,000 | Hanya `access` jika perlu; kecil |
 | Apps Script | Penerima emel / hari (Workspace) | 1,500 | Cukup untuk peringatan & PDF |
@@ -222,7 +222,8 @@ Calon pertama: ClaimPro dan HR. Reka bentuk `/api` gateway bermakna frontend tak
 | Perkara | Nilai |
 |---|---|
 | Repo | `voltake-energy/voltake-portal` (private), branch `main` = production |
-| Hosting | Cloudflare Pages, projek `voltake-portal`, custom domain `cc.voltake.com` (CNAME dari DNS sedia ada) |
+| Hosting | Cloudflare Pages, projek `voltake-portal`, custom domain `cc.voltake.com` (CNAME dari DNS sedia ada). Domain muktamad ialah `portal.voltake.com` (PRD changelog 21/11/2026) |
+| Alamat `voltake-portal.pages.dev` | Sejak 11/12/2026: halaman dibuka di alamat ini dialih ke `https://portal.voltake.com` (path sama), kecuali bila offline atau outbox GWR masih ada kerja belum sync (outbox IndexedDB terikat pada origin). `/public/api/*` di pages.dev pulangkan 421. Login (`/auth/google`) dan `/api/*` kekal jalan di pages.dev supaya staf yang ada outbox GWR tertunda boleh log masuk semula dan hantar; had kadar di situ guna lapisan memori per isolate (anggaran) kerana Cache API tiada kesan. Cache akses dan logout revoke hanya berfungsi di custom domain. Jangan buang origin `pages.dev` dari OAuth client |
 | Preview | Setiap branch dapat URL `<branch>.voltake-portal.pages.dev`; branch `staging` tetap untuk ujian dengan Sheet staging |
 | Env variables (Cloudflare, Production & Preview berasingan) | `GOOGLE_CLIENT_ID`, `SESSION_SECRET`, `ACCESS_GAS_URL`, `ACCESS_SECRET`, `GAS_URL_<MODULE>` x8, `MODULE_SECRET_<MODULE>` x8, `TURNSTILE_SECRET`, `TURNSTILE_SITE_KEY` (bukan rahsia; dibaca borang awam melalui `GET /public/api/config`) |
 | Apps Script | 9 projek (8 modul + access), setiap satu dideploy dengan `clasp push` + `clasp deploy` dari `apps/<modul>/gas/` |
@@ -235,7 +236,7 @@ Calon pertama: ClaimPro dan HR. Reka bentuk `/api` gateway bermakna frontend tak
 Andaian:
 1. Campuran akaun Workspace (pengurusan & engineer) dan Gmail peribadi (technician) (PRD andaian 1); login dikawal allowlist + ikatan `sub`, bukan domain.
 2. DNS `voltake.com` boleh ditambah rekod CNAME tanpa pindah nameserver.
-3. Puncak penggunaan < 30 request serentak per modul.
+3. Puncak penggunaan < 30 request serentak untuk **semua modul digabung** (satu akaun `systems@voltake.com`). Kalau puncak sebenar hampir 30, pindah modul paling sibuk ke akaun pemilik lain atau ke backend baharu.
 4. Workers Free 10 ms CPU cukup untuk sahkan token (perlu diukur Fasa 1).
 
 Soalan terbuka: Q-10, Q-11, Q-12, Q-13 (lihat PRD seksyen 9). Tambahan:

@@ -2,6 +2,7 @@
 // Peraturan perniagaan ikut sistem lama voltake-energy/claimpro (had makan ikut sesi, had perubatan tahunan,
 // pax wajib, sehingga 10 resit, rekod bayaran berkelompok dengan bukti). Klien papar had untuk kemudahan
 // sahaja: semua peraturan dan asingan tugas disemak di Apps Script.
+import '/shared/lib/host.js';   // alamat pages.dev -> portal.voltake.com (mesti pertama)
 import { bootModule } from '/shared/lib/page.js';
 import { api } from '/shared/lib/api.js';
 import { el, clear, append } from '/shared/lib/escape.js';

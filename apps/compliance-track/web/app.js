@@ -3,6 +3,7 @@
 // ambang amaran 30/60/90 hari (lalai 60), jadual setiap kategori dengan carian/penapis/CSV, kongsi WhatsApp,
 // portal staf kemas kini sijil sendiri + hantar IC dengan persetujuan, Senarai Kerja (senarai.js).
 // Tiada PIN: kuasa ikut role di server. Klien untuk paparan sahaja.
+import '/shared/lib/host.js';   // alamat pages.dev -> portal.voltake.com (mesti pertama)
 import { bootModule } from '/shared/lib/page.js';
 import { el, clear, append } from '/shared/lib/escape.js';
 import { formatDate, formatDateTime, todayIso } from '/shared/lib/format.js';

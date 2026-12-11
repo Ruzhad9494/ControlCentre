@@ -46,7 +46,7 @@ $b = New-Object byte[] 48; [Security.Cryptography.RandomNumberGenerator]::Create
 1. Run **`checkConfig`** → `checkConfig OK (ENV=prod)`.
 2. Run **`setupSystem`** (benarkan Sheets, emel dan trigger). Log: `setupSystem selesai: VP-Voltrack | Commercial (baru) | Operation (baru) | Claim (baru) | LOD (baru) | ...`
 3. Tab **Settings**, isi `value`:
-   - `portal_url`: contoh `https://voltake-portal.pages.dev`
+   - `portal_url`: `https://portal.voltake.com`
    - `emel_peringatan`: emel yang dapat ringkasan tunggakan setiap pagi (sistem lama: push kepada LOD & Admin), pisah koma
    - `tempoh_bayaran_hari`: biar `30` (due date = invoice date + 30 hari, sama macam sistem lama)
 4. Menu **Triggers**: 1 trigger `dailyOverdue` (8 pagi).

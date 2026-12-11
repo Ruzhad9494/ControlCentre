@@ -279,7 +279,7 @@ Asingan tugas ClaimPro: Admin (HR, Head of Strategic Planner) lulus; HR buat pin
 #### `Approvals`
 `id`, `claim_id`, `dari_status`, `ke_status`, `oleh_email`, `ts`, `catatan`. Satu baris setiap peralihan.
 
-#### `Archive_YYYY` - tuntutan `Dibayar` > 24 bulan dipindah ke tab tahun berkenaan.
+#### `Archive_YYYY` - tuntutan `Dibayar` > 12 bulan dipindah ke tab tahun berkenaan (asalnya 24 bulan; ditukar 11/12/2026). Maksimum 300 tuntutan sekali jalan; baki dipindah malam berikutnya.
 
 #### `AuditLog`
 
@@ -492,7 +492,7 @@ Penting: kod migrasi baca Sheet lama melalui `SpreadsheetApp.openById` sahaja, *
 |---|---|
 | Backup | Trigger Ahad 2:00 pagi dalam projek `access`: `makeCopy()` setiap VP-* ke `VP-Backup/YYYY-MM-DD/`; simpan 8 salinan terakhir. Folder backup akses superadmin sahaja |
 | Pemohon kerja | Status akhir `Ditolak`/`Tarik diri`: anonimkan selepas 12 bulan (Q-05) - kosongkan medan peribadi, padam fail Drive, kekal `app_no`, `position_id`, `status`, `tarikh` untuk statistik |
-| Tuntutan | Dibayar > 24 bulan ke tab `Archive_YYYY`; simpan 7 tahun (**sahkan keperluan LHDN**) |
+| Tuntutan | Dibayar > 12 bulan ke tab `Archive_YYYY` (maks 300 sekali jalan); simpan 7 tahun (**sahkan keperluan LHDN**) |
 | GWR | 7 tahun (dokumen kontrak, **sahkan**) |
 | LoginLog / AuditLog | 12 bulan / 24 bulan |
 | Emel peribadi staf tamat (`Staff.email`) | 12 bulan selepas `tarikh_tamat`, emel ditukar kepada `tamat+<staff_id>@invalid` dan `google_sub` dikosongkan; nama & staff_id kekal untuk rekod tuntutan/GWR |

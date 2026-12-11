@@ -108,6 +108,19 @@ function handleRequest_(e, secret, handler) {
   } catch (err) {
     var status = err.httpStatus || 500;
     if (status === 500) Logger.log('Ralat dalaman: ' + (err && err.stack ? err.stack : err));
+    if (status === 500 && isBusyError_(err)) {
+      return jsonOut_({ ok: false, status: 503, error: 'Sistem sedang sibuk. Cuba lagi sebentar.' });
+    }
     return jsonOut_({ ok: false, status: status, error: status === 500 ? 'Ralat dalaman pelayan' : String(err.message) });
   }
+}
+
+/**
+ * Ralat sementara Google: kunci tamat masa (ramai simpan serentak), had serentak, Sheets/Drive sibuk.
+ * Dipulang 503 supaya staf nampak "sistem sibuk" (bukan "ralat dalaman") dan client boleh cuba semula bacaan.
+ * Semakan 11/12/2026 (M2/H3).
+ */
+function isBusyError_(err) {
+  var m = String((err && err.message) || err || '');
+  return /lock timeout|another process was holding the lock|too many simultaneous|service invoked too many times|timed out while accessing|temporarily unavailable|try again later|kunci|sibuk/i.test(m);
 }

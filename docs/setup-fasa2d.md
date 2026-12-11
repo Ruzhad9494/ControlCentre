@@ -44,7 +44,7 @@ $b = New-Object byte[] 48; [Security.Cryptography.RandomNumberGenerator]::Create
 1. Run **`checkConfig`** → `checkConfig OK (ENV=prod)`.
 2. Run **`setupSystem`** (benarkan Drive + emel). Log: `setupSystem selesai: VP-Compliance | Vehicles (baru) | Chargeman (baru) | Staff (baru) | StaffCerts (baru) | JobLog (baru) | Settings (baru) | ...`
 3. Tab **Settings**, isi `value`:
-   - `portal_url`: contoh `https://voltake-portal.pages.dev`
+   - `portal_url`: `https://portal.voltake.com`
    - `notify_emails`: emel HR dan PSS untuk laporan Isnin (pisah koma)
    - `company_address`: alamat syarikat untuk kepala Senarai Kerja (sama macam dokumen lama)
    - `amaran_hari`: biar `60` (sistem lama)

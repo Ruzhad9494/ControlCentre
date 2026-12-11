@@ -7,6 +7,7 @@
 //    destinasi / pengirim, Detailed Transactions (carian, halaman, senarai PDF, Zip PDFs, edit, padam).
 // Beza: login + role, data dari Sheet peribadi (bukan CSV "Publish to web"), Zip dijana di server (bukan corsproxy.io),
 // padam hanya admin dengan sebab, ubah betul-betul berfungsi.
+import '/shared/lib/host.js';   // alamat pages.dev -> portal.voltake.com (mesti pertama)
 import { bootModule } from '/shared/lib/page.js';
 import { api } from '/shared/lib/api.js';
 import { el, clear, append } from '/shared/lib/escape.js';

@@ -150,7 +150,7 @@ DNS `voltake.com` diurus oleh Wix (laman web syarikat). Portal guna **subdomain*
 7. Uji: login, buka setiap modul, hantar satu GWR ujian ke emel sendiri dan buka pautan tandatangan.
 8. Beritahu staf: buka alamat baru, **install semula** app (app lama dari `pages.dev` dikira laman berbeza; padam yang lama), login sekali lagi.
 
-Selepas semua staf pindah (2 hingga 4 minggu), boleh buang origin `pages.dev` dari OAuth jika mahu. Alamat `pages.dev` tetap wujud; ia hanya tak dihebahkan.
+Sejak 11/12/2026, halaman yang dibuka di `voltake-portal.pages.dev` dialih automatik ke `portal.voltake.com` (path sama), kecuali bila offline atau outbox GWR masih ada report belum dihantar. **Kekalkan** origin dan redirect URI `pages.dev` dalam OAuth: staf yang ada report tertunda di alamat lama perlu log masuk di situ untuk hantar (outbox terikat pada alamat). Borang awam (`/public/api`) di `pages.dev` ditutup (421).
 
 Bonus domain sendiri: cache Cloudflare (akses staf, sesi) **hanya berfungsi di domain sendiri**, bukan `*.pages.dev`. Portal jadi lebih laju dan beban Apps Script `access` turun.
 
@@ -172,7 +172,7 @@ Bonus domain sendiri: cache Cloudflare (akses staf, sesi) **hanya berfungsi di d
 | Setiap 1hb (automatik) | Laporan staf aktif tak login > 60 hari ke HR. HR sahkan masih bekerja atau tukar ke Tamat |
 | Setiap 3 bulan | `semakPerkongsian`, `laporanSaizData`, semak senarai superadmin & role `admin` modul |
 | Setiap 12 bulan | Rotate secret (seksyen 7). Semak notis privasi masih tepat |
-| Harian 2 pagi (automatik) | ClaimPro pindah tuntutan Dibayar > 24 bulan ke tab `Archive_<tahun>` (BSD 8). Tiada tindakan, cuma tahu di mana rekod lama berada |
+| Harian 2 pagi (automatik) | ClaimPro pindah tuntutan Dibayar > 12 bulan ke tab `Archive_<tahun>` (BSD 8), maksimum 300 sekali jalan; baki diteruskan malam berikutnya. Tiada tindakan, cuma tahu di mana rekod lama berada |
 
 ## 13. Masalah biasa
 

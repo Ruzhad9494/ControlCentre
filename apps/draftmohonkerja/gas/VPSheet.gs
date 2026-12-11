@@ -7,6 +7,7 @@
 function sanitizeForSheet(v) {
   if (v === null || v === undefined) return '';
   if (typeof v === 'number' || typeof v === 'boolean') return v;
+  if (Object.prototype.toString.call(v) === '[object Date]') return v;   // tarikh dari getValues (contoh salinan arkib) kekal tarikh
   var s = String(v);
   if (/^[=+\-@\t\r]/.test(s)) return "'" + s;
   return s;
@@ -54,7 +55,28 @@ function isDeleted_(row) {
  */
 function appendObj_(sh, header, obj) {
   var line = header.map(function (h) { return Object.prototype.hasOwnProperty.call(obj, h) ? sanitizeForSheet(obj[h]) : ''; });
+  if (SPARE_ROWS_SKIP_.indexOf(sh.getName()) < 0) ensureSpareRows_(sh);
   sh.appendRow(line);
+}
+
+/**
+ * Baris kosong berformat di bawah data (semakan 11/12/2026, M4).
+ * setupSystem format lajur teks ('@': IC, telefon, no. sijil) hanya untuk baris yang wujud masa itu.
+ * Bila baris ganti hampir habis, tambah SPARE_ROWS_ADD_ baris dan salin format baris 2 ke situ,
+ * supaya appendRow sentiasa tulis ke sel yang dah diformat (IC/telefon tak hilang 0).
+ * Tab log (tiada lajur teks, paling kerap ditulis) dilangkau untuk jimat masa.
+ */
+var SPARE_ROWS_MIN_ = 20;
+var SPARE_ROWS_ADD_ = 500;
+var SPARE_ROWS_SKIP_ = ['AuditLog', 'LoginLog'];
+
+function ensureSpareRows_(sh) {
+  var max = sh.getMaxRows();
+  var last = sh.getLastRow();
+  if (last < 2 || max - last >= SPARE_ROWS_MIN_) return;
+  sh.insertRowsAfter(max, SPARE_ROWS_ADD_);
+  var cols = sh.getMaxColumns();
+  sh.getRange(2, 1, 1, cols).copyFormatToRange(sh, 1, cols, max + 1, max + SPARE_ROWS_ADD_);
 }
 
 /** Kemas kini medan tertentu pada baris rowNum. Nilai disanitize. */
@@ -67,18 +89,25 @@ function updateObj_(sh, header, rowNum, fields) {
 }
 
 /**
- * Kemas kini banyak medan pada satu baris dengan SATU panggilan baca + SATU tulis
- * (updateObj_ buat satu panggilan setiap medan: perlahan untuk baris lebar).
+ * Kemas kini banyak medan pada satu baris. Tulis lajur yang berubah SAHAJA: lajur bersebelahan
+ * dikumpul jadi satu setValues, tiada bacaan baris dahulu.
+ * Semakan 11/12/2026 (H1): versi lama baca seluruh baris dan tulis semula semua sel. Sheets sorok
+ * prefix ' semasa baca, jadi teks "=..." yang disimpan selamat jadi formula aktif semula, dan teks
+ * seperti "0123" / "TRUE" bertukar jenis setiap kali baris dikemas kini. Sel lain kini tak disentuh.
  */
 function updateRowObj_(sh, header, rowNum, fields) {
-  var range = sh.getRange(rowNum, 1, 1, header.length);
-  var vals = range.getValues()[0];
-  Object.keys(fields).forEach(function (k) {
+  var cells = Object.keys(fields).map(function (k) {
     var col = header.indexOf(k);
     if (col < 0) throw new Error('Lajur tiada: ' + k);
-    vals[col] = sanitizeForSheet(fields[k]);
-  });
-  range.setValues([vals]);
+    return { col: col, v: sanitizeForSheet(fields[k]) };
+  }).sort(function (a, b) { return a.col - b.col; });
+  for (var i = 0; i < cells.length;) {
+    var j = i;
+    while (j + 1 < cells.length && cells[j + 1].col === cells[j].col + 1) j++;
+    var line = cells.slice(i, j + 1).map(function (c) { return c.v; });
+    sh.getRange(rowNum, cells[i].col + 1, 1, line.length).setValues([line]);
+    i = j + 1;
+  }
 }
 
 /** ID berjujukan <PREFIX>-<YYYY>-<NNNNN> guna tab _Counters + LockService (BSD 1). */

@@ -1,6 +1,7 @@
 // Admin portal: S-04 Senarai staf, S-05 Akses staf, S-06 Audit log (F-03, F-05, F-06; IPD 1.10, 1.11).
 // 11/12/2026: S-05 jadi matriks (satu baris satu staf, lajur = modul), skop department pilih (HR, GWR), tiada "akses hingga".
 // UI sorok butang untuk kemas sahaja. Semua semakan role di Apps Script access (role dikira dari Sheet).
+import '/shared/lib/host.js';   // alamat pages.dev -> portal.voltake.com (mesti pertama)
 import { api, getMe, ApiError } from '/shared/lib/api.js';
 import { el, clear, append } from '/shared/lib/escape.js';
 import { formatDate, formatDateTime, todayIso } from '/shared/lib/format.js';

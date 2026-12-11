@@ -180,9 +180,15 @@ function monthlyBezaReport() {
 }
 
 /**
- * Harian 2:00: pindahkan tuntutan Dibayar > 24 bulan ke tab Archive_<tahun tarikh> (BSD 8). Simpan 7 tahun
- * (sahkan keperluan LHDN). Padam dari tab Claims hanya selepas salinan berjaya.
+ * Harian 2:00: pindahkan tuntutan Dibayar > ARCHIVE_AFTER_MONTHS bulan ke tab Archive_<tahun tarikh> (BSD 8).
+ * Simpan 7 tahun (sahkan keperluan LHDN). Padam dari tab Claims hanya selepas salinan berjaya.
+ * 11/12/2026: 24 -> 12 bulan (tab Claims kekal kecil = semua action lebih laju). Had ARCHIVE_MAX_PER_RUN
+ * baris satu larian (elak had 6 minit pada larian pertama); baki dipindah malam berikutnya.
+ * Nilai teks disanitize semula semasa salin (teks "=..." tak jadi formula dalam tab Archive).
  */
+var ARCHIVE_AFTER_MONTHS = 12;
+var ARCHIVE_MAX_PER_RUN = 300;
+
 function dailyArchive() {
   var ss = SpreadsheetApp.openById(prop_('SPREADSHEET_ID'));
   var sh = sheet_(ss, 'Claims');
@@ -191,22 +197,23 @@ function dailyArchive() {
   try {
     var t = readTable_(sh);
     var cutoff = new Date();
-    cutoff.setMonth(cutoff.getMonth() - 24);
+    cutoff.setMonth(cutoff.getMonth() - ARCHIVE_AFTER_MONTHS);
     var cut = Utilities.formatDate(cutoff, VP_TZ, 'yyyy-MM-dd');
     var old = t.rows.filter(function (r) {
       return !isDeleted_(r) && String(r.status) === 'Dibayar' && dateStr_(r.received_date) && dateStr_(r.received_date) < cut;
     });
     var moved = 0;
-    old.sort(function (a, b) { return b._row - a._row; }).forEach(function (r) {   // dari bawah supaya nombor baris kekal sah
+    // dari bawah supaya nombor baris kekal sah
+    old.sort(function (a, b) { return b._row - a._row; }).slice(0, ARCHIVE_MAX_PER_RUN).forEach(function (r) {
       var year = dateStr_(r.tarikh).slice(0, 4) || 'tanpa-tarikh';
       var arch = ss.getSheetByName('Archive_' + year) || ss.insertSheet('Archive_' + year);
       if (!arch.getLastColumn()) { arch.getRange(1, 1, 1, t.header.length).setValues([t.header]); arch.setFrozenRows(1); }
-      var line = t.header.map(function (h) { return r[h] === undefined ? '' : r[h]; });
+      var line = t.header.map(function (h) { return r[h] === undefined ? '' : sanitizeForSheet(r[h]); });
       arch.getRange(arch.getLastRow() + 1, 1, 1, t.header.length).setValues([line]);
       sh.deleteRow(r._row);
       moved++;
     });
-    Logger.log('dailyArchive: ' + moved + ' tuntutan diarkib');
+    Logger.log('dailyArchive: ' + moved + ' tuntutan diarkib' + (old.length > moved ? ', baki ' + (old.length - moved) + ' esok' : ''));
     return moved;
   } finally {
     lock.releaseLock();

@@ -49,6 +49,8 @@ class MockRange {
   copyTo(dest) { dest.setValues(this.getValues().slice(0, dest.nr).map((l) => l.slice(0, dest.nc))); return this; }
   setFontWeight() { return this; }
   setNumberFormat(f) { this.sheet.formats.push({ col: this.col, row: this.row, f }); return this; }
+  /** Salin format (rekod sahaja): diuji oleh ensureSpareRows_ VPSheet. */
+  copyFormatToRange(sheet, col, colEnd, row, rowEnd) { sheet.formatCopies.push({ from: this.row, col, colEnd, row, rowEnd }); return this; }
   setBackground() { return this; }
   setDataValidation(rule) {
     this.sheet.validations.push({ col: this.col, row: this.row, nr: this.nr, rule });
@@ -63,6 +65,8 @@ class MockSheet {
     this.frozen = 0;
     this.validations = [];
     this.formats = [];
+    this.formatCopies = [];
+    this.maxRows = 1000;   // grid Sheets baharu = 1000 baris
   }
   getName() { return this.name; }
   getLastRow() {
@@ -78,7 +82,7 @@ class MockSheet {
     });
     return max;
   }
-  getMaxRows() { return 1000; }
+  getMaxRows() { return Math.max(this.maxRows, this.data.length); }
   getRange(row, col, nr = 1, nc = 1) {
     if (row < 1 || col < 1 || nr < 1 || nc < 1) throw new Error(`getRange tak sah ${row},${col},${nr},${nc}`);
     return new MockRange(this, row, col, nr, nc);
@@ -92,7 +96,7 @@ class MockSheet {
   getSheetId() { return this.sheetId || (this.sheetId = 1000 + Math.floor(Math.random() * 1e6)); }
   getMaxColumns() { return Math.max(this.getLastColumn(), 10); }
   getDataRange() { return this.getRange(1, 1, Math.max(this.getLastRow(), 1), Math.max(this.getLastColumn(), 1)); }
-  insertRowsAfter(row, n) { this.data.splice(row, 0, ...Array.from({ length: n }, () => [])); }
+  insertRowsAfter(row, n) { const before = this.getMaxRows(); this.data.splice(row, 0, ...Array.from({ length: n }, () => [])); this.maxRows = before + n; }
   copyTo(ss) { const c = new MockSheet('Copy of ' + this.name); c.data = this.data.map((l) => (l ? l.slice() : [])); ss.sheets.set(c.name, c); return c; }
   deleteRow(n) { this.data.splice(n - 1, 1); }
   appendRow(line) { this.data[this.getLastRow()] = Array.from(line); return this; }
