@@ -129,3 +129,22 @@ Uji: login sebagai staf HR itu. Kad Admin ada 3 tab. Baris diri sendiri dan supe
 ujian, beri akses ClaimPro staff, kemudian semak Audit log > Perubahan akses.
 
 Sebelum langkah 1, superadmin tak nampak pilihan `admin` dalam blok Portal (Apps Script lama tolak role itu).
+
+## Kemas kini 11/12/2026: UserAccess format matriks
+
+Tab `UserAccess` kini satu baris untuk setiap staf. Lajur: `email`, `nama`, `portal`, satu lajur untuk setiap modul
+(`hr`, `costcalc`, `gwr`, `ams`, `claimpro`, `compliance`, `claimreport`, `voltrack`), `skop`, kemudian medan audit.
+Sel kosong = tiada akses. Skop ditulis dalam satu sel, contoh `gwr=OMP,PSS; hr=PSS`. `tamat_pada` dibuang.
+
+Dalam Apps Script `VP-access`, ikut susunan ini:
+
+1. Paste semula **`Access`**, **`Schema`** dan **`Setup`** dari `apps/access/gas/`. `VPSheet` tak berubah.
+2. **Deploy > Manage deployments > Edit > Version: New version > Deploy** dahulu. Kod baharu boleh baca format lama dan
+   baharu, jadi tiada staf hilang akses antara langkah 2 dan 3.
+3. Run **`setupSystem`**. Log patut tunjuk `UserAccess ditukar ke matriks: N baris lama -> M staf. Salinan lama: UserAccess_lama`.
+4. Buka Sheet: semak tab `UserAccess` baharu (satu baris setiap staf). Tab `UserAccess_lama` ialah salinan, boleh dipadam
+   selepas seminggu kalau semua okay.
+
+Sebelum langkah 3, Admin > Akses modul papar amaran "format lama" dan simpan akan ditolak.
+`setupSystem` selamat dijalankan semula: kalau tab dah format matriks, ia cuma tambah lajur modul baharu dan kemas kini nama.
+

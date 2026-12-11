@@ -74,8 +74,8 @@ test('superadmin di-seed dari Script Properties: emel dinormalkan, jenis_emel sy
 
   const access = gas.spreadsheet.getSheetByName('UserAccess').rows();
   assert.equal(access.length, 1);
-  assert.equal(access[0].module_id, '*');
-  assert.equal(access[0].roles, 'superadmin');
+  assert.equal(access[0].portal, 'superadmin');
+  assert.equal(access[0].nama, staff.nama);
 });
 
 test('emel Gmail diklasifikasi jenis_emel gmail', () => {

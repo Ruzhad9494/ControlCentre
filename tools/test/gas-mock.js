@@ -84,7 +84,11 @@ class MockSheet {
     return new MockRange(this, row, col, nr, nc);
   }
   setFrozenRows(n) { this.frozen = n; }
-  setName(n) { this.name = n; return this; }
+  setName(n) {
+    if (this.ss) { const ent = [...this.ss.sheets.entries()]; this.ss.sheets = new Map(ent.map(([k, v]) => (v === this ? [n, v] : [k, v]))); }
+    this.name = n; return this;
+  }
+  getIndex() { return this.ss ? [...this.ss.sheets.values()].indexOf(this) + 1 : 1; }
   getSheetId() { return this.sheetId || (this.sheetId = 1000 + Math.floor(Math.random() * 1e6)); }
   getMaxColumns() { return Math.max(this.getLastColumn(), 10); }
   getDataRange() { return this.getRange(1, 1, Math.max(this.getLastRow(), 1), Math.max(this.getLastColumn(), 1)); }
@@ -103,12 +107,12 @@ class MockSpreadsheet {
   constructor(name, id) { this.name = name; this.id = id || 'ss-' + name; this.sheets = new Map(); }
   getName() { return this.name; }
   getId() { return this.id; }
-  deleteSheet(sh) { this.sheets.delete(sh.name); }
-  getSheetByName(n) { return this.sheets.get(n) || null; }
+  deleteSheet(sh) { for (const [k, v] of this.sheets) if (v === sh) this.sheets.delete(k); }
+  getSheetByName(n) { return [...this.sheets.values()].find((s) => s.name === n) || null; }
   getSheets() { return [...this.sheets.values()]; }
   insertSheet(n) {
-    if (this.sheets.has(n)) throw new Error('Sheet wujud: ' + n);
-    const s = new MockSheet(n); this.sheets.set(n, s); return s;
+    if (this.getSheetByName(n)) throw new Error('Sheet wujud: ' + n);
+    const s = new MockSheet(n); s.ss = this; this.sheets.set(n, s); return s;
   }
 }
 

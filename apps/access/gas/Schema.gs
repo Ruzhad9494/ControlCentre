@@ -13,8 +13,10 @@ var SCHEMA = {
   Modules: [
     'module_id', 'nama', 'path', 'ikon', 'subtajuk', 'roles_sah', 'susunan', 'status'
   ].concat(AUDIT_FIELDS),
+  // Matriks (11/12/2026): satu baris satu staf; lajur `portal` = role Portal '*', satu lajur bagi setiap modul
+  // (sel = role dipisah koma, contoh "user,admin"); `skop` = "gwr=OMP,PSS; hr=PSS". Modul baru: lajur ditambah sendiri.
   UserAccess: [
-    'email', 'module_id', 'roles', 'skop', 'tamat_pada'
+    'email', 'nama', 'portal', 'hr', 'costcalc', 'gwr', 'ams', 'claimpro', 'compliance', 'claimreport', 'voltrack', 'skop'
   ].concat(AUDIT_FIELDS),
   AccessChangeLog: ['ts', 'admin_email', 'staff_email', 'module_id', 'roles_lama', 'roles_baru', 'sebab'],
   LoginLog: ['ts', 'email', 'hasil', 'ip_hash', 'user_agent'],
@@ -103,7 +105,7 @@ function buildSeed_(tab, ctx) {
       }, audit))];
     }
     return [rowFor_('UserAccess', Object.assign({
-      email: sa.email, module_id: '*', roles: 'superadmin', skop: '', tamat_pada: ''
+      email: sa.email, nama: sa.nama, portal: 'superadmin', skop: ''
     }, audit))];
   }
   return null;

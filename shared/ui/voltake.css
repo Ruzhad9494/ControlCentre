@@ -519,3 +519,38 @@ a.vc-kpi:hover { border-color: var(--primary); }
 /* butang oren jenama (tindakan utama papan pemuka: Tuntutan baru, Bayar, Tambah) */
 .btn-brand { background: var(--brand); color: #fff; box-shadow: 0 6px 16px rgba(255, 149, 0, .25); }
 .btn-brand:hover { background: #E88600; }
+
+/* ------------------------------------------------------------ admin: matriks akses (11/12/2026) */
+.ac-tools { gap: var(--sp-2); flex-wrap: wrap; }
+.ac-tools > select { width: auto; min-width: 170px; }
+.ac-matrix .table th, .ac-matrix .table td { padding: 10px 8px; }
+.ac-matrix .table th { white-space: normal; font-size: 11.5px; line-height: 15px; vertical-align: bottom; }
+.ac-matrix .ac-cell { min-width: 78px; vertical-align: top; }
+.ac-matrix td.actions { width: 1%; }
+.ac-matrix .ac-cell .badge { font-size: 11.5px; padding: 2px 8px; }
+.ac-matrix .ac-skop { margin-top: 4px; font-size: 11.5px; }
+.ac-matrix tr.ac-click { cursor: pointer; }
+@media (min-width: 640px) {
+  .ac-matrix .ac-staf { position: sticky; left: 0; z-index: 1; background: var(--surface); min-width: 170px; box-shadow: 1px 0 0 var(--border); }
+  .ac-matrix th.ac-staf { background: var(--mist); }
+  .ac-matrix tbody tr:hover td.ac-staf { background: #F7FAFE; }
+}
+@media (max-width: 639px) { .ac-matrix .ac-cell.none { display: none; } .ac-matrix .ac-cell { min-width: 0; } }
+.ac-mrows { display: grid; gap: 0; border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
+.ac-mrow { display: grid; grid-template-columns: 170px 1fr; gap: 6px 16px; padding: 12px 14px; border-top: 1px solid var(--border); }
+.ac-mrow:first-child { border-top: 0; }
+.ac-mrow:nth-child(even) { background: #FAFBFD; }
+.ac-mname { display: flex; flex-direction: column; gap: 2px; padding-top: 10px; }
+.ac-roles { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 2px 14px; }
+.ac-role { align-items: flex-start; min-height: 0; padding: 6px 0; }
+.ac-role input { margin-top: 1px; flex: none; }
+.ac-role > span { display: flex; flex-direction: column; }
+.ac-role-d { font-weight: 400; font-size: 12px; line-height: 1.35; }
+.ac-skopbox { grid-column: 2; display: grid; gap: 2px; padding-top: 4px; border-top: 1px dashed var(--border); }
+.ac-skopbox[hidden] { display: none; }
+.ac-skopbox .check { min-height: 32px; }
+@media (max-width: 639px) {
+  .ac-mrow { grid-template-columns: 1fr; }
+  .ac-mname { padding-top: 0; }
+  .ac-skopbox { grid-column: 1; }
+}

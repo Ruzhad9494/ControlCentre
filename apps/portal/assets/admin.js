@@ -1,4 +1,5 @@
 // Admin portal: S-04 Senarai staf, S-05 Akses staf, S-06 Audit log (F-03, F-05, F-06; IPD 1.10, 1.11).
+// 11/12/2026: S-05 jadi matriks (satu baris satu staf, lajur = modul), skop department pilih (HR, GWR), tiada "akses hingga".
 // UI sorok butang untuk kemas sahaja. Semua semakan role di Apps Script access (role dikira dari Sheet).
 import { api, getMe, ApiError } from '/shared/lib/api.js';
 import { el, clear, append } from '/shared/lib/escape.js';
@@ -242,81 +243,147 @@ function editStaffModal(s, done) {
 }
 
 // ------------------------------------------------------------------ S-05 Akses
+// Matriks akses (11/12/2026): satu baris satu staf, satu lajur satu modul (sama seperti tab UserAccess).
+// Penerangan ringkas setiap role (BSD 4.1) supaya HR / admin tak keliru antara role modul yang namanya hampir sama.
+const ROLE_INFO = {
+  '*': { superadmin: 'Semua kuasa sistem', admin: 'Urus staf & akses modul (HR)', viewer: 'Lihat semua modul, baca sahaja' },
+  hr: { hr_admin: 'Urus jawatan kosong & semua pemohon', interviewer: 'Temu duga pemohon department dalam skop' },
+  costcalc: { user: 'Buat anggaran kos', admin: 'Urus kadar + semua anggaran' },
+  gwr: { manager: 'Lihat & padam semua report department dalam skop', supervisor: 'Buat report sendiri', engineer: 'Buat report sendiri', chargeman: 'Buat report sendiri', technician: 'Buat report sendiri' },
+  ams: { admin: 'Urus aset, sahkan pulang, lulus lanjutan', auditor: 'Audit aset bulanan', staff: 'Pinjam & tempah aset' },
+  claimpro: { staff: 'Buat tuntutan sendiri', admin: 'Admin HR: lulus / tolak (bukan tuntutan sendiri & staf HR)', ketua: 'Head of HR: lulus semua, termasuk sendiri & staf HR' },
+  compliance: { hr_admin: 'Urus semua rekod pematuhan', pss: 'Urus rekod pematuhan (PSS)', staff_self: 'Sijil & rekod sendiri sahaja' },
+  claimreport: { user: 'Rekod DO sendiri', admin: 'Urus semua rekod' },
+  voltrack: { admin: 'Semua bahagian', commercial: 'Bahagian Commercial', operation: 'Bahagian Operation (Manager PSS / OMP)', claim: 'Bahagian Claim (HR)', lod: 'Bahagian LOD (HR & Account)' },
+};
+// Modul yang guna skop department (lain-lain: tiada skop)
+const SKOP_MODULES = {
+  hr: { depts: DEPARTMENTS, hint: 'Department pemohon yang boleh dilihat. Kosong = department staf sendiri.' },
+  gwr: { depts: ['OMP', 'PSS'], hint: 'Department report. Kosong = department staf sendiri.' },
+};
+const skopDepts = (v) => String(v || '').replace(/^dept=/i, '').split(',').map((x) => x.trim()).filter(Boolean);
+
 async function renderAccess(root) {
   const host = el('div', null, el('div', { class: 'skeleton', style: 'height:200px' }));
-  const search = input({ type: 'search', placeholder: 'Cari nama, jawatan, department', 'aria-label': 'Cari staf' });
+  const search = input({ type: 'search', placeholder: 'Cari nama, jawatan, emel', 'aria-label': 'Cari staf' });
+  const deptSel = select([['', 'Semua department'], ...DEPARTMENTS.map((d) => [d, d])], '');
+  deptSel.setAttribute('aria-label', 'Tapis department');
+  const modSel = el('select', { class: 'input', 'aria-label': 'Tapis modul' });
+  const notice = el('div');
   append(root,
-    el('p', { class: 'muted' }, 'Tandakan modul dan role untuk setiap staf ikut jawatan. Tiada akses automatik. Perubahan berkuat kuasa dalam masa 10 minit.'),
-    search, host);
+    el('p', { class: 'muted', style: 'margin:0' }, 'Satu baris satu staf. Tekan baris atau Ubah untuk tanda role setiap modul. Perubahan berkuat kuasa dalam masa 10 minit.'),
+    el('div', { class: 'row ac-tools' }, el('div', { class: 'grow', style: 'min-width:200px' }, search), deptSel, modSel),
+    notice, host);
   let data;
   const draw = () => {
     const q = search.value.trim().toLowerCase();
-    const modName = Object.fromEntries(data.modules.map((m) => [m.module_id, m.nama]));
-    const byEmail = {};
-    data.access.forEach((a) => { (byEmail[a.email] = byEmail[a.email] || []).push(a); });
-    const rows = data.staff.filter((s) => s.status === 'aktif' && (!q || [s.nama, s.designation, s.department, s.staff_id].join(' ').toLowerCase().includes(q)));
+    const mods = data.modules.filter((m) => m.module_id !== '*' || data.access.some((a) => a.roles['*']?.length));
+    const byEmail = Object.fromEntries(data.access.map((a) => [a.email, a]));
+    const want = modSel.value;
+    const rows = data.staff.filter((s) => {
+      if (s.status !== 'aktif') return false;
+      if (deptSel.value && s.department !== deptSel.value) return false;
+      const a = byEmail[s.email];
+      const n = a ? Object.values(a.roles).filter((r) => r.length).length : 0;
+      if (want === '_tiada' && n) return false;
+      if (want && want !== '_tiada' && !a?.roles[want]?.length) return false;
+      return !q || [s.nama, s.designation, s.department, s.staff_id, s.email].join(' ').toLowerCase().includes(q);
+    });
     clear(host);
     if (!rows.length) { host.append(emptyState('users', 'Tiada staf aktif sepadan.')); return; }
-    host.append(el('div', { class: 'table-wrap responsive' }, el('table', { class: 'table' },
-      el('thead', null, el('tr', null, ['Staf', 'Jawatan', 'Akses modul', ''].map((h) => el('th', { scope: 'col' }, h)))),
-      el('tbody', null, rows.map((s) => {
-        const acc = (byEmail[s.email] || []).sort((a, b) => (a.module_id === '*' ? -1 : 0) - (b.module_id === '*' ? -1 : 0));
-        return el('tr', null,
-          el('td', { 'data-label': 'Staf' }, el('div', null, el('strong', null, s.nama), el('br'), el('span', { class: 'caption' }, `${s.staff_id} · ${s.department}`))),
-          el('td', { 'data-label': 'Jawatan' }, s.designation),
-          el('td', { 'data-label': 'Akses modul' }, acc.length
-            ? el('div', { class: 'chips' }, acc.map((a) => badge(`${modName[a.module_id] || a.module_id}: ${a.roles.join(', ')}${a.tamat_pada ? ' (hingga ' + formatDate(a.tamat_pada) + ')' : ''}`, a.module_id === '*' ? 'new' : 'info')))
-            : el('span', { class: 'caption' }, 'Tiada akses')),
-          el('td', { class: 'actions' }, guardedAction(s, el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => accessModal(s, data, load) }, icon('key-round'), 'Ubah akses'))));
-      })))));
+    const cell = (s, m) => {
+      const a = byEmail[s.email];
+      const roles = a?.roles[m.module_id] || [];
+      const sk = skopDepts(a?.skop?.[m.module_id]);
+      return el('td', { 'data-label': m.module_id === '*' ? 'Portal' : m.nama, class: 'ac-cell' + (roles.length ? '' : ' none') },
+        roles.length ? el('div', { class: 'chips' }, roles.map((r) => badge(r, m.module_id === '*' ? 'new' : 'info'))) : el('span', { class: 'caption' }, '-'),
+        sk.length ? el('div', { class: 'caption ac-skop' }, 'Skop: ' + sk.join(', ')) : null);
+    };
+    host.append(el('p', { class: 'caption', style: 'margin:0 0 8px' }, `${rows.length} staf`),
+      el('div', { class: 'table-wrap responsive ac-matrix' }, el('table', { class: 'table' },
+        el('thead', null, el('tr', null,
+          el('th', { scope: 'col', class: 'ac-staf' }, 'Staf'),
+          mods.map((m) => el('th', { scope: 'col', title: m.nama }, m.module_id === '*' ? 'Portal' : m.nama)),
+          el('th', { scope: 'col' }, ''))),
+        el('tbody', null, rows.map((s) => {
+          const tr = el('tr', null,
+            el('td', { 'data-label': 'Staf', class: 'ac-staf' }, el('div', null, el('strong', null, s.nama), el('br'), el('span', { class: 'caption' }, `${s.department} · ${s.designation}`))),
+            mods.map((m) => cell(s, m)),
+            el('td', { class: 'actions' }, guardedAction(s, el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: (e) => { e.stopPropagation(); accessModal(s, data, load); } }, icon('key-round'), 'Ubah'))));
+          if (!s.dilindungi) { tr.classList.add('ac-click'); tr.addEventListener('click', () => accessModal(s, data, load)); }
+          return tr;
+        })))));
   };
   const load = async () => {
     try {
       data = await api('access', 'listAccess');
+      const cur = modSel.value;
+      clear(modSel).append(el('option', { value: '' }, 'Semua modul'), el('option', { value: '_tiada' }, 'Tiada akses langsung'),
+        ...data.modules.map((m) => el('option', { value: m.module_id }, 'Ada akses: ' + (m.module_id === '*' ? 'Portal' : m.nama))));
+      modSel.value = cur;
+      clear(notice);
+      if (data.format === 'lama') notice.append(el('div', { class: 'alert alert-warning' }, 'Tab UserAccess dalam Sheet masih format lama. Paparan ini betul, tetapi simpan perubahan akan ditolak sehingga superadmin jalankan setupSystem dalam Apps Script access.'));
       draw();
     } catch (e) {
       clear(host).append(el('div', { class: 'alert alert-danger' }, e.message));
     }
   };
   search.addEventListener('input', () => data && draw());
+  deptSel.addEventListener('change', () => data && draw());
+  modSel.addEventListener('change', () => data && draw());
   await load();
 }
 
 function accessModal(s, data, done) {
-  const current = (email) => Object.fromEntries(data.access.filter((a) => a.email === email).map((a) => [a.module_id, a]));
-  const mine = current(s.email);
+  const find = (email) => data.access.find((a) => a.email === email) || { roles: {}, skop: {} };
+  const mine = find(s.email);
   const controls = {};
-  // Role Portal (superadmin/admin/viewer) hanya boleh diberi superadmin; admin tak nampak blok ini
+  // Role Portal (superadmin/admin/viewer) hanya boleh diberi superadmin; admin tak nampak baris ini
   const modules = data.modules.filter((m) => m.module_id !== '*' || (data.boleh_portal ?? isSuper));
 
-  const blocks = modules.map((m) => {
-    const cur = mine[m.module_id] || { roles: [], skop: '', tamat_pada: '' };
+  const rows = modules.map((m) => {
+    const info = ROLE_INFO[m.module_id] || {};
     const boxes = m.roles_sah.map((r) => {
-      const cb = el('input', { type: 'checkbox', value: r, checked: cur.roles.includes(r) });
-      return { r, cb, node: el('label', { class: 'check' }, cb, r) };
+      const cb = el('input', { type: 'checkbox', value: r, checked: (mine.roles[m.module_id] || []).includes(r) });
+      return { r, cb, node: el('label', { class: 'check ac-role', title: info[r] || r }, cb, el('span', null, el('span', null, r), info[r] ? el('span', { class: 'caption ac-role-d' }, info[r]) : null)) };
     });
-    const skop = input({ value: cur.skop, placeholder: 'dept=OMP', maxlength: 60 });
-    const until = input({ type: 'date', value: cur.tamat_pada });
-    controls[m.module_id] = { boxes, skop, until };
-    return el('fieldset', { class: 'card card-tight', style: 'margin:0' },
-      el('legend', { class: 'label', style: 'padding:0 4px' }, m.nama, m.status && m.status !== 'aktif' ? el('span', { class: 'caption' }, ` (${m.status})`) : null),
-      el('div', { class: 'row' }, boxes.map((b) => b.node)),
-      el('div', { class: 'form-grid two' },
-        field('Skop (pilihan)', skop, { hint: 'Kosong = ikut department staf. Contoh dept=PSS' }),
-        field('Akses hingga (pilihan)', until, { hint: 'Untuk akses sementara' })));
+    const sk = SKOP_MODULES[m.module_id];
+    let deptBoxes = [];
+    let skopNode = null;
+    if (sk) {
+      const have = skopDepts(mine.skop?.[m.module_id]);
+      deptBoxes = sk.depts.map((d) => ({ d, cb: el('input', { type: 'checkbox', value: d, checked: have.includes(d) }) }));
+      skopNode = el('div', { class: 'ac-skopbox' },
+        el('span', { class: 'label' }, 'Skop department'),
+        el('div', { class: 'row', style: 'gap:4px 12px' }, deptBoxes.map((b) => el('label', { class: 'check' }, b.cb, b.d))),
+        el('span', { class: 'hint' }, sk.hint));
+    }
+    const sync = () => { if (skopNode) skopNode.hidden = !boxes.some((b) => b.cb.checked); };
+    boxes.forEach((b) => b.cb.addEventListener('change', sync));
+    sync();
+    controls[m.module_id] = { boxes, deptBoxes };
+    return el('div', { class: 'ac-mrow' },
+      el('div', { class: 'ac-mname' }, el('strong', null, m.module_id === '*' ? 'Portal' : m.nama), m.status && m.status !== 'aktif' ? el('span', { class: 'caption' }, m.status) : null),
+      el('div', { class: 'ac-roles' }, boxes.map((b) => b.node)),
+      skopNode);
   });
+  const value = (mid) => {
+    const c = controls[mid];
+    const roles = c.boxes.filter((b) => b.cb.checked).map((b) => b.r);
+    const depts = c.deptBoxes.filter((b) => b.cb.checked).map((b) => b.d);
+    return { roles, skop: roles.length && depts.length ? 'dept=' + depts.join(',') : '' };
+  };
 
   const others = data.staff.filter((x) => x.email !== s.email && x.status === 'aktif');
   const copyFrom = select([['', 'Salin akses dari staf lain...'], ...others.map((x) => [x.email, `${x.nama} · ${x.designation}`])], '');
   copyFrom.setAttribute('aria-label', 'Salin akses dari staf lain');
   copyFrom.addEventListener('change', () => {
     if (!copyFrom.value) return;
-    const src = current(copyFrom.value);
+    const src = find(copyFrom.value);
     for (const [mid, c] of Object.entries(controls)) {
-      const a = src[mid] || { roles: [], skop: '', tamat_pada: '' };
-      c.boxes.forEach((b) => { b.cb.checked = a.roles.includes(b.r); });
-      c.skop.value = a.skop || '';
-      c.until.value = a.tamat_pada || '';
+      c.boxes.forEach((b) => { b.cb.checked = (src.roles[mid] || []).includes(b.r); b.cb.dispatchEvent(new Event('change')); });
+      const d = skopDepts(src.skop?.[mid]);
+      c.deptBoxes.forEach((b) => { b.cb.checked = d.includes(b.d); });
     }
     toast('Akses disalin. Semak sebelum simpan.', 'info');
   });
@@ -325,7 +392,7 @@ function accessModal(s, data, done) {
   const err = errorBox();
   const body = el('div', { class: 'stack' }, err,
     el('div', { class: 'alert alert-info' }, el('div', null, el('strong', null, s.nama), ` · ${s.designation} · ${s.department}`)),
-    copyFrom, blocks, sebab.node);
+    copyFrom, el('div', { class: 'ac-mrows' }, rows), sebab.node);
 
   openModal({
     title: 'Akses modul', body, wide: true,
@@ -335,13 +402,11 @@ function accessModal(s, data, done) {
         err.hidden = true;
         const changes = [];
         for (const m of modules) {
-          const c = controls[m.module_id];
-          const roles = c.boxes.filter((b) => b.cb.checked).map((b) => b.r);
-          const cur = mine[m.module_id] || { roles: [], skop: '', tamat_pada: '' };
-          const skop = c.skop.value.trim();
-          const until = c.until.value;
-          const same = roles.join(',') === cur.roles.join(',') && (!roles.length || (skop === (cur.skop || '') && until === (cur.tamat_pada || '')));
-          if (!same) changes.push({ module_id: m.module_id, roles, skop, tamat_pada: until });
+          const v = value(m.module_id);
+          const curRoles = mine.roles[m.module_id] || [];
+          const curSkop = mine.skop?.[m.module_id] || '';
+          const same = v.roles.join(',') === curRoles.join(',') && (!v.roles.length || v.skop === curSkop);
+          if (!same) changes.push({ module_id: m.module_id, roles: v.roles, skop: v.skop });
         }
         if (!changes.length) { close(); toast('Tiada perubahan.'); return; }
         try {

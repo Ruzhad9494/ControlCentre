@@ -231,14 +231,14 @@ test('/auth/me: tanpa cookie 401; superadmin nampak semua modul + admin', async 
   } finally { f.restore(); }
 });
 
-test('buildMe: HR nampak tepat modul HR (F-02), bukan admin akses; tamat_pada lepas diabaikan', async () => {
+test('buildMe: HR nampak tepat modul HR (F-02), bukan admin akses; sel kosong = tiada akses', async () => {
   const { gas, f } = fresh();
   try {
     addStaff(gas, { staff_id: 'VE0200', email: 'hr@voltake.com', department: 'HR' });
     addAccess(gas, 'hr@voltake.com', 'hr', 'hr_admin');
     addAccess(gas, 'hr@voltake.com', 'compliance', 'hr_admin');
     addAccess(gas, 'hr@voltake.com', 'claimpro', 'staff,admin');
-    addAccess(gas, 'hr@voltake.com', 'ams', 'staff', { tamat_pada: '2020-01-01' });
+    addAccess(gas, 'hr@voltake.com', 'ams', ' ');
     const { cookie } = await login(gas, 'hr@voltake.com');
     const me = await (await authMe.onRequestGet(ctx(new Request(ORIGIN + '/auth/me', { headers: { Cookie: `${SESSION_COOKIE}=${cookie}` } })))).json();
     assert.deepEqual(me.modules.map((m) => m.module_id).sort(), ['claimpro', 'compliance', 'hr']);
@@ -504,7 +504,7 @@ test('Admin Portal (Pilihan 3, 09/12/2026): urus staf & akses; tak boleh ubah di
       r = await adminCall(cookie, 'setAccess', { email: 'ahmad@gmail.com', sebab: 'Cuba', changes: [{ module_id: '*', roles: [role] }] });
       assert.equal(r.status, 403, role);
     }
-    const ua = gas.spreadsheet.getSheetByName('UserAccess').rows().filter((x) => x.email === 'ahmad@gmail.com' && x.module_id === '*');
+    const ua = gas.spreadsheet.getSheetByName('UserAccess').rows().filter((x) => x.email === 'ahmad@gmail.com' && x.portal !== '');
     assert.equal(ua.length, 0);
     const forb = gas.spreadsheet.getSheetByName('AccessChangeLog').rows().filter((x) => x.module_id === '_ditolak');
     assert.ok(forb.length >= 9, 'cubaan ditolak direkod untuk superadmin');

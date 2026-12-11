@@ -89,11 +89,24 @@ export function addStaff(gas, { staff_id, email, nama = 'Staf Ujian', department
   sh.data.push(h.map((k) => (k in o ? o[k] : '')));
 }
 
+/**
+ * Akses ke UserAccess format matriks (11/12/2026): satu baris satu staf, lajur = modul ('*' -> `portal`).
+ * extra.skop 'dept=OMP,PSS' -> sel skop "gwr=OMP,PSS".
+ */
 export function addAccess(gas, email, module_id, roles, extra = {}) {
   const sh = gas.spreadsheet.getSheetByName('UserAccess');
   const h = sh.header();
-  const o = { email, module_id, roles, deleted: 'FALSE', ...extra };
-  sh.data.push(h.map((k) => (k in o ? o[k] : '')));
+  const col = module_id === '*' ? 'portal' : module_id;
+  if (!h.includes(col)) throw new Error('Lajur UserAccess tiada: ' + col);
+  let line = sh.data.find((r, i) => i > 0 && r[h.indexOf('email')] === email);
+  if (!line) { line = h.map((k) => (k === 'email' ? email : k === 'deleted' ? 'FALSE' : '')); sh.data.push(line); }
+  const cur = String(line[h.indexOf(col)] || '').split(',').map((x) => x.trim()).filter(Boolean);
+  line[h.indexOf(col)] = [...new Set([...cur, ...String(roles).split(',').map((x) => x.trim()).filter(Boolean)])].join(',');
+  if (extra.skop) {
+    const sk = h.indexOf('skop');
+    const add = `${col}=${extra.skop.replace(/^dept=/, '')}`;
+    line[sk] = line[sk] ? line[sk] + '; ' + add : add;
+  }
 }
 
 export function setStaffField(gas, email, field, value) {

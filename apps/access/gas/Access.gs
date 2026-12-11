@@ -5,6 +5,10 @@
  * - Action system (getAccess, logLoginEvent): user.system === true, dari /auth/* sahaja.
  * - Action admin (S-04, S-05, S-06): role dikira semula dari Sheet, bukan dipercayai dari gateway.
  *
+ * UserAccess format MATRIKS (keputusan pemilik 11/12/2026): satu baris = satu staf, satu lajur = satu modul
+ * (`portal` = role Portal '*'). Sel = role dipisah koma. Lajur `skop` = "gwr=OMP,PSS; hr=PSS". Kod faham format
+ * lama (satu baris setiap modul) sehingga setupSystem menukarnya, supaya tiada staf hilang akses semasa kemas kini.
+ *
  * Role Portal `admin` (keputusan pemilik 09/12/2026, "Pilihan 3"): HR urus staf & akses tanpa jadi superadmin.
  *   Boleh: tambah staf, ubah maklumat staf, beri/tarik akses modul, reset akaun Google, lihat audit log.
  *   Tak boleh (protectedTarget_): ubah diri sendiri, ubah staf yang ada apa-apa role Portal (superadmin/admin/viewer),
@@ -172,22 +176,94 @@ function findStaffById_(t, staffId) {
   return t.rows.filter(function (r) { return !isDeleted_(r) && String(r.staff_id) === id; })[0] || null;
 }
 
-/** Peraturan role efektif (BSD 3.1): baris UserAccess yang belum tamat_pada. Itu sahaja. */
-function effectiveAccess_(ss, email) {
-  var t = readTable_(sheet_(ss, 'UserAccess'));
-  var today = todayIso_();
-  var roles = {}, scope = {};
-  t.rows.forEach(function (r) {
-    if (isDeleted_(r) || normEmail_(r.email) !== email) return;
-    var until = dateStr_(r.tamat_pada);
-    if (until && until < today) return;
-    var list = splitCsv_(r.roles);
-    if (!list.length) return;
-    var mod = String(r.module_id).trim();
-    roles[mod] = uniq_((roles[mod] || []).concat(list));
-    if (String(r.skop || '').trim()) scope[mod] = String(r.skop).trim();
+// ---------------------------------------------------------------- UserAccess (matriks)
+
+/** Lajur bukan modul (fungsi, bukan var: susunan fail .gs dimuat tidak dijamin, AUDIT_FIELDS dalam Schema.gs). */
+function uaNonModule_() { return ['email', 'nama', 'skop'].concat(AUDIT_FIELDS); }
+
+/** Nama lajur bagi modul ('*' -> 'portal'). */
+function uaCol_(mod) { return mod === '*' ? 'portal' : mod; }
+function uaMod_(col) { return col === 'portal' ? '*' : col; }
+function uaIsLegacy_(t) { return t.header.indexOf('module_id') >= 0; }
+
+/** Sel skop "gwr=OMP,PSS; hr=PSS" -> { gwr: 'dept=OMP,PSS', hr: 'dept=PSS' } (bentuk yang modul faham). */
+function parseSkopCell_(v) {
+  var out = {};
+  String(v === null || v === undefined ? '' : v).split(';').forEach(function (part) {
+    var m = /^\s*([a-z*_]+)\s*[=:]\s*(?:dept\s*=\s*)?([A-Za-z,\s]+?)\s*$/i.exec(part);
+    if (!m) return;
+    var depts = m[2].split(',').map(function (d) { return d.trim().toUpperCase(); }).filter(String);
+    if (depts.length) out[uaMod_(m[1].toLowerCase())] = 'dept=' + depts.join(',');
   });
-  return { roles: roles, scope: scope };
+  return out;
+}
+
+/** { gwr: 'dept=OMP,PSS' } -> "gwr=OMP,PSS" (susunan tetap). */
+function skopCell_(map) {
+  return Object.keys(map || {}).sort().map(function (k) { return uaCol_(k) + '=' + String(map[k]).replace(/^dept=/i, ''); }).join('; ');
+}
+
+/**
+ * Baca SEMUA akses dalam satu bacaan: { sh, t, legacy, byEmail: { email: { roles:{mod:[]}, scope:{mod:'dept=..'}, rows:[_row] } } }.
+ * Format lama: abaikan baris dipadam / tamat_pada lepas. Format matriks: lajur selain uaNonModule_() = modul.
+ */
+function readAccessAll_(ss) {
+  var sh = sheet_(ss, 'UserAccess');
+  var t = readTable_(sh);
+  var out = {};
+  if (uaIsLegacy_(t)) {
+    var today = todayIso_();
+    t.rows.forEach(function (r) {
+      if (isDeleted_(r)) return;
+      var until = dateStr_(r.tamat_pada);
+      if (until && until < today) return;
+      var list = splitCsv_(r.roles);
+      var e = normEmail_(r.email);
+      if (!list.length || !e) return;
+      var o = out[e] = out[e] || { roles: {}, scope: {}, rows: [] };
+      var mod = String(r.module_id).trim();
+      o.roles[mod] = uniq_((o.roles[mod] || []).concat(list));
+      if (String(r.skop || '').trim()) o.scope[mod] = String(r.skop).trim();
+    });
+    return { sh: sh, t: t, legacy: true, byEmail: out };
+  }
+  var non = uaNonModule_();
+  var cols = t.header.filter(function (h) { return h && non.indexOf(h) < 0; });
+  t.rows.forEach(function (r) {
+    var e = normEmail_(r.email);
+    if (isDeleted_(r) || !e) return;
+    var o = out[e] = out[e] || { roles: {}, scope: {}, rows: [] };
+    o.rows.push(r._row);
+    cols.forEach(function (c) {
+      var list = splitCsv_(r[c]);
+      if (list.length) o.roles[uaMod_(c)] = uniq_((o.roles[uaMod_(c)] || []).concat(list));
+    });
+    var sc = parseSkopCell_(r.skop);
+    Object.keys(sc).forEach(function (m) { o.scope[m] = sc[m]; });
+  });
+  // Skop hanya bermakna bagi modul yang ada role (sama seperti format lama)
+  Object.keys(out).forEach(function (e) {
+    Object.keys(out[e].scope).forEach(function (m) { if (!out[e].roles[m]) delete out[e].scope[m]; });
+  });
+  return { sh: sh, t: t, legacy: false, byEmail: out };
+}
+
+/** Peraturan role efektif (BSD 3.1): role dalam baris staf di UserAccess. Itu sahaja. */
+function effectiveAccess_(ss, email, all) {
+  var a = (all || readAccessAll_(ss)).byEmail[email];
+  return a ? { roles: a.roles, scope: a.scope } : { roles: {}, scope: {} };
+}
+
+/** Tambah lajur modul yang belum ada (modul baru dalam tab Modules). Pulang header terkini. */
+function ensureAccessColumns_(sh, header, cols) {
+  var h = header.slice();
+  while (h.length && h[h.length - 1] === '') h.pop();
+  cols.forEach(function (c) {
+    if (h.indexOf(c) >= 0) return;
+    sh.getRange(1, h.length + 1, 1, 1).setValues([[c]]);
+    h.push(c);
+  });
+  return h;
 }
 
 function readModules_(ss) {
@@ -238,16 +314,11 @@ function actorFromSheet_(ss, emailRaw) {
   return { email: email, nama: String(st.nama), roles: roles, isSuper: isSuper, isAdmin: isSuper || roles.indexOf('admin') >= 0 };
 }
 
-/** Emel staf yang ada apa-apa role Portal (baris UserAccess '*' belum tamat). */
-function portalRoleEmails_(ss) {
-  var today = todayIso_();
+/** Emel staf yang ada apa-apa role Portal (lajur `portal` / baris '*'). */
+function portalRoleEmails_(ss, all) {
   var out = {};
-  readTable_(sheet_(ss, 'UserAccess')).rows.forEach(function (r) {
-    if (isDeleted_(r) || String(r.module_id).trim() !== '*' || !splitCsv_(r.roles).length) return;
-    var until = dateStr_(r.tamat_pada);
-    if (until && until < today) return;
-    out[normEmail_(r.email)] = true;
-  });
+  var by = (all || readAccessAll_(ss)).byEmail;
+  Object.keys(by).forEach(function (e) { if ((by[e].roles['*'] || []).length) out[e] = true; });
   return out;
 }
 
@@ -294,8 +365,8 @@ function staffPublic_(r) {
 }
 
 /** Dengan pelakon: setiap staf ada `dilindungi` (sebab pelakon tak boleh ubah, '' = boleh) untuk UI. */
-function listStaff_(ss, actor) {
-  var portalEmails = actor && !actor.isSuper ? portalRoleEmails_(ss) : {};
+function listStaff_(ss, actor, all) {
+  var portalEmails = actor && !actor.isSuper ? portalRoleEmails_(ss, all) : {};
   return readTable_(sheet_(ss, 'Staff')).rows.filter(function (r) { return !isDeleted_(r) && String(r.staff_id); })
     .map(function (r) {
       var o = staffPublic_(r);
@@ -434,7 +505,7 @@ function updateStaff_(ss, actor, p) {
     updateObj_(sh, t.header, st._row, updates);
     if (gsub !== undefined) writeText_(sh, t.header, st._row, 'google_sub', '');
 
-    if (updates.email) moveAccessEmail_(ss, oldEmail, updates.email, actor.email);
+    if (updates.email || updates.nama) syncAccessStaff_(ss, oldEmail, updates.email, updates.nama, actor.email);
     changeLog_(ss, actor.email, updates.email || oldEmail, '_staff', before.join('; '), after.join('; '), sebab);
     return staffPublic_(Object.assign({}, st, updates, { google_sub: gsub === undefined ? st.google_sub : '' }));
   } finally {
@@ -442,14 +513,16 @@ function updateStaff_(ss, actor, p) {
   }
 }
 
-/** Bila emel staf ditukar, pindahkan baris UserAccess ke emel baru (akses kekal sama). */
-function moveAccessEmail_(ss, oldEmail, newEmail, by) {
-  var sh = sheet_(ss, 'UserAccess');
-  var t = readTable_(sh);
+/** Emel / nama staf berubah: kemas kini baris UserAccess (akses kekal sama). */
+function syncAccessStaff_(ss, oldEmail, newEmail, newNama, by) {
+  var all = readAccessAll_(ss);
+  var sh = all.sh, t = all.t;
   t.rows.forEach(function (r) {
-    if (!isDeleted_(r) && normEmail_(r.email) === oldEmail) {
-      updateObj_(sh, t.header, r._row, { email: newEmail, updated_at: nowIso_(), updated_by: by });
-    }
+    if (isDeleted_(r) || normEmail_(r.email) !== oldEmail) return;
+    var f = { updated_at: nowIso_(), updated_by: by };
+    if (newEmail) f.email = newEmail;
+    if (newNama && !all.legacy) f.nama = newNama;
+    updateRowObj_(sh, t.header, r._row, f);
   });
 }
 
@@ -487,28 +560,23 @@ function bumpStaff_(ss, actor, staffId, sebab, clearSub) {
 // ---------------------------------------------------------------- S-05 Akses
 
 function listAccess_(ss, actor) {
-  var staff = listStaff_(ss, actor).map(function (s) {
+  var all = readAccessAll_(ss);   // satu bacaan UserAccess untuk staf + matriks
+  var staff = listStaff_(ss, actor, all).map(function (s) {
     return { staff_id: s.staff_id, email: s.email, nama: s.nama, department: s.department, designation: s.designation, status: s.status, dilindungi: s.dilindungi };
   });
   var modules = [PORTAL_MODULE].concat(readModules_(ss).map(function (m) {
     return { module_id: m.module_id, nama: m.nama, roles_sah: m.roles_sah, status: m.status };
   }));
-  var rows = readTable_(sheet_(ss, 'UserAccess')).rows.filter(function (r) { return !isDeleted_(r); }).map(function (r) {
-    return {
-      email: normEmail_(r.email),
-      module_id: String(r.module_id).trim(),
-      roles: splitCsv_(r.roles),
-      skop: String(r.skop || ''),
-      tamat_pada: dateStr_(r.tamat_pada)
-    };
+  var access = Object.keys(all.byEmail).map(function (e) {
+    return { email: e, roles: all.byEmail[e].roles, skop: all.byEmail[e].scope };
   });
   // boleh_portal: hanya superadmin boleh beri/tarik role Portal
-  return { staff: staff, modules: modules, access: rows, boleh_portal: actor.isSuper };
+  return { staff: staff, modules: modules, access: access, format: all.legacy ? 'lama' : 'matriks', boleh_portal: actor.isSuper };
 }
 
 /**
- * payload: { email, sebab, changes: [{ module_id, roles: [], skop, tamat_pada }] }
- * roles kosong = buang akses modul tu (soft delete baris).
+ * payload: { email, sebab, changes: [{ module_id, roles: [], skop }] }
+ * roles kosong = buang akses modul tu (sel dikosongkan). Semua perubahan ditulis pada SATU baris staf.
  */
 function setAccess_(ss, actor, p) {
   var sebab = requireSebab_(p);
@@ -521,8 +589,11 @@ function setAccess_(ss, actor, p) {
   var lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
-    if (!findStaffByEmail_(readTable_(sheet_(ss, 'Staff')), email)) throw httpError_(404, 'Staf tidak dijumpai');
+    var st = findStaffByEmail_(readTable_(sheet_(ss, 'Staff')), email);
+    if (!st) throw httpError_(404, 'Staf tidak dijumpai');
     assertCanTouch_(ss, actor, email, 'setAccess');
+    var all = readAccessAll_(ss);
+    if (all.legacy) throw httpError_(409, 'Tab UserAccess masih format lama. Minta superadmin jalankan setupSystem (Apps Script access) dahulu.');
     var mods = {};
     mods['*'] = PORTAL_MODULE.roles_sah;
     readModules_(ss).forEach(function (m) { mods[m.module_id] = m.roles_sah; });
@@ -538,42 +609,47 @@ function setAccess_(ss, actor, p) {
       roles.forEach(function (r) {
         if (mods[mod].indexOf(r) < 0) throw httpError_(400, 'Role "' + r + '" tak sah untuk ' + mod);
       });
-      var skop = String(c.skop || '').trim();
+      var skop = String(c.skop || '').trim().toUpperCase().replace(/^DEPT=/, 'dept=');
       if (skop && !/^dept=[A-Z]+(,[A-Z]+)*$/.test(skop)) throw httpError_(400, 'Skop mesti format dept=OMP atau dept=OMP,PSS');
-      var until = String(c.tamat_pada || '').trim();
-      if (until && !/^\d{4}-\d{2}-\d{2}$/.test(until)) throw httpError_(400, 'tamat_pada mesti YYYY-MM-DD');
-      return { module_id: mod, roles: roles, skop: skop, tamat_pada: until };
+      return { module_id: mod, roles: roles, skop: roles.length ? skop : '' };
     });
 
     var removesSuper = clean.some(function (c) { return c.module_id === '*' && c.roles.indexOf('superadmin') < 0; });
-    if (removesSuper) assertNotLastSuperadmin_(ss, email);
+    if (removesSuper) assertNotLastSuperadmin_(ss, email, all);
 
-    var sh = sheet_(ss, 'UserAccess');
-    var t = readTable_(sh);
+    var sh = all.sh;
+    var header = ensureAccessColumns_(sh, all.t.header, clean.map(function (c) { return uaCol_(c.module_id); }).concat(['nama', 'skop']));
+    var cur = all.byEmail[email] || { roles: {}, scope: {}, rows: [] };
+    var scope = Object.assign({}, cur.scope);
     var now = nowIso_();
+    var fields = {};
     var changed = 0;
     clean.forEach(function (c) {
-      var row = t.rows.filter(function (r) { return !isDeleted_(r) && normEmail_(r.email) === email && String(r.module_id).trim() === c.module_id; })[0];
-      var oldRoles = row ? splitCsv_(row.roles).join(',') : '';
-      var oldSkop = row ? String(row.skop || '') : '';
-      var oldUntil = row ? dateStr_(row.tamat_pada) : '';
+      var oldRoles = (cur.roles[c.module_id] || []).join(',');
+      var oldSkop = cur.scope[c.module_id] || '';
       var newRoles = c.roles.join(',');
-      if (oldRoles === newRoles && (!newRoles || (oldSkop === c.skop && oldUntil === c.tamat_pada))) return;
-
-      if (!newRoles) {
-        updateObj_(sh, t.header, row._row, { deleted: 'TRUE', deleted_reason: sebab, updated_at: now, updated_by: actor.email });
-      } else if (row) {
-        updateObj_(sh, t.header, row._row, { roles: newRoles, skop: c.skop, tamat_pada: c.tamat_pada, updated_at: now, updated_by: actor.email });
-      } else {
-        appendObj_(sh, t.header, {
-          email: email, module_id: c.module_id, roles: newRoles, skop: c.skop, tamat_pada: c.tamat_pada,
-          created_at: now, created_by: actor.email, updated_at: now, updated_by: actor.email, deleted: 'FALSE', deleted_reason: ''
-        });
-      }
-      changeLog_(ss, actor.email, email, c.module_id,
-        describeAccess_(oldRoles, oldSkop, oldUntil), describeAccess_(newRoles, c.skop, c.tamat_pada), sebab);
+      if (oldRoles === newRoles && (!newRoles || oldSkop === c.skop)) return;
+      fields[uaCol_(c.module_id)] = newRoles;
+      if (newRoles && c.skop) scope[c.module_id] = c.skop; else delete scope[c.module_id];
+      changeLog_(ss, actor.email, email, c.module_id, describeAccess_(oldRoles, oldSkop, ''), describeAccess_(newRoles, c.skop, ''), sebab);
       changed++;
     });
+    if (changed) {
+      fields.skop = skopCell_(scope);
+      fields.nama = String(unsanitize_(st.nama));
+      fields.updated_at = now;
+      fields.updated_by = actor.email;
+      if (cur.rows.length) {
+        // Baris pendua (diedit manual): gabung ke baris pertama, yang lain ditanda dipadam
+        if (cur.rows.length > 1) {
+          Object.keys(cur.roles).forEach(function (m) { if (!Object.prototype.hasOwnProperty.call(fields, uaCol_(m))) fields[uaCol_(m)] = cur.roles[m].join(','); });
+          cur.rows.slice(1).forEach(function (rn) { updateRowObj_(sh, header, rn, { deleted: 'TRUE', deleted_reason: 'Digabung ke baris ' + cur.rows[0], updated_at: now, updated_by: actor.email }); });
+        }
+        updateRowObj_(sh, header, cur.rows[0], fields);
+      } else {
+        appendObj_(sh, header, Object.assign({ email: email, created_at: now, created_by: actor.email, deleted: 'FALSE', deleted_reason: '' }, fields));
+      }
+    }
     return { changed: changed, access: effectiveAccess_(ss, email) };
   } finally {
     lock.releaseLock();
@@ -586,13 +662,11 @@ function describeAccess_(roles, skop, until) {
 }
 
 /** Halang sistem tanpa superadmin aktif (Admin terkunci di luar). */
-function assertNotLastSuperadmin_(ss, targetEmail) {
-  var staff = readTable_(sheet_(ss, 'Staff')).rows.filter(function (r) { return !isDeleted_(r) && String(r.status) === 'aktif'; });
-  var activeEmails = staff.map(function (r) { return normEmail_(r.email); });
-  var supers = uniq_(readTable_(sheet_(ss, 'UserAccess')).rows.filter(function (r) {
-    return !isDeleted_(r) && String(r.module_id).trim() === '*' && splitCsv_(r.roles).indexOf('superadmin') >= 0 &&
-      activeEmails.indexOf(normEmail_(r.email)) >= 0;
-  }).map(function (r) { return normEmail_(r.email); }));
+function assertNotLastSuperadmin_(ss, targetEmail, all) {
+  var active = {};
+  readTable_(sheet_(ss, 'Staff')).rows.forEach(function (r) { if (!isDeleted_(r) && String(r.status) === 'aktif') active[normEmail_(r.email)] = true; });
+  var by = (all || readAccessAll_(ss)).byEmail;
+  var supers = Object.keys(by).filter(function (e) { return active[e] && (by[e].roles['*'] || []).indexOf('superadmin') >= 0; });
   if (supers.indexOf(targetEmail) >= 0 && supers.length <= 1) {
     throw httpError_(400, 'Tidak boleh buang superadmin terakhir. Lantik superadmin lain dahulu.');
   }

@@ -87,7 +87,7 @@ clasp push
 
 Ujian:
 - Sheet ada 7 tab: Staff, Modules, UserAccess, AccessChangeLog, LoginLog, Settings, _Counters. Baris 1 tebal + freeze.
-- `Modules` ada 8 baris, semua `belum_live`. `Staff` + `UserAccess` ada 1 baris superadmin (`module_id` = `*`).
+- `Modules` ada 8 baris, semua `belum_live`. `Staff` + `UserAccess` ada 1 baris superadmin (lajur `portal` = `superadmin`; format matriks sejak 11/12/2026).
 - Klik sel `Staff.department` > dropdown 9 department; taip nilai lain > ditolak.
 - Jalankan `setupSystem` sekali lagi > tiada baris pendua, tiada trigger pendua (Triggers: satu `monthlyInactiveReport` bulanan).
 - Tukar `ENV` ke `prod` sementara, jalankan `setupSystem` > mesti gagal "Jangka VP-Access". Kembalikan ke `staging`.

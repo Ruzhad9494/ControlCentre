@@ -89,24 +89,25 @@ Relationship merentas spreadsheet hanya melalui nilai kunci (`email`, `project_i
 | susunan | number | ya | Susunan kad |
 | status | enum | ya | `aktif`, `maintenance`, `belum_live` |
 
-#### `UserAccess` - akses modul setiap staf (ditetapkan manual oleh Admin)
-Tiada peraturan automatik. Admin (superadmin) pilih sendiri modul dan role setiap staf berdasarkan designation, melalui skrin S-05. Satu baris untuk setiap gabungan staf + modul.
+#### `UserAccess` - akses modul setiap staf, format matriks (ditetapkan manual oleh Admin)
+Tiada peraturan automatik. Superadmin atau `admin` Portal (HR) pilih sendiri modul dan role setiap staf berdasarkan designation, melalui skrin S-05. **Satu baris = satu staf, satu lajur = satu modul** (sejak 11/12/2026; sebelum itu satu baris untuk setiap gabungan staf + modul).
 
 | Field | Jenis | Wajib | Penerangan |
 |---|---|---|---|
-| email | text | ya | Rujuk `Staff.email` |
-| module_id | text | ya | Rujuk `Modules`, atau `*` untuk role Portal `superadmin`/`admin`/`viewer` |
-| roles | text (csv) | ya | Mesti subset `Modules.roles_sah`. Contoh `staff,admin` (claimpro) |
-| skop | text | tidak | Contoh `dept=PSS` (interviewer, GWR). Kosong = ikut department staf |
-| tamat_pada | date | tidak | Untuk akses sementara |
+| email | text | ya | Rujuk `Staff.email`. Unik |
+| nama | text | tidak | Salinan `Staff.nama` supaya Sheet mudah dibaca. Dikemas kini sendiri bila nama/emel staf diubah |
+| portal | text (csv) | tidak | Role Portal: `superadmin`, `admin`, `viewer` (dulu `module_id` = `*`) |
+| hr, costcalc, gwr, ams, claimpro, compliance, claimreport, voltrack | text (csv) | tidak | Role modul, mesti subset `Modules.roles_sah`. Contoh `staff,admin`. Sel kosong = tiada akses modul tu. Modul baharu dalam `Modules` dapat lajur sendiri semasa `setupSystem` |
+| skop | text | tidak | Skop department ikut modul, contoh `gwr=OMP,PSS; hr=PSS`. Hanya dibaca oleh GWR (report department mana) dan `hr` interviewer (calon department mana). Tiada = ikut department staf sendiri |
 | + medan audit | | | `updated_by` = Admin yang ubah |
 
-Kunci unik: `email` + `module_id`. Tiada baris = tiada akses modul tu.
+Kunci unik: `email`. Tiada baris atau sel kosong = tiada akses. `tamat_pada` dibuang (tak digunakan).
+Pindahan dari format lama dibuat oleh `setupSystem`: tab lama dinamakan semula `UserAccess_lama` (simpanan), baris pendua digabung. Server masih boleh baca format lama, tetapi `setAccess` tolak simpan sehingga `setupSystem` dijalankan.
 
 #### `AccessChangeLog` - jejak setiap perubahan akses
 `ts`, `admin_email`, `staff_email`, `module_id`, `roles_lama`, `roles_baru`, `sebab`. Ditulis oleh server setiap kali Admin simpan di S-04/S-05; tak boleh diedit. Simpan 24 bulan.
 
-**Peraturan role efektif** (dalam `access.getAccess`): `roles` = baris `UserAccess` untuk emel tu yang belum `tamat_pada`. Itu sahaja. Staf yang `status` bukan `aktif` dapat tiada role.
+**Peraturan role efektif** (dalam `access.getAccess`): `roles` = sel modul dalam baris `UserAccess` emel tu (lajur `portal` = `*`). Itu sahaja. Staf yang `status` bukan `aktif` dapat tiada role.
 
 #### `LoginLog`
 `ts`, `email`, `hasil` (`ok`, `tiada_staf`, `tamat`, `sub_tak_padan`, `email_tak_sah`, `rate_limit`), `ip_hash` (SHA-256 IP + salt, bukan IP mentah), `user_agent`. Simpan 12 bulan.
@@ -349,7 +350,7 @@ Admin tetapkan akses setiap staf secara manual di S-05. Jadual di bawah ialah **
 
 Kemudahan dalam S-05 (bukan automatik): butang **"Salin akses dari staf lain"** untuk pra-isi akses staf baru daripada rakan sejawat dengan designation sama. Admin masih semak dan tekan Simpan.
 
-Padanan dengan role PRD: R-01 = `superadmin`; R-02 hingga R-11 dan R-14 = gabungan baris `UserAccess` ikut panduan di atas; R-08 = claimpro `admin`; R-12, R-13 = public (tiada role, action public sahaja).
+Padanan dengan role PRD: R-01 = `superadmin`; R-02 hingga R-11 dan R-14 = gabungan sel `UserAccess` ikut panduan di atas; R-08 = claimpro `admin`; R-12, R-13 = public (tiada role, action public sahaja).
 
 ### 4.2 Matriks akses per tab
 
@@ -453,7 +454,7 @@ function setupSystem() {
 
 | Projek | Tab dicipta | Seed awal | Validasi dropdown | Trigger dicipta |
 |---|---|---|---|---|
-| access | Staff, Modules, UserAccess, AccessChangeLog, LoginLog, Settings, _Counters | 8 baris `Modules`; 1 baris `Staff` + `UserAccess` `*`/`superadmin` untuk Ir Aswad (emel diisi semasa run, bukan dalam kod); `Settings` asas | department, status, jenis_emel, mod | Bulanan: senarai staf `aktif` yang tak login > 60 hari dihantar ke HR untuk semakan |
+| access | Staff, Modules, UserAccess, AccessChangeLog, LoginLog, Settings, _Counters | 8 baris `Modules`; 1 baris `Staff` + `UserAccess` (`portal` = `superadmin`) untuk Ir Aswad (emel diisi semasa run, bukan dalam kod); `Settings` asas | department, status, jenis_emel, mod | Bulanan: senarai staf `aktif` yang tak login > 60 hari dihantar ke HR untuk semakan |
 | hr | Positions, Applicants, Interviews, Settings, AuditLog, _Counters | Settings | status, cadangan, aktif | Harian 2:00 retention (anonimkan Ditolak / Tarik diri selepas `retention_bulan`) |
 | costcalc | Rates, Estimates, AuditLog, _Counters | `Rates` dengan `rate_key` sahaja, nilai kosong (diisi Commercial) | status | - |
 | gwr | Reports, Settings, AuditLog, _Counters | Settings kunci template | dept, status, job_shutdown, ptw | Harian: tandakan `Luput` token tamat |
