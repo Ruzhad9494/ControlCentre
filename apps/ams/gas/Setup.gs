@@ -52,7 +52,9 @@ function formatTextColumns_(ss) {
     Assets: ['asset_no', 'serial_no', 'calib_date', 'calib_expiry', 'last_audit_date', 'cert_file_id', 'photo_file_id', 'audit_photo_file_id'],
     CalibrationLog: ['log_id', 'asset_no', 'tarikh_kalibrasi', 'tarikh_luput', 'cert_file_id'],
     Audits: ['audit_id', 'asset_no', 'tarikh', 'photo_file_id'],
-    Movements: ['movement_id', 'kumpulan', 'asset_no', 'tarikh_pulang', 'return_photo_file_id', 'tarikh_mula', 'tarikh_jangka_pulang']
+    Movements: ['movement_id', 'kumpulan', 'asset_no', 'tarikh_pulang', 'return_photo_file_id', 'tarikh_mula', 'tarikh_jangka_pulang', 'tarikh_jangka_asal'],
+    Extensions: ['ext_id', 'kumpulan', 'movement_id', 'asset_no', 'tarikh_asal', 'tarikh_mohon', 'tarikh_lulus'],
+    Reservations: ['res_id', 'kumpulan', 'asset_no', 'tarikh_mula', 'tarikh_akhir', 'movement_id']
   };
   Object.keys(cols).forEach(function (tab) {
     var sh = ss.getSheetByName(tab);
@@ -84,10 +86,14 @@ function ensureFolders_() {
   return [root.getName(), 'AMS/' + Object.keys(FOLDERS).map(function (k) { return FOLDERS[k]; }).join(',')];
 }
 
-/** Trigger BSD 6: Isnin 8:00 laporan kalibrasi & pinjaman. Tiada pendua. */
+/**
+ * Trigger BSD 6: Isnin 8:00 laporan kalibrasi & pinjaman.
+ * 11/12/2026: harian 7:00 dailyReminders (esok kena pulang, lewat -> peminjam + admin, tempahan). Tiada pendua.
+ */
 function ensureTriggers_() {
   var have = ScriptApp.getProjectTriggers().map(function (t) { return t.getHandlerFunction(); });
   if (have.indexOf('weeklyReport') < 0) ScriptApp.newTrigger('weeklyReport').timeBased().onWeekDay(ScriptApp.WeekDay.MONDAY).atHour(8).create();
+  if (have.indexOf('dailyReminders') < 0) ScriptApp.newTrigger('dailyReminders').timeBased().everyDays(1).atHour(7).create();
 }
 
 function currentUserEmail_() {

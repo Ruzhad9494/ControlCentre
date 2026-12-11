@@ -30,15 +30,15 @@ function setCell(gas, tab, keyCol, key, col, value) {
   row[h.indexOf(col)] = value;
 }
 
-test('setupSystem: tab, Settings, folder AMS, trigger Isnin tanpa pendua; tiada tab password', () => {
+test('setupSystem: tab, Settings, folder AMS, trigger Isnin + harian tanpa pendua; tiada tab password', () => {
   const gas = setupAmsGas();
-  assert.deepEqual([...gas.spreadsheet.sheets.keys()].sort(), ['Assets', 'AuditLog', 'Audits', 'CalibrationLog', 'Movements', 'Settings', '_Counters']);
+  assert.deepEqual([...gas.spreadsheet.sheets.keys()].sort(), ['Assets', 'AuditLog', 'Audits', 'CalibrationLog', 'Extensions', 'Movements', 'Reservations', 'Settings', '_Counters']);
   gas.ctx.setupSystem();
-  assert.deepEqual(gas.triggers.map((t) => [t.handler, t.weekDay, t.hour]), [['weeklyReport', 'MONDAY', 8]]);
+  assert.deepEqual(gas.triggers.map((t) => [t.handler, t.weekDay, t.everyDays, t.hour]), [['weeklyReport', 'MONDAY', undefined, 8], ['dailyReminders', undefined, 1, 7]]);
   const base = gas.ctx.DriveApp.getFolderById('ams-root').folders.find((f) => f.name === 'AMS');
   assert.deepEqual(base.folders.map((f) => f.name).sort(), ['Audits', 'Certs', 'Photos', 'Returns']);
   assert.ok(!gas.spreadsheet.getSheetByName('ID PASSWORD'));
-  assert.deepEqual(gas.spreadsheet.getSheetByName('Settings').rows().map((r) => r.key), ['portal_url', 'admin_notify_emails', 'amaran_kalibrasi_hari', 'sekat_pinjam_luput']);
+  assert.deepEqual(gas.spreadsheet.getSheetByName('Settings').rows().map((r) => r.key), ['portal_url', 'admin_notify_emails', 'amaran_kalibrasi_hari', 'sekat_pinjam_luput', 'ulang_peringatan_lewat_hari']);
 });
 
 test('Role ikut sistem lama: staf tak boleh tambah/kalibrasi/audit/sahkan; auditor audit sahaja; viewer 403; superadmin = admin', async () => {
@@ -287,6 +287,7 @@ test('Laporan Isnin: kalibrasi luput/hampir, pemulangan menunggu, pinjaman lewat
   assert.match(rep.body, /luput dalam 30 hari \(1\)/);
   assert.match(rep.body, /melebihi tempoh \(1\)/);
   assert.ok(!rep.body.includes('ali@gmail.com'));
+  assert.ok(gas.mails.some((x) => x.to === 'aset@example.test' && /Pinjaman lewat: 1 aset/.test(x.subject)), 'lewat: admin juga dimaklumkan');
   gas.mails.length = 0;
   gas.ctx.weeklyReport();
   assert.equal(gas.mails.filter((x) => x.to === 'ali@gmail.com').length, 0, 'peringatan tak berulang dalam 7 hari');
@@ -367,4 +368,188 @@ test('Audit: gambar baharu jadi gambar aset; Hilang tanpa gambar kekalkan gambar
   ok(await call(gas, U.aud, 'recordAudit', { asset_no: a.asset_no, keadaan: 'Hilang', catatan: 'Tiada di stor sejak Oktober' }));
   const r2 = gas.spreadsheet.getSheetByName('Assets').rows()[0];
   assert.deepEqual([r2.audit_status, r2.photo_file_id, r2.audit_photo_file_id], ['Hilang', r1.photo_file_id, ''], 'Hilang: tiada gambar audit, gambar aset kekal');
+});
+
+// ---------------------------------------------------------------- 11/12/2026: lanjut tarikh, tempahan, peringatan harian
+const rowOf = (gas, tab, keyCol, key) => gas.spreadsheet.getSheetByName(tab).rows().find((r) => String(r[keyCol]) === String(key));
+async function borrow(gas, user, nos, mula, jangka, projek = 'Projek RTU') {
+  return ok(await call(gas, user, 'checkout', { items: nos.map((n) => ({ asset_no: n, keadaan_pinjam: 'Baik' })), nama_projek: projek, lokasi: 'Site A', tarikh_mula: mula, tarikh_jangka_pulang: jangka }));
+}
+
+test('Lanjut (pilihan B): peminjam mohon + sebab, sebahagian troli, admin lulus (tarikh lebih awal dibenarkan) / tolak dengan sebab; sejarah & tarikh asal kekal', async () => {
+  const gas = setupAmsGas();
+  const a = await addAsset(gas, { serial_no: 'L1' });
+  const b = await addAsset(gas, { serial_no: 'L2' });
+  const c = await addAsset(gas, { serial_no: 'L3' });
+  const [ma, mb, mc] = await borrow(gas, U.ali, [a.asset_no, b.asset_no, c.asset_no], myt(-2), myt(0));
+  const req = (u, pl) => call(gas, u, 'requestExtension', pl);
+  assert.equal((await req(U.abu, { movement_ids: [ma.movement_id], tarikh_baru: myt(2), sebab: 'Projek lambat' })).status, 403, 'bukan peminjam');
+  assert.equal((await req(U.ali, { movement_ids: [ma.movement_id], tarikh_baru: myt(2), sebab: '' })).status, 400, 'sebab wajib');
+  assert.equal((await req(U.ali, { movement_ids: [ma.movement_id], tarikh_baru: myt(0), sebab: 'Projek lambat' })).status, 400, 'mesti selepas tarikh semasa');
+  gas.mails.length = 0;
+  const r1 = ok(await req(U.ali, { movement_ids: [ma.movement_id, mb.movement_id], tarikh_baru: myt(3), sebab: 'Kerja tertangguh sebab hujan' }));
+  assert.equal(r1.length, 2, 'dua dari tiga aset (sebahagian)');
+  assert.deepEqual([r1[0].status, r1[0].tarikh_asal, r1[0].tarikh_mohon, r1[0].lewat_semasa_mohon, r1[0].kumpulan === r1[1].kumpulan], ['Menunggu', myt(0), myt(3), false, true]);
+  const toAdmin = gas.mails.find((m) => m.to === 'aset@example.test');
+  assert.match(toAdmin.subject, /Permohonan lanjut pinjaman: 2 aset \(Ali Technician\)/);
+  assert.ok(toAdmin.body.includes('Kerja tertangguh sebab hujan') && !toAdmin.body.includes('ali@gmail.com'));
+  assert.equal((await req(U.ali, { movement_ids: [ma.movement_id], tarikh_baru: myt(5), sebab: 'Lagi sekali' })).status, 409, 'satu permohonan menunggu sahaja');
+  const mine = ok(await call(gas, U.ali, 'listMovements', { skop: 'saya' }));
+  const pa = mine.find((m) => m.movement_id === ma.movement_id);
+  assert.deepEqual([pa.lanjut_menunggu?.tarikh_mohon, pa.boleh_lanjut, mine.find((m) => m.movement_id === mc.movement_id).boleh_lanjut], [myt(3), false, true]);
+  // admin sahaja boleh putuskan
+  assert.equal((await call(gas, U.ali, 'decideExtension', { ext_ids: [r1[0].ext_id], keputusan: 'Lulus' })).status, 403);
+  assert.equal((await call(gas, U.admin, 'decideExtension', { ext_ids: [r1[1].ext_id], keputusan: 'Tolak' })).status, 400, 'tolak: sebab wajib');
+  assert.equal((await call(gas, U.admin, 'decideExtension', { ext_ids: [r1[0].ext_id], keputusan: 'Lulus', tarikh_lulus: myt(4) })).status, 400, 'tak boleh lebih dari dimohon');
+  gas.mails.length = 0;
+  const d1 = ok(await call(gas, U.admin, 'decideExtension', { ext_ids: [r1[0].ext_id], keputusan: 'Lulus', tarikh_lulus: myt(2), catatan: 'Lulus 2 hari sahaja' }));
+  assert.deepEqual([d1[0].status, d1[0].tarikh_lulus, d1[0].decided_by_name], ['Lulus', myt(2), 'Admin Aset']);
+  const toAli = gas.mails.find((m) => m.to === 'ali@gmail.com');
+  assert.match(toAli.subject, /diluluskan/);
+  assert.ok(toAli.body.includes('Lulus 2 hari sahaja'));
+  ok(await call(gas, U.admin, 'decideExtension', { ext_ids: [r1[1].ext_id], keputusan: 'Tolak', catatan: 'Aset diperlukan HQ' }));
+  assert.match(gas.mails.at(-1).subject, /ditolak/);
+  let mov = rowOf(gas, 'Movements', 'movement_id', ma.movement_id);
+  assert.deepEqual([mov.tarikh_jangka_pulang, mov.tarikh_jangka_asal, Number(mov.bil_lanjut), Number(mov.tempoh_hari)], [myt(2), myt(0), 1, 4]);
+  assert.equal(rowOf(gas, 'Movements', 'movement_id', mb.movement_id).tarikh_jangka_pulang, myt(0), 'ditolak: tarikh kekal');
+  // lanjut kali kedua: tarikh asal tidak ditimpa
+  const r2 = ok(await req(U.ali, { movement_ids: [ma.movement_id], tarikh_baru: myt(6), sebab: 'Ujian tambahan klien' }));
+  ok(await call(gas, U.admin, 'decideExtension', { ext_ids: [r2[0].ext_id], keputusan: 'Lulus' }));
+  mov = rowOf(gas, 'Movements', 'movement_id', ma.movement_id);
+  assert.deepEqual([mov.tarikh_jangka_pulang, mov.tarikh_jangka_asal, Number(mov.bil_lanjut)], [myt(6), myt(0), 2]);
+  const hist = ok(await call(gas, U.ali, 'listMovements', { skop: 'saya' })).find((m) => m.movement_id === ma.movement_id).sejarah_lanjut;
+  assert.deepEqual(hist.map((h) => [h.status, h.tarikh_asal, h.tarikh_lulus]), [['Lulus', myt(0), myt(2)], ['Lulus', myt(2), myt(6)]]);
+  // batal permohonan sendiri
+  const r3 = ok(await req(U.ali, { movement_ids: [mc.movement_id], tarikh_baru: myt(1), sebab: 'Mungkin perlu' }));
+  assert.equal(ok(await call(gas, U.ali, 'cancelExtension', { ext_id: r3[0].ext_id })).status, 'Dibatal');
+  assert.equal((await call(gas, U.ali, 'cancelExtension', { ext_id: r3[0].ext_id })).status, 409);
+  // dah dipulang -> tak boleh lulus
+  const r4 = ok(await req(U.ali, { movement_ids: [mc.movement_id], tarikh_baru: myt(1), sebab: 'Perlu lagi' }));
+  ok(await call(gas, U.ali, 'returnAssets', { tarikh_pulang: myt(0), items: [{ movement_id: mc.movement_id, keadaan_pulang: 'Baik' }] }));
+  assert.equal((await call(gas, U.admin, 'decideExtension', { ext_ids: [r4[0].ext_id], keputusan: 'Lulus' })).status, 409);
+  const audit = gas.spreadsheet.getSheetByName('AuditLog').rows().map((x) => x.tindakan);
+  assert.ok(['REQUEST_EXTENSION', 'APPROVE_EXTENSION', 'REJECT_EXTENSION', 'CANCEL_EXTENSION'].every((t) => audit.includes(t)));
+  assert.equal((await call(gas, U.ali, 'listExtensions', { skop: 'menunggu' })).status, 403);
+  assert.equal(ok(await call(gas, U.admin, 'listExtensions', { skop: 'menunggu' })).length, 1);
+});
+
+test('Lanjut selepas lewat (ditanda), kalibrasi luput disekat, amaran kalibrasi; admin lanjut bagi pihak peminjam', async () => {
+  const gas = setupAmsGas();
+  const a = await addAsset(gas, { serial_no: 'K1', calib_expiry: myt(3) });
+  const b = await addAsset(gas, { serial_no: 'K2' });
+  const [ma] = await borrow(gas, U.ali, [a.asset_no], myt(-5), myt(0));
+  const [mb] = await borrow(gas, U.ali, [b.asset_no], myt(-5), myt(0));
+  setCell(gas, 'Movements', 'movement_id', ma.movement_id, 'tarikh_jangka_pulang', myt(-2));
+  const r = ok(await call(gas, U.ali, 'requestExtension', { movement_ids: [ma.movement_id], tarikh_baru: myt(5), sebab: 'Terlupa mohon awal' }));
+  assert.equal(r[0].lewat_semasa_mohon, true);
+  assert.match(r[0].amaran, /Kalibrasi luput/);
+  ok(await call(gas, U.ali, 'cancelExtension', { ext_id: r[0].ext_id }));
+  setCell(gas, 'Assets', 'asset_no', a.asset_no, 'calib_expiry', myt(-1));
+  assert.equal((await call(gas, U.ali, 'requestExtension', { movement_ids: [ma.movement_id], tarikh_baru: myt(5), sebab: 'Perlu lagi' })).status, 409, 'kalibrasi dah luput');
+  // admin lanjut terus
+  assert.equal((await call(gas, U.ali, 'adminExtend', { movement_ids: [mb.movement_id], tarikh_baru: myt(4), sebab: 'x' })).status, 403);
+  gas.mails.length = 0;
+  const e = ok(await call(gas, U.admin, 'adminExtend', { movement_ids: [mb.movement_id], tarikh_baru: myt(4), sebab: 'Peminjam telefon, projek lambat' }));
+  assert.deepEqual([e[0].status, e[0].oleh_admin, e[0].tarikh_lulus], ['Lulus', true, myt(4)]);
+  assert.equal(rowOf(gas, 'Movements', 'movement_id', mb.movement_id).tarikh_jangka_pulang, myt(4));
+  assert.match(gas.mails.find((m) => m.to === 'ali@gmail.com').body, /Admin aset telah melanjutkan/);
+  ok(await call(gas, U.ali, 'requestExtension', { movement_ids: [mb.movement_id], tarikh_baru: myt(6), sebab: 'Lagi' }));
+  assert.equal((await call(gas, U.admin, 'adminExtend', { movement_ids: [mb.movement_id], tarikh_baru: myt(7), sebab: 'x y z' })).status, 409, 'ada permohonan menunggu');
+});
+
+test('Tempahan: tarikh depan, bertindih ditolak, pinjaman & lanjutan bertindih ditolak (lanjutan: admin boleh teruskan), pemohon ambil = Diambil', async () => {
+  const gas = setupAmsGas();
+  const a = await addAsset(gas, { serial_no: 'T1' });
+  const b = await addAsset(gas, { serial_no: 'T2' });
+  const [ma] = await borrow(gas, U.ali, [a.asset_no], myt(0), myt(2));
+  const res = (u, pl) => call(gas, u, 'reserve', { nama_projek: 'Projek Abu', lokasi: 'Site B', ...pl });
+  assert.equal((await res(U.abu, { items: [a.asset_no], tarikh_mula: myt(-1), tarikh_akhir: myt(1) })).status, 400, 'tak boleh tarikh lalu');
+  assert.match((await res(U.abu, { items: [a.asset_no], tarikh_mula: myt(2), tarikh_akhir: myt(4) })).error, /dijangka dipulangkan/, 'bertindih tarikh pulang peminjam');
+  assert.equal((await res(U.ali, { items: [a.asset_no], tarikh_mula: myt(5), tarikh_akhir: myt(6) })).status, 409, 'aset sendiri: guna lanjut');
+  const t1 = ok(await res(U.abu, { items: [a.asset_no, b.asset_no], tarikh_mula: myt(3), tarikh_akhir: myt(5) }));
+  assert.deepEqual(t1.tempahan.map((x) => x.status), ['Aktif', 'Aktif']);
+  assert.match((await res(U.sup, { items: [b.asset_no], tarikh_mula: myt(4), tarikh_akhir: myt(8) })).error, /sudah ditempah oleh Abu Engineer/);
+  // senarai aset: tempahan dipapar, nama sahaja
+  const list = ok(await call(gas, U.ali, 'listAssets', {})).aset;
+  const lb = list.find((x) => x.asset_no === b.asset_no);
+  assert.deepEqual(lb.tempahan, [{ tarikh_mula: myt(3), tarikh_akhir: myt(5), nama: 'Abu Engineer', saya: false }]);
+  assert.equal(lb.boleh_pinjam, true, 'belum mula: masih boleh dipinjam sebelum tarikh tempahan');
+  // pinjaman orang lain bertindih tempahan -> tolak; sebelum tarikh tempahan -> boleh
+  assert.match((await call(gas, U.sup, 'checkout', { items: [{ asset_no: b.asset_no, keadaan_pinjam: 'Baik' }], nama_projek: 'X', lokasi: 'Y', tarikh_mula: myt(0), tarikh_jangka_pulang: myt(4) })).error, /ditempah oleh Abu Engineer.*sebelum/);
+  const [ms] = await borrow(gas, U.sup, [b.asset_no], myt(0), myt(1));
+  // lanjutan bertindih: amaran semasa mohon, admin 409 kecuali paksa
+  const ex = ok(await call(gas, U.sup, 'requestExtension', { movement_ids: [ms.movement_id], tarikh_baru: myt(4), sebab: 'Projek lambat' }));
+  assert.match(ex[0].amaran, /Ditempah Abu Engineer/);
+  const pend = ok(await call(gas, U.admin, 'listExtensions', { skop: 'menunggu' }));
+  assert.equal(pend[0].bertindih, true);
+  assert.match((await call(gas, U.admin, 'decideExtension', { ext_ids: [ex[0].ext_id], keputusan: 'Lulus' })).error, /ditempah oleh Abu Engineer.*Lulus hingga/);
+  ok(await call(gas, U.admin, 'decideExtension', { ext_ids: [ex[0].ext_id], keputusan: 'Lulus', tarikh_lulus: myt(2) }));
+  // pemohon ambil aset a pada tarikh tempahan -> Diambil
+  ok(await call(gas, U.ali, 'returnAssets', { tarikh_pulang: myt(0), items: [{ movement_id: ma.movement_id, keadaan_pulang: 'Baik' }] }));
+  gas.mails.length = 0;
+  ok(await call(gas, U.admin, 'approveReturn', { movement_id: ma.movement_id, keadaan_akhir: 'Baik', lokasi_akhir: 'HQ' }));
+  assert.match(gas.mails.find((m) => m.to === 'abu@gmail.com').subject, /sudah tersedia untuk tempahan anda/);
+  const [mt] = await borrow(gas, U.abu, [a.asset_no], myt(0), myt(4));
+  const ra = rowOf(gas, 'Reservations', 'res_id', t1.tempahan[0].res_id);
+  assert.deepEqual([ra.status, ra.movement_id], ['Diambil', mt.movement_id]);
+  // batal: pemohon sendiri / admin (sebab wajib + emel)
+  assert.equal((await call(gas, U.ali, 'cancelReservation', { res_id: t1.tempahan[1].res_id })).status, 403);
+  assert.equal((await call(gas, U.admin, 'cancelReservation', { res_id: t1.tempahan[1].res_id })).status, 400, 'admin: sebab wajib');
+  gas.mails.length = 0;
+  assert.equal(ok(await call(gas, U.admin, 'cancelReservation', { res_id: t1.tempahan[1].res_id, sebab: 'Aset dihantar kalibrasi' })).status, 'Dibatal');
+  assert.match(gas.mails[0].subject, /dibatalkan admin/);
+  assert.equal((await call(gas, U.abu, 'listReservations', { skop: 'aktif' })).status, 403);
+  assert.deepEqual(ok(await call(gas, U.abu, 'listReservations', { skop: 'saya' })).map((x) => x.status).sort(), ['Diambil', 'Dibatal']);
+});
+
+test('Tempahan hari ini oleh orang lain: aset tak boleh dipinjam orang lain; konflik bila aset belum dipulang', async () => {
+  const gas = setupAmsGas();
+  const a = await addAsset(gas, { serial_no: 'N1' });
+  ok(await call(gas, U.abu, 'reserve', { items: [a.asset_no], nama_projek: 'P', lokasi: 'L', tarikh_mula: myt(0), tarikh_akhir: myt(2) }));
+  const la = ok(await call(gas, U.ali, 'listAssets', {})).aset[0];
+  assert.equal(la.boleh_pinjam, false);
+  assert.equal(ok(await call(gas, U.abu, 'listAssets', {})).aset[0].boleh_pinjam, true, 'pemohon sendiri boleh');
+});
+
+test('Peringatan harian: esok kena pulang -> peminjam; lewat -> peminjam DAN admin, ulang setiap N hari; tempahan esok / konflik / luput', async () => {
+  const gas = setupAmsGas();
+  const a = await addAsset(gas, { serial_no: 'D1' });
+  const b = await addAsset(gas, { serial_no: 'D2' });
+  const c = await addAsset(gas, { serial_no: 'D3' });
+  const d = await addAsset(gas, { serial_no: 'D4' });
+  const [ma] = await borrow(gas, U.ali, [a.asset_no], myt(-1), myt(1));
+  const [mb] = await borrow(gas, U.ali, [b.asset_no], myt(-3), myt(0));
+  setCell(gas, 'Movements', 'movement_id', mb.movement_id, 'tarikh_jangka_pulang', myt(-1));
+  ok(await call(gas, U.abu, 'reserve', { items: [d.asset_no], nama_projek: 'Projek D', lokasi: 'L', tarikh_mula: myt(1), tarikh_akhir: myt(3) }));
+  const [mc] = await borrow(gas, U.sup, [c.asset_no], myt(-1), myt(0));
+  ok(await call(gas, U.abu, 'reserve', { items: [c.asset_no], nama_projek: 'Projek C', lokasi: 'L', tarikh_mula: myt(1), tarikh_akhir: myt(2) }));
+  setCell(gas, 'Movements', 'movement_id', mc.movement_id, 'tarikh_jangka_pulang', myt(1));   // dilanjut manual: bertindih tempahan esok
+  const ghost = ok(await call(gas, U.abu, 'reserve', { items: [a.asset_no], nama_projek: 'Lama', lokasi: 'L', tarikh_mula: myt(5), tarikh_akhir: myt(6) })).tempahan[0];
+  setCell(gas, 'Reservations', 'res_id', ghost.res_id, 'tarikh_akhir', myt(-1));
+  gas.mails.length = 0;
+  assert.ok(gas.ctx.dailyReminders() >= 4);
+  const subj = (to) => gas.mails.filter((m) => m.to.split(',').includes(to)).map((m) => m.subject);
+  assert.ok(subj('ali@gmail.com').some((s) => /Esok tarikh pulang: aset/.test(s)), 'esok kena pulang');
+  assert.ok(subj('ali@gmail.com').some((s) => /Peringatan: pulangkan aset/.test(s)), 'lewat: peminjam');
+  const adm = gas.mails.find((m) => /Pinjaman lewat: 1 aset/.test(m.subject));
+  assert.equal(adm.to, 'aset@example.test', 'lewat: admin juga');
+  assert.ok(adm.body.includes('Ali Technician') && !adm.body.includes('ali@gmail.com'));
+  assert.ok(subj('abu@gmail.com').some((s) => /Tempahan esok: aset/.test(s)), 'tempahan esok');
+  const konf = gas.mails.find((m) => /Konflik tempahan aset/.test(m.subject));
+  assert.ok(konf && ['aset@example.test', 'abu@gmail.com', 'boss@voltake.com'].every((e) => konf.to.includes(e)), konf?.to);
+  assert.equal(rowOf(gas, 'Reservations', 'res_id', ghost.res_id).status, 'Luput');
+  // ulang: tidak dalam 3 hari, kemudian ya
+  gas.mails.length = 0;
+  gas.ctx.dailyReminders();
+  assert.equal(gas.mails.filter((m) => /Pinjaman lewat|pulangkan aset/.test(m.subject)).length, 0, 'tiada ulangan sebelum 3 hari');
+  setCell(gas, 'Movements', 'movement_id', mb.movement_id, 'peringatan_at', new Date(Date.now() - 3 * 864e5).toISOString());
+  gas.mails.length = 0;
+  gas.ctx.dailyReminders();
+  assert.equal(gas.mails.filter((m) => /Pinjaman lewat|pulangkan aset/.test(m.subject)).length, 2, 'selepas 3 hari: peminjam + admin');
+  // permohonan lanjut menunggu: tiada emel "esok kena pulang" untuk aset itu
+  ok(await call(gas, U.ali, 'requestExtension', { movement_ids: [ma.movement_id], tarikh_baru: myt(4), sebab: 'Projek lambat' }));
+  gas.mails.length = 0;
+  gas.ctx.dailyReminders();
+  assert.ok(!gas.mails.some((m) => m.to === 'ali@gmail.com' && /Esok tarikh pulang/.test(m.subject)), 'permohonan menunggu: tiada peringatan esok');
+  assert.ok(gas.mails.some((m) => m.to === 'boss@voltake.com' && /Esok tarikh pulang/.test(m.subject)), 'peminjam lain tetap dapat');
 });

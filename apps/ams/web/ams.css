@@ -135,3 +135,11 @@ a.am-stat:hover, button.am-stat:hover { border-color: var(--solar-blue); }
 .am-check { width: 20px; height: 20px; margin: 2px 4px 0 0; accent-color: var(--primary); flex: none; }
 .am-checkall { gap: 6px; font-size: 14px; font-weight: 600; cursor: pointer; }
 .am-checkall input { width: 18px; height: 18px; accent-color: var(--primary); }
+/* 11/12/2026: lanjut tarikh & tempahan */
+.am-resinfo { display: flex; gap: 6px; align-items: flex-start; font-size: 12.5px; color: #8C4D00; background: #FFF6DE; border-radius: 10px; padding: 6px 8px; }
+.am-resinfo .icon { width: 14px; height: 14px; flex: none; margin-top: 2px; }
+.am-ext { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.am-ext-h { font-size: 12.5px; }
+.am-warn { color: #8C4D00; }
+.am-bad { color: #B42318; }
+.am-plain { margin: 0; padding-left: 18px; display: grid; gap: 4px; }

@@ -184,3 +184,44 @@ Arahan pemilik (review AMS). Bahagian web naik sendiri melalui Cloudflare; Apps 
 | 5 | Troli > satu aset "Ada kerosakan" tanpa catatan | Ditegur; dengan catatan berjaya |
 | 6 | Pinjaman saya > Pilih semua > Pulangkan dipilih | Semua Menunggu pengesahan, satu emel admin |
 | 7 | Audit > Baik | Kamera dibuka; selepas gambar, aset pindah ke Selesai |
+
+## Kemas kini 11/12/2026: lanjut tarikh pulang, tempahan, peringatan lewat kepada admin
+
+Arahan pemilik: staf boleh mohon lanjut tarikh pulang (admin lulus / tolak), tempah aset untuk tarikh akan datang, dan setiap peringatan lewat dihantar kepada peminjam **dan** admin. Bahagian web naik sendiri melalui Cloudflare; Apps Script perlu dikemas kini manual.
+
+**Apps Script `VP-ams`:** paste semula dari GitHub folder `apps/ams/gas/` fail **`Schema`**, **`Setup`**, **`Actions`**, **`Notify`** (ganti seluruh isi), Ctrl+S, kemudian:
+
+1. Run **`setupSystem`**. Log mesti ada:
+   - `Extensions (baru)` dan `Reservations (baru)` (dua tab baharu)
+   - `Movements +tarikh_jangka_asal,bil_lanjut` (dua lajur baharu di hujung)
+2. Semak tab **Settings** ada baris `ulang_peringatan_lewat_hari` = `3` (ubah jika mahu peringatan lewat lebih kerap / jarang).
+3. Semak **Triggers** (ikon jam): `weeklyReport` (Isnin 8 pagi) dan **`dailyReminders`** (setiap hari 7 pagi, baharu).
+4. Deploy > Manage deployments > Edit > Version: **New version** > Deploy.
+
+**Apa yang berubah**
+
+| Bahagian | Baharu |
+|---|---|
+| Pinjaman saya | Butang **Mohon lanjut** setiap aset dan **Mohon lanjut dipilih** (boleh pilih sebahagian aset dalam satu pinjaman). Tarikh baharu + sebab wajib. Badge "menunggu admin" dan butang Batal permohonan lanjut. Kad tunjuk "Dilanjut Nx (tarikh asal ...)" |
+| Lewat | Boleh mohon lanjut walaupun sudah lewat; permohonan ditanda "Mohon selepas lewat" untuk admin |
+| Kalibrasi | Kalibrasi luput sebelum tarikh baharu: amaran sahaja. Kalibrasi **sudah** luput (dan `sekat_pinjam_luput` = TRUE): permohonan ditolak, aset mesti dipulangkan |
+| Tab Tempah | Pilih aset, isi projek, lokasi, tarikh mula & akhir (sehingga 180 hari ke depan). Tolak jika bertindih tempahan lain atau aset dijangka masih dipinjam pada tarikh itu. Senarai Tempahan saya + Batal |
+| Pinjam aset | Kad tunjuk tempahan akan datang. Aset yang ditempah orang lain mulai hari ini tidak boleh dipinjam orang lain. Troli beri amaran jika tarikh pulang melepasi tarikh mula tempahan orang lain. Pemohon tempahan pinjam aset itu: tempahan jadi `Diambil` |
+| Tab Lanjut & tempahan (admin) | Permohonan menunggu (Lulus / Tolak, satu-satu atau pukal). Lulus boleh pendekkan tarikh. Tolak: sebab wajib. Bertindih tempahan orang lain: sistem minta tekan Luluskan sekali lagi untuk teruskan. Tempahan aktif dengan tanda **Konflik** + Batal (sebab wajib, emel kepada pemohon). Keputusan lanjutan terkini |
+| Sahkan pemulangan (admin) | Butang **Lanjutkan** pada aset Sedang dipinjam: admin lanjut bagi pihak peminjam (contoh peminjam telefon). Peminjam dapat emel |
+| Butiran aset | Sejarah pinjaman tunjuk setiap lanjutan (tarikh asal → baharu, sebab, keputusan) |
+| Emel harian 7 pagi | (1) Esok tarikh pulang: peringatan kepada peminjam (dilangkau jika permohonan lanjut sedang menunggu). (2) **Lewat: peminjam + admin**, hari pertama lewat kemudian setiap `ulang_peringatan_lewat_hari` hari. (3) Tempahan bermula esok: peringatan kepada pemohon. (4) Tempahan esok tetapi aset belum dipulangkan: emel konflik kepada admin, pemohon dan peminjam semasa. (5) Tempahan yang tamat tanpa diambil ditanda `Luput` |
+| Emel mingguan Isnin | Ringkasan admin kini termasuk permohonan lanjut menunggu dan tempahan bermula dalam 7 hari |
+
+Tarikh jangka pulang ialah **hari terakhir** untuk pulang; dikira lewat mulai hari berikutnya (sama seperti sebelum ini). Tarikh pulang asal disimpan sekali dalam `Movements.tarikh_jangka_asal` untuk laporan.
+
+**Ujian ringkas selepas kemas kini**
+
+| # | Langkah | Jangka |
+|---|---|---|
+| 1 | Staf: Pinjaman saya > Mohon lanjut (sebab kosong) | Ditegur; dengan sebab berjaya, admin dapat emel |
+| 2 | Admin: Mobiliti > Lanjut & tempahan > Lulus | Tarikh pulang berubah, staf dapat emel, kad tunjuk Dilanjut 1x |
+| 3 | Staf lain: Tempah aset sama selepas tarikh pulang baharu | Berjaya; tempah bertindih ditolak |
+| 4 | Staf ketiga: Pinjam aset yang ditempah mulai hari ini | Kad dikelabukan "Ditempah ..." |
+| 5 | Admin: Sahkan pemulangan > Lanjutkan | Tarikh berubah tanpa permohonan, peminjam dapat emel |
+| 6 | Apps Script: Run `dailyReminders` sekali | Log tiada ralat; jika ada aset lewat, admin dan peminjam dapat emel |

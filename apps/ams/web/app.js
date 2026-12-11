@@ -7,6 +7,8 @@
 //     troli: tarikh pinjam & jangka pulang, "Semua baik" + kerosakan setiap aset; pulang pukal; lokasi pilih / tambah
 //   - Audit: gambar wajib (Baik / Rosak) terus dari kamera; Hilang tanpa gambar
 //   - Sijil PDF dipapar terus (pdf.js) dengan Muat turun; data disimpan sementara supaya tukar tab segera
+// Kemas kini 11/12/2026: mohon lanjut tarikh pulang (admin lulus / tolak, sebahagian aset, sejarah), admin lanjut bagi
+//   pihak peminjam, tempahan aset (tab Tempah) dengan semakan bertindih, tab admin "Lanjut & tempahan".
 import { bootModule } from '/shared/lib/page.js';
 import { api } from '/shared/lib/api.js';
 import { el, clear, append } from '/shared/lib/escape.js';
@@ -24,6 +26,7 @@ const TTL = 60000;
 let ctx;
 let root;
 const cart = new Set();    // troli pinjaman (asset_no)
+const resCart = new Set(); // senarai tempahan (asset_no)
 
 const has = (r) => ctx.roles.includes(r) || (r === 'admin' && ctx.superadmin);
 const isAdmin = () => has('admin');
@@ -98,6 +101,8 @@ const assetName = (a) => `${a.make} ${a.model}`.trim();
 const dash = (v) => (v === null || v === undefined || String(v).trim() === '' ? '-' : v);
 const addDays = (iso, n) => { const [y, m, d] = iso.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); };
 const daysBetween = (a, b) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 864e5);
+const dmy = (iso) => (iso ? formatDate(iso) : '-');
+const assetLabel = (m) => (m.aset ? `${m.aset.make} ${m.aset.model}`.trim() : 'Aset ' + m.asset_no);
 const stamp = () => todayIso().replace(/-/g, '');
 
 function calBadge(a) { return badge(a.calib_status === 'Tiada Data' ? 'Tiada kalibrasi' : a.calib_status, CAL_KIND[a.calib_status]); }
@@ -217,7 +222,8 @@ function openAssetModal(a, { extra } = {}) {
       kv('Lokasi asal', dash(a.lokasi_asal)), kv('Lokasi semasa', dash(a.lokasi_semasa || a.lokasi)),
       kv('Pemegang semasa', dash(a.pemegang_nama)), kv('Audit terakhir', a.last_audit_date ? formatDate(a.last_audit_date) : '-'),
       kv('Status audit', a.audit_status ? badge(a.audit_status, AUDIT_KIND[a.audit_status]) : '-'),
-      kv('Catatan', dash(a.audit_remark || a.catatan), true)));
+      kv('Catatan', dash(a.audit_remark || a.catatan), true),
+      a.tempahan?.length ? kv('Tempahan akan datang', el('div', null, a.tempahan.map((t) => el('div', null, resText(t)))), true) : null));
   const actions = [];
   if (extra) actions.push(extra);
   actions.push({ label: 'Butiran & sejarah', class: 'btn-secondary', onClick: ({ close }) => { close(); location.hash = '#/aset/' + encodeURIComponent(a.asset_no); } });
@@ -480,9 +486,27 @@ function movementItem(m) {
     el('div', { class: 't' }, `Pinjam ${loanDates(m)}`, m.keadaan_pinjam && m.keadaan_pinjam !== 'Baik' ? ` · semasa ambil: ${m.keadaan_pinjam}${m.catatan_pinjam ? ' (' + m.catatan_pinjam + ')' : ''}` : '',
       m.tarikh_pulang ? ` · Pulang ${formatDate(m.tarikh_pulang)} (${m.keadaan_pulang || '-'})` : ''),
     m.catatan_pulang ? el('div', { class: 't' }, m.catatan_pulang) : null,
+    extLine(m),
+    ...(m.sejarah_lanjut || []).map((e) => el('div', { class: 't am-ext-h' }, extHistText(e))),
     m.status === 'Selesai' ? el('div', { class: 't' }, `Disahkan ${m.approved_by_name || '-'} · ${formatDateTime(m.approved_at)} · ${m.keadaan_akhir} · ${m.lokasi_akhir}`) : null,
     m.ada_gambar_pulang ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: (e) => busy(e.currentTarget, () => viewFile({ jenis: 'pulang', movement_id: m.movement_id })) }, 'Gambar semasa pulang') : null);
 }
+
+/** "Dilanjut 2x (asal 12/12/2026)" + badge permohonan menunggu. */
+function extLine(m) {
+  if (!m.bil_lanjut && !m.lanjut_menunggu) return null;
+  return el('div', { class: 't am-ext' },
+    m.bil_lanjut ? `Dilanjut ${m.bil_lanjut}x (tarikh asal ${dmy(m.tarikh_jangka_asal)})` : null,
+    m.bil_lanjut && m.lanjut_menunggu ? ' · ' : null,
+    m.lanjut_menunggu ? badge(`Mohon lanjut ke ${dmy(m.lanjut_menunggu.tarikh_mohon)}: menunggu admin`, 'warning') : null);
+}
+function extHistText(e) {
+  const by = e.oleh_admin ? 'Dilanjut admin' : `Mohon ${dmy(e.tarikh_mohon)}`;
+  const res = e.status === 'Lulus' ? `lulus hingga ${dmy(e.tarikh_lulus)}` : e.status === 'Ditolak' ? 'ditolak' : e.status === 'Dibatal' ? 'dibatal' : 'menunggu';
+  return `${by} (${dmy(e.tarikh_asal)} → ${dmy(e.tarikh_lulus || e.tarikh_mohon)}): ${res}${e.sebab ? ' · sebab: ' + e.sebab : ''}${e.catatan_admin ? ' · admin: ' + e.catatan_admin : ''}${e.lewat_semasa_mohon ? ' · dimohon selepas lewat' : ''}`;
+}
+/** Teks tempahan aset (grid & popup). */
+const resText = (t) => `${dmy(t.tarikh_mula)} - ${dmy(t.tarikh_akhir)} (${t.saya ? 'anda' : t.nama})`;
 
 function disposeModal(a) {
   const why = el('textarea', { class: 'input', rows: 3, maxlength: 300, placeholder: 'Contoh: Rosak teruk, tidak ekonomik dibaiki' });
@@ -753,43 +777,57 @@ async function renderAudit(v, tab) {
 
 // ------------------------------------------------------------------ S-43 mobiliti
 async function renderMobiliti(v, tab) {
-  const tabs = [['pinjam', 'Pinjam aset'], ['saya', 'Pinjaman saya']];
-  if (isAdmin()) tabs.push(['sahkan', 'Sahkan pemulangan']);
+  const tabs = [['pinjam', 'Pinjam aset'], ['saya', 'Pinjaman saya'], ['tempah', 'Tempah']];
+  if (isAdmin()) tabs.push(['sahkan', 'Sahkan pemulangan'], ['lanjut', 'Lanjut & tempahan']);
   const host = el('div', { class: 'stack', style: 'margin-top:16px' });
   if (tab === 'saya') await renderMyLoans(host);
   else if (tab === 'sahkan' && isAdmin()) await renderApprovals(host);
+  else if (tab === 'lanjut' && isAdmin()) await renderExtAdmin(host);
+  else if (tab === 'tempah') await renderBorrow(host, 'tempah');
   else await renderBorrow(host);
-  append(clear(v), el('h2', null, 'Mobiliti aset'), el('p', { class: 'caption', style: 'margin:-8px 0 0' }, 'Pilih aset untuk pinjaman, atau semak status pemulangan.'),
+  append(clear(v), el('h2', null, 'Mobiliti aset'), el('p', { class: 'caption', style: 'margin:-8px 0 0' }, 'Pinjam aset sekarang, tempah untuk tarikh akan datang, atau mohon lanjut tarikh pulang.'),
     el('nav', { class: 'tabs', 'aria-label': 'Bahagian mobiliti' }, tabs.map(([id, t]) => el('a', { href: '#/mobiliti/' + id, 'aria-selected': String(id === tab) }, t))), host);
 }
 
-async function renderBorrow(host) {
-  const d = await loadAssets();
+async function renderBorrow(host, mode = 'pinjam') {
+  const T = mode === 'tempah';
+  const bag = T ? resCart : cart;
+  const today = todayIso();
+  const [d, mine] = await Promise.all([loadAssets(), T ? call('listReservations', { skop: 'saya' }) : null]);
   const byNo = new Map(d.aset.map((a) => [a.asset_no, a]));
-  [...cart].forEach((no) => { if (!byNo.get(no)?.boleh_pinjam) cart.delete(no); });
+  const resToday = (a) => (a.tempahan || []).find((t) => !t.saya && t.tarikh_mula <= today);
+  // Sebab aset tak boleh dipilih. Tempah: semua aset boleh kecuali yang anda sendiri sedang pinjam (guna Mohon lanjut).
+  const why = T
+    ? (a) => (a.pemegang_saya ? 'Anda sedang pinjam: guna "Mohon lanjut"' : '')
+    : (a) => (a.status_pinjaman !== 'Tersedia' ? `${a.status_pinjaman}${a.pemegang_nama ? ' oleh ' + a.pemegang_nama : ''}`
+      : resToday(a) ? `Ditempah ${resToday(a).nama} hingga ${dmy(resToday(a).tarikh_akhir)}`
+        : !a.boleh_pinjam ? 'Kalibrasi luput: tak boleh dipinjam' : '');
+  [...bag].forEach((no) => { if (!byNo.get(no) || why(byNo.get(no))) bag.delete(no); });
   const q = inp({ type: 'search', placeholder: 'Cari aset, S/N, model, kategori', 'aria-label': 'Cari aset' });
-  const which = sel([['boleh', 'Boleh dipinjam sahaja'], ['semua', 'Semua aset']], 'boleh');
+  const which = T ? sel([['semua', 'Semua aset'], ['boleh', 'Tiada tempahan lain']], 'semua') : sel([['boleh', 'Boleh dipinjam sahaja'], ['semua', 'Semua aset']], 'boleh');
   which.setAttribute('aria-label', 'Tapis aset');
   const grid = el('div', { class: 'am-pgrid' });
   const pagerHost = el('div');
   const cartBtn = el('button', { class: 'btn am-cart-btn', type: 'button' });
   const bar = el('div', { class: 'am-cartbar', hidden: true });
-  const openCheckout = () => checkoutModal(() => [...cart].map((no) => byNo.get(no)).filter(Boolean), d.lokasi_list || [], () => { syncCart(); grid.querySelectorAll('.am-pcard').forEach(paint); }, async () => {
-    cart.clear(); invalidate(); location.hash = '#/mobiliti/saya';
-  });
+  const repaint = () => { syncCart(); grid.querySelectorAll('.am-pcard').forEach(paint); };
+  const openCheckout = () => (T
+    ? reserveModal(() => [...bag].map((no) => byNo.get(no)).filter(Boolean), d.lokasi_list || [], repaint, async () => { bag.clear(); invalidate(); clear(host); await renderBorrow(host, 'tempah'); })
+    : checkoutModal(() => [...cart].map((no) => byNo.get(no)).filter(Boolean), d.lokasi_list || [], repaint, async () => {
+      cart.clear(); invalidate(); location.hash = '#/mobiliti/saya';
+    }));
   cartBtn.addEventListener('click', openCheckout);
   const syncCart = () => {
-    clear(cartBtn).append(icon('package'), 'Troli pinjaman', el('span', { class: 'am-count num' }, String(cart.size)));
-    cartBtn.disabled = !cart.size;
-    bar.hidden = !cart.size;
-    clear(bar).append(el('span', null, el('strong', { class: 'num' }, String(cart.size)), ' aset dipilih'),
-      el('button', { class: 'btn btn-sm btn-secondary', type: 'button', onclick: () => { cart.clear(); syncCart(); grid.querySelectorAll('.am-pcard').forEach(paint); } }, 'Kosongkan'),
+    clear(cartBtn).append(icon(T ? 'calendar' : 'package'), T ? 'Senarai tempahan' : 'Troli pinjaman', el('span', { class: 'am-count num' }, String(bag.size)));
+    cartBtn.disabled = !bag.size;
+    bar.hidden = !bag.size;
+    clear(bar).append(el('span', null, el('strong', { class: 'num' }, String(bag.size)), T ? ' aset untuk ditempah' : ' aset dipilih'),
+      el('button', { class: 'btn btn-sm btn-secondary', type: 'button', onclick: () => { bag.clear(); repaint(); } }, 'Kosongkan'),
       el('button', { class: 'btn btn-sm', type: 'button', onclick: openCheckout }, 'Teruskan', icon('chevron-right')));
   };
-  const why = (a) => (a.status_pinjaman !== 'Tersedia' ? `${a.status_pinjaman}${a.pemegang_nama ? ' oleh ' + a.pemegang_nama : ''}` : !a.boleh_pinjam ? 'Kalibrasi luput: tak boleh dipinjam' : '');
   // Tanda (tick) mengubah kad itu SAHAJA: senarai tak dilukis semula, jadi skrin tak lompat ke atas.
   function paint(card) {
-    const picked = cart.has(card.dataset.no);
+    const picked = bag.has(card.dataset.no);
     card.classList.toggle('pick', picked);
     card.setAttribute('aria-checked', String(picked));
     const t = card.querySelector('.am-tick');
@@ -797,9 +835,9 @@ async function renderBorrow(host) {
   }
   const toggle = (a, card) => {
     if (why(a)) return;
-    if (cart.has(a.asset_no)) cart.delete(a.asset_no);
-    else if (cart.size >= 30) { toast('Maksimum 30 aset satu pinjaman.', 'warning'); return; }
-    else cart.add(a.asset_no);
+    if (bag.has(a.asset_no)) bag.delete(a.asset_no);
+    else if (bag.size >= 30) { toast(`Maksimum 30 aset satu ${T ? 'tempahan' : 'pinjaman'}.`, 'warning'); return; }
+    else bag.add(a.asset_no);
     paint(card); syncCart();
   };
   const pcard = (a) => {
@@ -807,7 +845,7 @@ async function renderBorrow(host) {
     const info = el('button', { class: 'am-info', type: 'button', 'aria-label': `Info ${assetName(a)}` }, 'Info', icon('external-link'));
     info.addEventListener('click', (e) => {
       e.stopPropagation();
-      openAssetModal(a, reason ? {} : { extra: { label: cart.has(a.asset_no) ? 'Keluarkan dari troli' : 'Tambah ke troli', class: '', onClick: ({ close }) => { toggle(a, card); close(); } } });
+      openAssetModal(a, reason ? {} : { extra: { label: bag.has(a.asset_no) ? (T ? 'Keluarkan dari senarai' : 'Keluarkan dari troli') : (T ? 'Tambah ke senarai tempahan' : 'Tambah ke troli'), class: '', onClick: ({ close }) => { toggle(a, card); close(); } } });
     });
     const card = el('article', { class: 'am-pcard' + (reason ? ' off' : ''), dataset: { no: a.asset_no }, role: 'checkbox', 'aria-checked': 'false', 'aria-disabled': reason ? 'true' : 'false', tabindex: reason ? '-1' : '0', 'aria-label': `${assetName(a)}, SN ${a.serial_no}` },
       el('div', { class: 'am-pcard-top' }, el('span', { class: 'am-cat' }, a.kategori || 'Aset'), pinjamBadge(a), el('span', { class: 'am-tick', 'aria-hidden': 'true' })),
@@ -815,6 +853,8 @@ async function renderBorrow(host) {
       el('dl', { class: 'am-mini' },
         el('div', null, el('dt', null, 'Siri (S/N)'), el('dd', null, dash(a.serial_no))),
         el('div', null, el('dt', null, 'Lokasi semasa'), el('dd', null, dash(a.lokasi_semasa || a.lokasi)))),
+      a.tempahan?.length ? el('div', { class: 'am-resinfo' }, icon('calendar'), el('span', null, 'Ditempah: ' + a.tempahan.map(resText).join('; '))) : null,
+      T && a.status_pinjaman !== 'Tersedia' && !reason ? el('div', { class: 'caption' }, `${a.status_pinjaman}${a.pemegang_nama ? ' oleh ' + a.pemegang_nama : ''}`) : null,
       el('div', { class: 'am-pcard-foot' }, reason ? el('span', { class: 'caption' }, reason) : calBadge(a), info));
     card.addEventListener('click', () => toggle(a, card));
     card.addEventListener('keydown', (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); toggle(a, card); } });
@@ -832,13 +872,15 @@ async function renderBorrow(host) {
   };
   const filter = () => {
     const term = q.value.trim().toLowerCase();
-    rows = d.aset.filter((a) => (which.value === 'semua' || !why(a)) && (!term || `${a.make} ${a.model} ${a.serial_no} ${a.kategori} ${a.lokasi}`.toLowerCase().includes(term)));
+    rows = d.aset.filter((a) => (which.value === 'semua' || (T ? !why(a) && !(a.tempahan || []).some((t) => !t.saya) : !why(a))) && (!term || `${a.make} ${a.model} ${a.serial_no} ${a.kategori} ${a.lokasi}`.toLowerCase().includes(term)));
     page = 1;
     draw();
   };
   q.addEventListener('input', filter);
   which.addEventListener('change', filter);
   syncCart();
+  if (T) append(host, myReservations(mine || [], async () => { invalidate(); clear(host); await renderBorrow(host, 'tempah'); }),
+    el('p', { class: 'caption', style: 'margin:0' }, 'Tempah aset untuk tarikh akan datang (sehingga 180 hari). Aset yang ditempah tidak boleh dipinjam orang lain dalam tempoh itu. Bila tiba tarikhnya, pinjam seperti biasa di tab Pinjam aset.'));
   append(host, el('div', { class: 'am-ptools' }, q, which, cartBtn), grid, pagerHost, bar);
   filter();
 }
@@ -853,10 +895,16 @@ function checkoutModal(getAssets, lokasiList, onCartChange, done) {
   const mula = inp({ type: 'date', value: today, max: today, min: addDays(today, -30) });
   const pulang = inp({ type: 'date', value: addDays(today, 3), min: today, max: addDays(today, 365) });
   const tempoh = el('span', { class: 'caption' });
+  const resWarn = el('div', { class: 'alert alert-warning', hidden: true });
   const syncDates = () => {
     pulang.min = mula.value && mula.value > today ? mula.value : today;
     const n = mula.value && pulang.value ? daysBetween(mula.value, pulang.value) : null;
-    clear(tempoh).append(n === null || n < 0 ? 'Pilih tarikh pulang selepas tarikh pinjam.' : n === 0 ? 'Pulang hari yang sama.' : `Tempoh: ${n} hari`);
+    clear(tempoh).append(n === null || n < 0 ? 'Pilih tarikh pulang selepas tarikh pinjam.' : n === 0 ? 'Pulang hari yang sama.' : `Tempoh: ${n} hari`,
+      '. Tarikh jangka pulang ialah hari terakhir untuk pulang; dikira lewat mulai hari berikutnya.');
+    // Tempahan orang lain bermula sebelum tarikh pulang: server akan tolak, beri tahu awal
+    const hit = getAssets().map((a) => [a, (a.tempahan || []).find((t) => !t.saya && pulang.value && t.tarikh_mula <= pulang.value)]).filter((x) => x[1]);
+    resWarn.hidden = !hit.length;
+    clear(resWarn).append(...hit.map(([a, t]) => el('div', null, `${assetName(a)} ditempah ${t.nama} mulai ${dmy(t.tarikh_mula)}: pilih tarikh pulang sebelum itu.`)));
   };
   mula.addEventListener('change', syncDates);
   pulang.addEventListener('change', syncDates);
@@ -897,7 +945,7 @@ function checkoutModal(getAssets, lokasiList, onCartChange, done) {
         field('Nama projek', projek, { required: true, cls: 'full' }),
         el('div', { class: 'field full' }, el('span', { class: 'label' }, 'Lokasi', el('span', { class: 'req' }, ' *')), lokasi.node),
         field('Tarikh pinjam', mula, { required: true }), field('Tarikh jangka pulang', pulang, { required: true })),
-      tempoh),
+      tempoh, resWarn),
     actions: [
       { label: 'Batal', class: 'btn-secondary' },
       { label: 'Sahkan pinjaman', onClick: ({ close, button }) => busy(button, async () => {
@@ -932,9 +980,14 @@ async function renderMyLoans(host) {
   const sync = () => {
     clear(bulkBtn).append(icon('undo-2'), `Pulangkan dipilih (${picked.size})`);
     bulkBtn.disabled = !picked.size;
+    clear(extBtn).append(icon('calendar'), `Mohon lanjut dipilih (${extOk().length})`);
+    extBtn.disabled = !extOk().length;
     all.checked = returnable.length > 0 && picked.size === returnable.length;
   };
   bulkBtn.addEventListener('click', () => returnModal(returnable.filter((m) => picked.has(m.movement_id)), reload));
+  const extBtn = el('button', { class: 'btn btn-sm btn-secondary', type: 'button' });
+  const extOk = () => returnable.filter((m) => picked.has(m.movement_id) && m.boleh_lanjut);
+  extBtn.addEventListener('click', () => extendModal(extOk(), reload));
   const boxes = new Map();
   all.addEventListener('change', () => { picked.clear(); if (all.checked) returnable.forEach((m) => picked.add(m.movement_id)); boxes.forEach((b, id) => { b.checked = picked.has(id); }); sync(); });
   const card = (m) => {
@@ -955,7 +1008,15 @@ async function renderMyLoans(host) {
         el('div', { class: 'chips' }, badge(m.status, m.status === 'Selesai' ? 'success' : m.status === 'Dipinjam' ? 'info' : 'warning'), m.lewat ? badge('Lewat', 'danger') : null)),
       el('div', { class: 'meta' }, `Pinjam ${loanDates(m)}`,
         m.status === 'Selesai' ? ` · Disahkan ${formatDate(m.approved_at)} (${m.keadaan_akhir})` : m.status === 'Menunggu pengesahan' ? ' · Admin akan semak fizikal sebelum sahkan' : ''),
-      m.boleh_pulang ? el('div', { class: 'row', style: 'margin-top:8px' }, el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => returnModal([m], reload) }, icon('undo-2'), 'Pulangkan')) : null);
+      extLine(m) ? el('div', { class: 'meta' }, extLine(m)) : null,
+      m.lanjut_menunggu?.amaran ? el('div', { class: 'meta am-warn' }, m.lanjut_menunggu.amaran) : null,
+      m.status !== 'Selesai' && m.sejarah_lanjut?.some((e) => e.status === 'Ditolak') ? el('div', { class: 'meta' }, 'Permohonan terakhir: ', extHistText(m.sejarah_lanjut.filter((e) => e.status !== 'Dibatal').at(-1))) : null,
+      m.boleh_pulang || m.lanjut_menunggu ? el('div', { class: 'row', style: 'margin-top:8px' },
+        m.boleh_pulang ? el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => returnModal([m], reload) }, icon('undo-2'), 'Pulangkan') : null,
+        m.boleh_lanjut ? el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => extendModal([m], reload) }, icon('calendar'), 'Mohon lanjut') : null,
+        m.lanjut_menunggu ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: (e) => busy(e.currentTarget, async () => {
+          try { await call('cancelExtension', { ext_id: m.lanjut_menunggu.ext_id }); toast('Permohonan lanjut dibatalkan.', 'success'); await reload(); } catch (er) { toast(er.message, 'danger'); }
+        }) }, 'Batal permohonan lanjut') : null) : null);
   };
   const pastHost = el('div', { class: 'am-list' });
   const pastPager = el('div');
@@ -971,10 +1032,271 @@ async function renderMyLoans(host) {
   append(host,
     el('section', { class: 'am-section' },
       el('div', { class: 'row-between' }, el('h3', null, `Sedang dipinjam (${active.length})`),
-        returnable.length ? el('div', { class: 'row' }, el('label', { class: 'row am-checkall' }, all, 'Pilih semua'), bulkBtn) : null),
+        returnable.length ? el('div', { class: 'row' }, el('label', { class: 'row am-checkall' }, all, 'Pilih semua'), bulkBtn, extBtn) : null),
+      active.length ? el('p', { class: 'caption', style: 'margin:0' }, 'Perlu aset lebih lama? Tekan "Mohon lanjut" (boleh pilih sebahagian aset sahaja). Tarikh pulang ialah hari terakhir; lewat dikira mulai hari berikutnya.') : null,
       active.length ? el('div', { class: 'am-list' }, active.map(card)) : emptyState('package', 'Tiada aset sedang dipinjam.', el('a', { class: 'btn', href: '#/mobiliti/pinjam' }, 'Pinjam aset'))),
     el('section', { class: 'am-section' }, el('h3', null, 'Sejarah'), pastHost, pastPager));
   drawPast();
+}
+
+/** Senarai tempahan: projek, lokasi, tarikh mula & akhir. Amaran (kalibrasi, lanjutan menunggu) dipapar selepas simpan. */
+function reserveModal(getAssets, lokasiList, onChange, done) {
+  const today = todayIso();
+  const err = errBox();
+  const projek = inp({ maxlength: 100, placeholder: 'Contoh: Commissioning Site B' });
+  const lokasi = locationPicker(lokasiList, '');
+  const mula = inp({ type: 'date', value: addDays(today, 1), min: today, max: addDays(today, 180) });
+  const akhir = inp({ type: 'date', value: addDays(today, 3), min: today, max: addDays(today, 545) });
+  const catatan = inp({ maxlength: 500 });
+  const tempoh = el('span', { class: 'caption' });
+  const list = el('div', { class: 'am-items' });
+  const title = el('strong');
+  const syncDates = () => {
+    akhir.min = mula.value || today;
+    const n = mula.value && akhir.value ? daysBetween(mula.value, akhir.value) : null;
+    clear(tempoh).append(n === null || n < 0 ? 'Tarikh akhir mesti sama atau selepas tarikh mula.' : `Tempoh: ${n + 1} hari (${dmy(mula.value)} hingga ${dmy(akhir.value)})`);
+    drawItems();
+  };
+  const drawItems = () => {
+    const assets = getAssets();
+    clear(title).append(`${assets.length} aset untuk ditempah`);
+    clear(list);
+    for (const a of assets) {
+      const clash = (a.tempahan || []).filter((t) => !t.saya && mula.value && akhir.value && t.tarikh_mula <= akhir.value && t.tarikh_akhir >= mula.value);
+      const calOut = a.calib_expiry && akhir.value && a.calib_expiry < akhir.value;
+      const rm = el('button', { class: 'btn btn-ghost btn-sm icon-btn', type: 'button', 'aria-label': `Keluarkan ${assetName(a)}` }, icon('x'));
+      rm.addEventListener('click', () => { resCart.delete(a.asset_no); onChange(); if (!resCart.size) m.close(); else drawItems(); });
+      list.append(el('div', { class: 'am-item' },
+        el('div', { class: 'am-item-h' }, el('div', { class: 'grow' }, el('strong', null, assetName(a)),
+          el('div', { class: 'caption' }, `SN ${a.serial_no} · ${a.status_pinjaman}${a.pemegang_nama ? ' oleh ' + a.pemegang_nama : ''}`)), rm),
+        clash.length ? el('div', { class: 'caption am-bad' }, `Bertindih: sudah ditempah ${clash.map(resText).join('; ')}`) : null,
+        calOut ? el('div', { class: 'caption am-warn' }, `Kalibrasi luput ${dmy(a.calib_expiry)} (sebelum tarikh akhir)`) : null));
+    }
+  };
+  mula.addEventListener('change', syncDates);
+  akhir.addEventListener('change', syncDates);
+  const m = openModal({
+    title: 'Tempah aset',
+    wide: true,
+    body: el('div', { class: 'stack' }, err, title, list,
+      el('div', { class: 'am-grid' },
+        field('Nama pemohon', inp({ value: myName(), disabled: true }), { cls: 'full' }),
+        field('Nama projek', projek, { required: true, cls: 'full' }),
+        el('div', { class: 'field full' }, el('span', { class: 'label' }, 'Lokasi', el('span', { class: 'req' }, ' *')), lokasi.node),
+        field('Tarikh mula guna', mula, { required: true }), field('Tarikh akhir (pulang)', akhir, { required: true }),
+        field('Catatan', catatan, { cls: 'full' })),
+      tempoh),
+    actions: [
+      { label: 'Batal', class: 'btn-secondary' },
+      { label: 'Sahkan tempahan', onClick: ({ close, button }) => busy(button, async () => {
+        err.hidden = true;
+        const assets = getAssets();
+        if (!assets.length) { showErr(err, new Error('Senarai kosong.')); return; }
+        if (!projek.value.trim() || !lokasi.get()) { showErr(err, new Error('Isi nama projek dan pilih lokasi.')); return; }
+        if (!mula.value || !akhir.value || akhir.value < mula.value) { showErr(err, new Error('Tarikh akhir mesti sama atau selepas tarikh mula.')); return; }
+        try {
+          const r = await call('reserve', { items: assets.map((a) => a.asset_no), nama_projek: projek.value, lokasi: lokasi.get(), tarikh_mula: mula.value, tarikh_akhir: akhir.value, catatan: catatan.value });
+          close();
+          if (r.amaran?.length) {
+            openModal({ title: 'Tempahan disimpan, ada amaran', body: el('div', { class: 'stack' }, el('p', null, `${r.tempahan.length} aset ditempah. Sila ambil perhatian:`), el('ul', null, r.amaran.map((x) => el('li', null, x)))), actions: [{ label: 'Faham' }] });
+          } else toast(`${r.tempahan.length} aset ditempah ${dmy(mula.value)} hingga ${dmy(akhir.value)}.`, 'success');
+          done && done();
+        } catch (e) { showErr(err, e); }
+      }) },
+    ],
+  });
+  syncDates();
+}
+
+const RES_KIND = { Aktif: 'info', Diambil: 'success', Dibatal: '', Luput: '' };
+function resCard(x, reload, { admin = false } = {}) {
+  return el('article', { class: 'am-card' + (x.konflik ? ' warn' : '') },
+    el('div', { class: 'top' },
+      el('div', { style: 'min-width:0' },
+        el('strong', null, x.aset ? `${x.aset.make} ${x.aset.model}` : 'Aset ' + x.asset_no),
+        el('div', { class: 'sn' }, `No. ${x.asset_no}${x.aset ? ' · SN ' + x.aset.serial_no : ''}`),
+        el('div', { class: 'meta' }, `${admin ? x.pemohon_nama + ' · ' : ''}${x.nama_projek} @ ${x.lokasi}`)),
+      el('div', { class: 'chips' }, badge(x.status, RES_KIND[x.status]), x.konflik ? badge('Konflik', 'danger') : null)),
+    el('div', { class: 'meta' }, `${dmy(x.tarikh_mula)} hingga ${dmy(x.tarikh_akhir)}`, x.catatan ? ' · ' + x.catatan : '', x.sebab_batal ? ' · dibatal: ' + x.sebab_batal : ''),
+    x.konflik ? el('p', { class: 'desc am-bad' }, x.konflik) : null,
+    x.boleh_batal ? el('div', { class: 'row', style: 'margin-top:8px' },
+      el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => cancelResModal(x, reload) }, icon('x'), 'Batal tempahan')) : null);
+}
+
+function cancelResModal(x, done) {
+  const need = !x.milik_saya;
+  const why = el('textarea', { class: 'input', rows: 3, maxlength: 500, placeholder: need ? 'Sebab dibatalkan (dihantar ke pemohon)' : 'Pilihan' });
+  const err = errBox();
+  openModal({
+    title: 'Batal tempahan',
+    body: el('div', { class: 'stack' }, err,
+      el('p', null, `${x.aset ? x.aset.make + ' ' + x.aset.model : 'Aset ' + x.asset_no}, ${dmy(x.tarikh_mula)} hingga ${dmy(x.tarikh_akhir)}${need ? ' (pemohon: ' + x.pemohon_nama + ')' : ''}.`),
+      field('Sebab', why, { required: need })),
+    actions: [
+      { label: 'Tutup', class: 'btn-secondary' },
+      { label: 'Batal tempahan', class: 'btn-danger', onClick: ({ close, button }) => busy(button, async () => {
+        err.hidden = true;
+        if (need && why.value.trim().length < 3) { showErr(err, new Error('Nyatakan sebab. Pemohon akan dimaklumkan melalui emel.')); return; }
+        try { await call('cancelReservation', { res_id: x.res_id, sebab: why.value }); close(); toast('Tempahan dibatalkan.', 'success'); done && done(); } catch (e) { showErr(err, e); }
+      }) },
+    ],
+  });
+}
+
+function myReservations(list, reload) {
+  const live = list.filter((x) => x.status === 'Aktif');
+  const old = list.filter((x) => x.status !== 'Aktif').slice(-10).reverse();
+  return el('section', { class: 'am-section' },
+    el('h3', null, `Tempahan saya (${live.length})`),
+    live.length ? el('div', { class: 'am-list' }, live.map((x) => resCard(x, reload))) : el('p', { class: 'muted' }, 'Tiada tempahan aktif.'),
+    old.length ? el('details', null, el('summary', { class: 'caption' }, `Tempahan lepas (${old.length})`), el('div', { class: 'am-list', style: 'margin-top:8px' }, old.map((x) => resCard(x, reload)))) : null);
+}
+
+/**
+ * Mohon lanjut (peminjam) atau lanjutkan terus (admin). Satu tarikh baharu untuk semua aset dipilih
+ * (aset lain dalam troli yang sama tidak terjejas). Sebab wajib.
+ */
+function extendModal(loans, done, { admin = false } = {}) {
+  if (!loans.length) return;
+  const today = todayIso();
+  const dueMax = loans.map((m) => m.tarikh_jangka_pulang || today).sort().pop();
+  const startMin = loans.map((m) => m.tarikh_mula || today).sort()[0];
+  const tarikh = inp({ type: 'date', min: addDays(dueMax < today ? today : dueMax, dueMax < today ? 0 : 1), max: addDays(startMin, 365) });
+  tarikh.value = addDays(dueMax < today ? today : dueMax, 2);
+  const sebab = el('textarea', { class: 'input', rows: 3, maxlength: 500, placeholder: admin ? 'Contoh: Peminjam maklum melalui telefon, kerja di site tertangguh' : 'Contoh: Kerja di site tertangguh sebab hujan, perlu 2 hari lagi' });
+  const err = errBox();
+  const warn = el('div', { class: 'alert alert-warning', hidden: true });
+  const late = loans.filter((m) => m.lewat);
+  const syncWarn = () => {
+    const w = [];
+    loans.forEach((m) => { if (m.aset?.calib_expiry && tarikh.value && m.aset.calib_expiry < tarikh.value) w.push(`${assetLabel(m)}: kalibrasi luput ${dmy(m.aset.calib_expiry)}, sebelum tarikh baharu.`); });
+    warn.hidden = !w.length;
+    clear(warn).append(...w.map((x) => el('div', null, x)));
+  };
+  tarikh.addEventListener('change', syncWarn);
+  syncWarn();
+  let paksa = false;
+  openModal({
+    title: admin ? 'Lanjutkan tarikh pulang' : loans.length === 1 ? 'Mohon lanjut tarikh pulang' : `Mohon lanjut ${loans.length} aset`,
+    wide: loans.length > 1,
+    body: el('div', { class: 'stack' }, err,
+      el('div', { class: 'am-items' }, loans.map((m) => el('div', { class: 'am-item' },
+        el('strong', null, assetLabel(m)),
+        el('div', { class: 'caption' }, `${admin ? m.peminjam_nama + ' · ' : ''}Tarikh pulang semasa ${dmy(m.tarikh_jangka_pulang)}${m.bil_lanjut ? ` · sudah dilanjut ${m.bil_lanjut}x` : ''}`, m.lewat ? ' · ' : '', m.lewat ? badge('Lewat', 'danger') : null)))),
+      late.length ? el('div', { class: 'alert alert-warning' }, `${late.length} aset sudah melepasi tarikh pulang. Permohonan tetap boleh dihantar, tetapi ditanda "dimohon selepas lewat".`) : null,
+      field('Tarikh pulang baharu', tarikh, { required: true, hint: 'Hari terakhir untuk pulang. Dikira lewat mulai hari berikutnya.' }),
+      field(admin ? 'Sebab (dihantar ke peminjam)' : 'Sebab lanjutan', sebab, { required: true }),
+      warn,
+      admin ? null : el('p', { class: 'caption', style: 'margin:0' }, 'Admin aset akan dimaklumkan melalui emel. Sehingga diluluskan, tarikh pulang asal masih terpakai.')),
+    actions: [
+      { label: 'Batal', class: 'btn-secondary' },
+      { label: admin ? 'Lanjutkan' : 'Hantar permohonan', onClick: ({ close, button }) => busy(button, async () => {
+        err.hidden = true;
+        if (!tarikh.value) { showErr(err, new Error('Pilih tarikh pulang baharu.')); return; }
+        if (sebab.value.trim().length < 3) { showErr(err, new Error('Nyatakan sebab lanjutan.')); sebab.focus(); return; }
+        try {
+          const ids = loans.map((m) => m.movement_id);
+          if (admin) await call('adminExtend', { movement_ids: ids, tarikh_baru: tarikh.value, sebab: sebab.value, paksa });
+          else await call('requestExtension', { movement_ids: ids, tarikh_baru: tarikh.value, sebab: sebab.value });
+          close(); invalidate();
+          toast(admin ? `Tarikh pulang dilanjutkan ke ${dmy(tarikh.value)}. Peminjam dimaklumkan.` : 'Permohonan dihantar. Admin aset akan semak.', 'success');
+          done && done();
+        } catch (e) {
+          if (admin && e.status === 409 && /ditempah/i.test(e.message || '') && !paksa) {
+            paksa = true;
+            showErr(err, new Error(e.message + ' Tekan "Lanjutkan" sekali lagi untuk teruskan juga (pemohon tempahan perlu dimaklumkan).'));
+          } else showErr(err, e);
+        }
+      }) },
+    ],
+  });
+}
+
+/** Admin: lulus (tarikh boleh dipendekkan) atau tolak (sebab wajib). Bertindih tempahan: perlu sahkan "teruskan juga". */
+function decideModal(exts, keputusan, done) {
+  const lulus = keputusan === 'Lulus';
+  const one = exts.length === 1 ? exts[0] : null;
+  const tarikh = one && lulus ? inp({ type: 'date', value: one.tarikh_mohon, max: one.tarikh_mohon, min: addDays(one.tarikh_asal || todayIso(), 1) }) : null;
+  const note = el('textarea', { class: 'input', rows: 3, maxlength: 500, placeholder: lulus ? 'Pilihan, dihantar ke peminjam' : 'Sebab ditolak (dihantar ke peminjam)' });
+  const err = errBox();
+  const clash = exts.filter((x) => x.bertindih);
+  let paksa = false;
+  openModal({
+    title: lulus ? (one ? 'Luluskan lanjutan' : `Luluskan ${exts.length} permohonan`) : (one ? 'Tolak lanjutan' : `Tolak ${exts.length} permohonan`),
+    body: el('div', { class: 'stack' }, err,
+      el('ul', { class: 'am-plain' }, exts.map((x) => el('li', null, el('strong', null, assetLabel(x)), ` · ${x.peminjam_nama} · ${dmy(x.tarikh_asal)} → ${dmy(x.tarikh_mohon)}`))),
+      lulus && clash.length ? el('div', { class: 'alert alert-warning' }, `${clash.length} permohonan bertindih tempahan orang lain. Pilih tarikh lebih awal, atau teruskan juga dan maklumkan pemohon tempahan.`) : null,
+      tarikh ? field('Lulus hingga', tarikh, { hint: 'Boleh lebih awal dari tarikh dimohon.' }) : lulus ? el('p', { class: 'caption' }, 'Setiap permohonan diluluskan ikut tarikh yang dimohon.') : null,
+      field(lulus ? 'Catatan admin' : 'Sebab tolak', note, { required: !lulus })),
+    actions: [
+      { label: 'Batal', class: 'btn-secondary' },
+      { label: lulus ? 'Luluskan' : 'Tolak', class: lulus ? '' : 'btn-danger', onClick: ({ close, button }) => busy(button, async () => {
+        err.hidden = true;
+        if (!lulus && note.value.trim().length < 3) { showErr(err, new Error('Nyatakan sebab tolak.')); note.focus(); return; }
+        try {
+          await call('decideExtension', { ext_ids: exts.map((x) => x.ext_id), keputusan: lulus ? 'Lulus' : 'Tolak', tarikh_lulus: tarikh?.value || undefined, catatan: note.value, paksa });
+          close(); invalidate(); toast(lulus ? 'Lanjutan diluluskan. Peminjam dimaklumkan.' : 'Permohonan ditolak. Peminjam dimaklumkan.', 'success'); done && done();
+        } catch (e) {
+          if (lulus && e.status === 409 && /ditempah/i.test(e.message || '') && !paksa) {
+            paksa = true;
+            showErr(err, new Error(e.message + ' Tekan "Luluskan" sekali lagi untuk teruskan juga (pemohon tempahan perlu dimaklumkan).'));
+          } else showErr(err, e);
+        }
+      }) },
+    ],
+  });
+}
+
+async function renderExtAdmin(host) {
+  const [pend, res, hist] = await Promise.all([call('listExtensions', { skop: 'menunggu' }), call('listReservations', { skop: 'aktif' }), call('listExtensions', { skop: 'semua' })]);
+  const reload = async () => { invalidate(); clear(host); await renderExtAdmin(host); };
+  const picked = new Set();
+  const lulusBtn = el('button', { class: 'btn btn-sm', type: 'button' });
+  const tolakBtn = el('button', { class: 'btn btn-sm btn-secondary', type: 'button' });
+  const sync = () => {
+    clear(lulusBtn).append(icon('check'), `Lulus dipilih (${picked.size})`);
+    clear(tolakBtn).append(icon('x'), `Tolak dipilih (${picked.size})`);
+    lulusBtn.disabled = tolakBtn.disabled = !picked.size;
+  };
+  const sel_ = () => pend.filter((x) => picked.has(x.ext_id));
+  lulusBtn.addEventListener('click', () => decideModal(sel_(), 'Lulus', reload));
+  tolakBtn.addEventListener('click', () => decideModal(sel_(), 'Tolak', reload));
+  const card = (x) => {
+    const box = el('input', { type: 'checkbox', class: 'am-check', 'aria-label': `Pilih ${assetLabel(x)}` });
+    box.addEventListener('change', () => { box.checked ? picked.add(x.ext_id) : picked.delete(x.ext_id); sync(); });
+    const tambah = x.tarikh_asal && x.tarikh_mohon ? daysBetween(x.tarikh_asal, x.tarikh_mohon) : null;
+    return el('article', { class: 'am-card' + (x.bertindih || x.lewat_semasa_mohon ? ' warn' : '') },
+      el('div', { class: 'top' },
+        el('div', { class: 'row', style: 'align-items:flex-start;flex-wrap:nowrap;min-width:0' }, box,
+          el('div', { style: 'min-width:0' },
+            el('strong', null, assetLabel(x)),
+            el('div', { class: 'sn' }, `No. ${x.asset_no}${x.aset ? ' · SN ' + x.aset.serial_no : ''}`),
+            el('div', { class: 'meta' }, `${x.peminjam_nama}${x.pinjaman ? ' · ' + x.pinjaman.nama_projek + ' @ ' + x.pinjaman.lokasi : ''}`))),
+        el('div', { class: 'chips' }, x.lewat_semasa_mohon ? badge('Mohon selepas lewat', 'danger') : null, x.bertindih ? badge('Bertindih tempahan', 'danger') : null,
+          x.pinjaman?.bil_lanjut ? badge(`Sudah dilanjut ${x.pinjaman.bil_lanjut}x`, 'warning') : null)),
+      el('div', { class: 'meta' }, `${dmy(x.tarikh_asal)} → ${dmy(x.tarikh_mohon)}${tambah !== null ? ` (+${tambah} hari)` : ''} · dimohon ${formatDateTime(x.dimohon_at)}`),
+      el('p', { class: 'desc' }, 'Sebab: ' + x.sebab),
+      x.amaran ? el('p', { class: 'desc am-warn' }, x.amaran) : null,
+      el('div', { class: 'row', style: 'margin-top:8px' },
+        el('button', { class: 'btn btn-sm', type: 'button', onclick: () => decideModal([x], 'Lulus', reload) }, icon('check'), 'Lulus'),
+        el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => decideModal([x], 'Tolak', reload) }, icon('x'), 'Tolak')));
+  };
+  const done = hist.filter((x) => x.status !== 'Menunggu').slice(0, 20);
+  sync();
+  append(host,
+    el('section', { class: 'am-section' },
+      el('div', { class: 'row-between' }, el('h3', null, `Permohonan lanjut menunggu (${pend.length})`), pend.length > 1 ? el('div', { class: 'row' }, lulusBtn, tolakBtn) : null),
+      pend.length ? el('div', { class: 'am-list' }, pend.map(card)) : emptyState('circle-check', 'Tiada permohonan lanjut menunggu.')),
+    el('section', { class: 'am-section' },
+      el('h3', null, `Tempahan aktif (${res.length})`),
+      el('p', { class: 'caption', style: 'margin:0' }, '"Konflik": aset masih dipinjam orang lain melepasi tarikh mula tempahan. Hubungi peminjam atau batalkan tempahan.'),
+      res.length ? el('div', { class: 'am-list' }, res.map((x) => resCard(x, reload, { admin: true }))) : el('p', { class: 'muted' }, 'Tiada tempahan aktif.')),
+    done.length ? el('section', { class: 'am-section' },
+      el('h3', null, 'Keputusan lanjutan terkini'),
+      el('ol', { class: 'timeline' }, done.map((x) => el('li', null,
+        el('div', null, el('strong', null, assetLabel(x)), ' · ', x.peminjam_nama, ' ', badge(x.status, x.status === 'Lulus' ? 'success' : x.status === 'Ditolak' ? 'danger' : '')),
+        el('div', { class: 't' }, extHistText(x)),
+        x.decided_by_name ? el('div', { class: 't' }, `${x.decided_by_name} · ${formatDateTime(x.decided_at)}`) : null)))) : null);
 }
 
 /** Pulang satu atau beberapa aset sekali gus. Rosak: catatan + gambar wajib bagi aset itu sahaja. */
@@ -1065,10 +1387,12 @@ async function renderApprovals(host) {
       el('div', { class: 'chips' }, m.keadaan_pulang ? badge(m.keadaan_pulang, m.keadaan_pulang === 'Baik' ? 'success' : 'warning') : null, m.lewat ? badge('Lewat', 'danger') : null)),
     el('div', { class: 'meta' }, `Pinjam ${loanDates(m)}`, m.tarikh_pulang ? ` · pulang ${formatDate(m.tarikh_pulang)}` : '',
       m.keadaan_pinjam && m.keadaan_pinjam !== 'Baik' ? ` · semasa ambil: ${m.keadaan_pinjam}` : ''),
+    extLine(m) ? el('div', { class: 'meta' }, extLine(m), m.lanjut_menunggu ? el('a', { href: '#/mobiliti/lanjut', style: 'margin-left:6px' }, 'Semak') : null) : null,
     m.catatan_pulang ? el('p', { class: 'desc' }, m.catatan_pulang) : null,
     el('div', { class: 'row', style: 'margin-top:8px' },
       m.ada_gambar_pulang ? el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: (e) => busy(e.currentTarget, () => viewFile({ jenis: 'pulang', movement_id: m.movement_id })) }, icon('camera'), 'Gambar') : null,
-      el('button', { class: 'btn btn-sm', type: 'button', onclick: () => approveModal(m, d.lokasi_list || [], reload) }, icon('check'), m.status === 'Dipinjam' ? 'Terima terus' : 'Sahkan')));
+      el('button', { class: 'btn btn-sm', type: 'button', onclick: () => approveModal(m, d.lokasi_list || [], reload) }, icon('check'), m.status === 'Dipinjam' ? 'Terima terus' : 'Sahkan'),
+      m.status === 'Dipinjam' && !m.lanjut_menunggu ? el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => extendModal([m], reload, { admin: true }) }, icon('calendar'), 'Lanjutkan') : null));
   append(host,
     el('section', { class: 'am-section' }, el('h3', null, `Menunggu pengesahan (${pending.length})`),
       pending.length ? el('div', { class: 'am-list' }, pending.map(card)) : emptyState('circle-check', 'Tiada pemulangan menunggu pengesahan.')),

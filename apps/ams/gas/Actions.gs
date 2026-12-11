@@ -24,10 +24,19 @@ var ACTION_ROLES = {
   returnAsset:   ['admin', 'auditor', 'staff'],
   returnAssets:  ['admin', 'auditor', 'staff'],
   listMovements: ['admin', 'auditor', 'staff'],
-  approveReturn: ['admin']
+  approveReturn: ['admin'],
+  // 11/12/2026: lanjut tarikh pulang (peminjam mohon, admin lulus) + tempahan awal
+  requestExtension:  ['admin', 'auditor', 'staff'],
+  cancelExtension:   ['admin', 'auditor', 'staff'],
+  listExtensions:    ['admin', 'auditor', 'staff'],
+  decideExtension:   ['admin'],
+  adminExtend:       ['admin'],
+  reserve:           ['admin', 'auditor', 'staff'],
+  cancelReservation: ['admin', 'auditor', 'staff'],
+  listReservations:  ['admin', 'auditor', 'staff']
 };
 
-var LIMITS = { teks: 100, catatan: 500, sebab: 300, troli: 30, tempoh_max: 365, mundur_hari: 30 };
+var LIMITS = { teks: 100, catatan: 500, sebab: 300, troli: 30, tempoh_max: 365, mundur_hari: 30, tempah_depan: 180 };
 var NA_VALUES = ['', '-', 'N/A', 'NA', 'TIADA'];
 var MIN_DATE = '2000-01-01';
 
@@ -57,6 +66,14 @@ function routeAms_(req) {
     case 'returnAssets':  return returnAssets_(ss, user, p);
     case 'listMovements': return listMovements_(ss, user, p);
     case 'approveReturn': return approveReturn_(ss, user, p);
+    case 'requestExtension':  return requestExtension_(ss, user, p);
+    case 'cancelExtension':   return cancelExtension_(ss, user, p);
+    case 'listExtensions':    return listExtensions_(ss, user, p);
+    case 'decideExtension':   return decideExtension_(ss, user, p);
+    case 'adminExtend':       return adminExtend_(ss, user, p);
+    case 'reserve':           return reserve_(ss, user, p);
+    case 'cancelReservation': return cancelReservation_(ss, user, p);
+    case 'listReservations':  return listReservations_(ss, user, p);
   }
   throw httpError_(400, 'Action tidak dikenali');
 }
@@ -200,7 +217,11 @@ function assetPublic_(r, user, ctx) {
     ada_gambar_audit: String(r.audit_photo_file_id || '') !== '',
     diaudit_bulan_ini: auditedThisMonth_(r, ctx.today),
     catatan: textVal_(r.catatan),
-    boleh_pinjam: status === 'Tersedia' && !(ctx.sekat && cal.status === 'Telah Luput'),
+    boleh_pinjam: status === 'Tersedia' && !(ctx.sekat && cal.status === 'Telah Luput') && !resNow_(ctx, r.asset_no, user),
+    // Tempahan aktif (terdekat dahulu). Nama pemohon sahaja, tiada emel.
+    tempahan: ((ctx.resMap || {})[String(r.asset_no)] || []).slice(0, 3).map(function (x) {
+      return { tarikh_mula: dateStr_(x.tarikh_mula), tarikh_akhir: dateStr_(x.tarikh_akhir), nama: textVal_(x.pemohon_nama), saya: String(x.pemohon_email) === String(user.email) };
+    }),
     dikemas_kini: isoStr_(r.updated_at)
   };
 }
@@ -210,12 +231,22 @@ function ctx_(ss) {
   return { today: todayIso_(), warn: warnDays_(s), sekat: String(s.sekat_pinjam_luput || 'TRUE').toUpperCase() !== 'FALSE', settings: s };
 }
 
+/** Tarikh mula pinjaman (YYYY-MM-DD) dan tarikh jangka pulang semasa (selepas lanjutan). '' jika tiada. */
+function startOf_(m) { return dateStr_(m.tarikh_mula) || isoStr_(m.tarikh_pinjam).slice(0, 10); }
+function dueOf_(m) {
+  var pinjam = startOf_(m);
+  var tempoh = Number(m.tempoh_hari) || 0;
+  return dateStr_(m.tarikh_jangka_pulang) || (pinjam && tempoh ? addDaysIso_(pinjam, tempoh) : '');
+}
+/** YYYY-MM-DD -> DD/MM/YYYY (emel & mesej ralat). */
+function dmy_(iso) { var d = dateStr_(iso); return d ? d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(0, 4) : '-'; }
+
 function movementPublic_(m, user) {
   var st = String(m.status);
   var mine = String(m.peminjam_email) === String(user.email);
-  var pinjam = dateStr_(m.tarikh_mula) || isoStr_(m.tarikh_pinjam).slice(0, 10);
+  var pinjam = startOf_(m);
   var tempoh = Number(m.tempoh_hari) || 0;
-  var due = dateStr_(m.tarikh_jangka_pulang) || (pinjam && tempoh ? addDaysIso_(pinjam, tempoh) : '');
+  var due = dueOf_(m);
   return {
     movement_id: String(m.movement_id),
     kumpulan: String(m.kumpulan || ''),
@@ -239,8 +270,11 @@ function movementPublic_(m, user) {
     approved_at: isoStr_(m.approved_at),
     keadaan_akhir: String(m.keadaan_akhir || ''),
     lokasi_akhir: textVal_(m.lokasi_akhir),
+    tarikh_jangka_asal: dateStr_(m.tarikh_jangka_asal),
+    bil_lanjut: Number(m.bil_lanjut) || 0,
     milik_saya: mine,
     boleh_pulang: mine && st === 'Dipinjam',
+    boleh_lanjut: mine && st === 'Dipinjam',
     boleh_sahkan: isAdmin_(user) && (st === 'Menunggu pengesahan' || st === 'Dipinjam')
   };
 }
@@ -264,6 +298,7 @@ function nextAssetNo_(t) {
 
 function listAssets_(ss, user) {
   var c = ctx_(ss);
+  c.resMap = resMap_(ss, c.today);
   var rows = readTable_(sheet_(ss, 'Assets')).rows.filter(function (r) { return !isDeleted_(r) && String(r.asset_no) !== ''; });
   var list = rows.map(function (r) { return assetPublic_(r, user, c); });
   list.sort(function (a, b) { return (parseInt(a.asset_no, 10) || 0) - (parseInt(b.asset_no, 10) || 0) || a.asset_no.localeCompare(b.asset_no); });
@@ -278,6 +313,7 @@ function listAssets_(ss, user) {
 /** Butiran: aset + sejarah kalibrasi (semua) + audit (admin/auditor) + pinjaman (admin/auditor semua; staf milik sendiri). */
 function getAsset_(ss, user, p) {
   var c = ctx_(ss);
+  c.resMap = resMap_(ss, c.today);
   var r = mustAsset_(readTable_(sheet_(ss, 'Assets')), p.asset_no);
   var no = String(r.asset_no);
   var out = assetPublic_(r, user, c);
@@ -298,6 +334,7 @@ function getAsset_(ss, user, p) {
     .filter(function (m) { return String(m.asset_no) === no && (seeAll || String(m.peminjam_email) === String(user.email)); })
     .sort(newestFirst_)
     .map(function (m) { return movementPublic_(m, user); });
+  attachExt_(ss, out.pinjaman);
   return out;
 }
 
@@ -561,11 +598,23 @@ function checkout_(ss, user, p) {
   lock.waitLock(10000);
   try {
     var t = readTable_(sh);
+    var rsh = ss.getSheetByName('Reservations');
+    var rt = rsh ? readTable_(rsh) : null;
+    var ownRes = [];
     var rows = items.map(function (it) {
       var r = mustAsset_(t, it.no);
       var label = r.asset_no + ' (' + textVal_(r.make) + ' ' + textVal_(r.model) + ')';
       if (statusPinjaman_(r) !== 'Tersedia') throw httpError_(409, label + ' sedang dipinjam');
       if (c.sekat && calibStatus_(r.calib_expiry, c.today, c.warn).status === 'Telah Luput') throw httpError_(409, label + ': kalibrasi dah luput, tak boleh dipinjam. Hubungi admin aset.');
+      if (rt) {
+        // Tempahan orang lain yang bertindih dengan tarikh pinjaman ini -> tolak. Tempahan sendiri -> ditanda Diambil.
+        var clash = resOverlap_(rt.rows, r.asset_no, mula, jangka, c.today).filter(function (x) { return String(x.pemohon_email) !== String(user.email); })[0];
+        if (clash) {
+          throw httpError_(409, label + ' ditempah oleh ' + textVal_(clash.pemohon_nama) + ' dari ' + dmy_(clash.tarikh_mula) + ' hingga ' + dmy_(clash.tarikh_akhir) +
+            (dateStr_(clash.tarikh_mula) > mula ? '. Pilih tarikh pulang sebelum ' + dmy_(clash.tarikh_mula) + ' atau aset lain.' : '. Pilih aset lain.'));
+        }
+        resOverlap_(rt.rows, r.asset_no, mula, jangka, c.today).forEach(function (x) { ownRes.push({ row: x, asset_no: String(r.asset_no) }); });
+      }
       return r;
     });
     var mh = msh.getRange(1, 1, 1, msh.getLastColumn()).getValues()[0].map(String);
@@ -582,6 +631,9 @@ function checkout_(ss, user, p) {
       };
       appendObj_(msh, mh, m);
       updateRowObj_(sh, t.header, r._row, { lokasi_semasa: lokasi, pemegang_email: user.email, pemegang_nama: String(user.nama || ''), status_pinjaman: 'Dipinjam', updated_at: now, updated_by: user.email });
+      ownRes.filter(function (x) { return x.asset_no === String(r.asset_no); }).forEach(function (x) {
+        updateRowObj_(rsh, rt.header, x.row._row, { status: 'Diambil', movement_id: id, updated_at: now, updated_by: user.email });
+      });
       out.push(m);
     });
   } finally {
@@ -730,6 +782,7 @@ function approveReturn_(ss, user, p) {
     lock.releaseLock();
   }
   audit_(user.email, 'APPROVE_RETURN', String(saved.asset_no), saved.movement_id + '; ' + keadaan + ' @ ' + lokasi);
+  try { notifyReservationReady_(ss, String(saved.asset_no), lokasi); } catch (e) { Logger.log('Emel tempahan gagal: ' + e); }
   return movementPublic_(saved, user);
 }
 
@@ -747,10 +800,491 @@ function listMovements_(ss, user, p) {
   rows.sort(newestFirst_);
   var assets = {};
   readTable_(sheet_(ss, 'Assets')).rows.forEach(function (r) { assets[String(r.asset_no)] = r; });
-  return rows.slice(0, 1000).map(function (m) {
+  var out = rows.slice(0, 1000).map(function (m) {
     var o = movementPublic_(m, user);
     var a = assets[o.asset_no];
-    o.aset = a ? { make: textVal_(a.make), model: textVal_(a.model), serial_no: textVal_(a.serial_no), kategori: textVal_(a.kategori), lokasi_asal: textVal_(a.lokasi_asal) } : null;
+    o.aset = a ? { make: textVal_(a.make), model: textVal_(a.model), serial_no: textVal_(a.serial_no), kategori: textVal_(a.kategori), lokasi_asal: textVal_(a.lokasi_asal), calib_expiry: dateStr_(a.calib_expiry) } : null;
+    return o;
+  });
+  attachExt_(ss, out);
+  return out;
+}
+
+// ---------------------------------------------------------------- 11/12/2026: lanjut tarikh pulang + tempahan
+//
+// Lanjut (pilihan B pemilik): peminjam mohon tarikh baharu + sebab (boleh walaupun dah lewat, ditanda), admin lulus
+// (boleh tarikh lebih awal) atau tolak (sebab wajib). Admin boleh lanjut terus bagi pihak peminjam. Per aset: satu
+// troli boleh lanjut sebahagian sahaja. Sejarah disimpan dalam tab Extensions; tarikh asal disimpan sekali di Movements.
+// Tempahan: tempah aset untuk tarikh akan datang. Pinjaman / lanjutan yang bertindih dengan tempahan orang lain ditolak
+// (lanjutan: admin boleh "teruskan juga" dengan sedar).
+
+function extSheetRows_(ss) {
+  var sh = ss.getSheetByName('Extensions');
+  return sh ? readTable_(sh).rows.filter(function (e) { return !isDeleted_(e) && String(e.ext_id); }) : [];
+}
+
+function resSheetRows_(ss) {
+  var sh = ss.getSheetByName('Reservations');
+  return sh ? readTable_(sh).rows.filter(function (x) { return !isDeleted_(x) && String(x.res_id); }) : [];
+}
+
+/** Tempahan berkesan: Aktif dan belum melepasi tarikh akhir. */
+function resLive_(x, today) {
+  return String(x.status) === 'Aktif' && dateStr_(x.tarikh_akhir) >= today;
+}
+
+/** Tempahan berkesan bagi aset yang bertindih dengan [dari, hingga]. */
+function resOverlap_(rows, assetNo, dari, hingga, today) {
+  return rows.filter(function (x) {
+    return !isDeleted_(x) && String(x.asset_no) === String(assetNo) && resLive_(x, today) &&
+      dateStr_(x.tarikh_mula) <= hingga && dateStr_(x.tarikh_akhir) >= dari;
+  }).sort(function (a, b) { return dateStr_(a.tarikh_mula).localeCompare(dateStr_(b.tarikh_mula)); });
+}
+
+/** asset_no -> tempahan berkesan (terdekat dahulu). */
+function resMap_(ss, today) {
+  var map = {};
+  resSheetRows_(ss).filter(function (x) { return resLive_(x, today); })
+    .sort(function (a, b) { return dateStr_(a.tarikh_mula).localeCompare(dateStr_(b.tarikh_mula)); })
+    .forEach(function (x) { (map[String(x.asset_no)] = map[String(x.asset_no)] || []).push(x); });
+  return map;
+}
+
+/** Aset ditempah orang lain untuk HARI INI (tak boleh dipinjam sekarang). */
+function resNow_(ctx, assetNo, user) {
+  var list = (ctx.resMap || {})[String(assetNo)] || [];
+  return list.some(function (x) { return dateStr_(x.tarikh_mula) <= ctx.today && String(x.pemohon_email) !== String(user.email); });
+}
+
+function extPublic_(e) {
+  return {
+    ext_id: String(e.ext_id), kumpulan: String(e.kumpulan || ''), movement_id: String(e.movement_id), asset_no: String(e.asset_no),
+    peminjam_nama: textVal_(e.peminjam_nama), tarikh_asal: dateStr_(e.tarikh_asal), tarikh_mohon: dateStr_(e.tarikh_mohon),
+    tarikh_lulus: dateStr_(e.tarikh_lulus), sebab: textVal_(e.sebab), status: String(e.status), lewat_semasa_mohon: truthy_(e.lewat_semasa_mohon),
+    oleh_admin: truthy_(e.oleh_admin), amaran: textVal_(e.amaran), catatan_admin: textVal_(e.catatan_admin),
+    decided_by_name: textVal_(e.decided_by_name), decided_at: isoStr_(e.decided_at), dimohon_at: isoStr_(e.created_at)
+  };
+}
+
+/** Tambah lanjut_menunggu + sejarah_lanjut pada senarai pinjaman awam. */
+function attachExt_(ss, list) {
+  if (!list || !list.length) return list;
+  var by = {};
+  extSheetRows_(ss).forEach(function (e) { (by[String(e.movement_id)] = by[String(e.movement_id)] || []).push(e); });
+  list.forEach(function (o) {
+    var ex = (by[o.movement_id] || []).sort(function (a, b) { return isoStr_(a.created_at).localeCompare(isoStr_(b.created_at)) || String(a.ext_id).localeCompare(String(b.ext_id)); });
+    var pending = ex.filter(function (e) { return String(e.status) === 'Menunggu'; })[0];
+    o.lanjut_menunggu = pending ? extPublic_(pending) : null;
+    o.sejarah_lanjut = ex.map(extPublic_);
+    if (pending) o.boleh_lanjut = false;
+  });
+  return list;
+}
+
+/** Tarikh pulang baharu mesti selepas tarikh semasa, bukan sebelum hari ini, jumlah tempoh <= 365 hari. */
+function checkNewDue_(m, baru, today) {
+  var due = dueOf_(m);
+  var start = startOf_(m);
+  if (due && baru <= due) throw httpError_(400, 'Aset ' + m.asset_no + ': tarikh baharu mesti selepas tarikh jangka pulang semasa (' + dmy_(due) + ')');
+  if (baru < today) throw httpError_(400, 'Tarikh baharu tak boleh sebelum hari ini');
+  if (start && daysBetween_(start, baru) > LIMITS.tempoh_max) throw httpError_(400, 'Jumlah tempoh pinjaman maksimum ' + LIMITS.tempoh_max + ' hari');
+}
+
+/** Amaran untuk admin: kalibrasi luput sebelum tarikh baharu, tempahan orang lain bertindih. */
+function extWarnings_(m, asset, baru, resRows, today) {
+  var w = [];
+  var exp = asset ? dateStr_(asset.calib_expiry) : '';
+  if (validDate_(exp) && exp < baru) w.push('Kalibrasi luput ' + dmy_(exp));
+  extClashes_(m, baru, resRows, today).forEach(function (x) {
+    w.push('Ditempah ' + textVal_(x.pemohon_nama) + ' ' + dmy_(x.tarikh_mula) + '-' + dmy_(x.tarikh_akhir));
+  });
+  return w;
+}
+
+function extClashes_(m, baru, resRows, today) {
+  var due = dueOf_(m);
+  var dari = due && due >= today ? addDaysIso_(due, 1) : today;
+  return resOverlap_(resRows, m.asset_no, dari, baru, today).filter(function (x) { return String(x.pemohon_email) !== String(m.peminjam_email); });
+}
+
+function idList_(p, key, label) {
+  var raw = Array.isArray(p[key]) ? p[key] : (p[key.replace(/s$/, '')] ? [p[key.replace(/s$/, '')]] : []);
+  var ids = raw.map(function (x) { return String(x === null || x === undefined ? '' : x).trim(); }).filter(String);
+  if (!ids.length) throw httpError_(400, 'Pilih sekurang-kurangnya satu ' + label);
+  if (ids.length > LIMITS.troli) throw httpError_(400, 'Maksimum ' + LIMITS.troli + ' ' + label + ' sekali');
+  if (ids.some(function (x, i) { return ids.indexOf(x) !== i; })) throw httpError_(400, label + ' berulang');
+  return ids;
+}
+
+/** Kemas kini pinjaman bila lanjutan diluluskan. Tarikh asal disimpan sekali sahaja. */
+function applyExtension_(msh, header, m, tarikh, user, now) {
+  var start = startOf_(m);
+  var f = {
+    tarikh_jangka_pulang: tarikh, bil_lanjut: (Number(m.bil_lanjut) || 0) + 1, peringatan_at: '',
+    updated_at: now, updated_by: user.email
+  };
+  if (start) f.tempoh_hari = daysBetween_(start, tarikh);
+  if (!dateStr_(m.tarikh_jangka_asal)) f.tarikh_jangka_asal = dueOf_(m);
+  updateRowObj_(msh, header, m._row, f);
+  return Object.assign({}, m, f);
+}
+
+/**
+ * Peminjam mohon lanjut. payload: { movement_ids: [...], tarikh_baru, sebab }.
+ * Hanya peminjam sendiri, status Dipinjam, tiada permohonan lain yang menunggu. Dibenarkan walaupun sudah lewat
+ * (ditanda lewat_semasa_mohon). Kalibrasi yang dah luput (sekat_pinjam_luput): ditolak, aset mesti dipulangkan.
+ */
+function requestExtension_(ss, user, p) {
+  var ids = idList_(p, 'movement_ids', 'pinjaman');
+  var baru = cleanDate_(p.tarikh_baru, 'Tarikh pulang baharu', true);
+  var sebab = cleanNote_(p.sebab, 'Sebab lanjut', true);
+  var c = ctx_(ss);
+  var esh = sheet_(ss, 'Extensions');
+  var saved = [];
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var mt = readTable_(sheet_(ss, 'Movements'));
+    var at = readTable_(sheet_(ss, 'Assets'));
+    var et = readTable_(esh);
+    var res = resSheetRows_(ss);
+    var plan = ids.map(function (id) {
+      var m = findMovement_(mt.rows, { movement_id: id });
+      if (String(m.peminjam_email) !== String(user.email)) { audit_(user.email, 'FORBIDDEN', 'requestExtension', id); throw httpError_(403, 'Hanya peminjam boleh mohon lanjut'); }
+      if (String(m.status) !== 'Dipinjam') throw httpError_(409, 'Aset ' + m.asset_no + ' bukan berstatus Dipinjam');
+      if (et.rows.some(function (e) { return !isDeleted_(e) && String(e.movement_id) === id && String(e.status) === 'Menunggu'; })) {
+        throw httpError_(409, 'Aset ' + m.asset_no + ': permohonan lanjut sebelum ini masih menunggu kelulusan');
+      }
+      var a = findAsset_(at, m.asset_no);
+      if (a && c.sekat && calibStatus_(a.calib_expiry, c.today, c.warn).status === 'Telah Luput') {
+        throw httpError_(409, 'Aset ' + m.asset_no + ': kalibrasi dah luput. Pulangkan untuk kalibrasi semula.');
+      }
+      checkNewDue_(m, baru, c.today);
+      return { m: m, amaran: extWarnings_(m, a, baru, res, c.today) };
+    });
+    var eh = et.header;
+    var now = nowIso_();
+    var kumpulan = '';
+    plan.forEach(function (x) {
+      var id = nextId_(ss, 'EXT', 5);
+      if (!kumpulan) kumpulan = id;
+      var due = dueOf_(x.m);
+      var e = Object.assign({
+        ext_id: id, kumpulan: kumpulan, movement_id: String(x.m.movement_id), asset_no: String(x.m.asset_no), peminjam_email: user.email,
+        peminjam_nama: String(user.nama || ''), tarikh_asal: due, tarikh_mohon: baru, tarikh_lulus: '', sebab: sebab, status: 'Menunggu',
+        lewat_semasa_mohon: due !== '' && due < c.today ? 'TRUE' : 'FALSE', oleh_admin: 'FALSE', amaran: x.amaran.join('; '),
+        catatan_admin: '', decided_by: '', decided_by_name: '', decided_at: ''
+      }, { created_at: now, created_by: user.email, updated_at: now, updated_by: user.email, deleted: 'FALSE', deleted_reason: '' });
+      appendObj_(esh, eh, e);
+      saved.push(e);
+    });
+  } finally {
+    lock.releaseLock();
+  }
+  audit_(user.email, 'REQUEST_EXTENSION', saved.map(function (e) { return e.asset_no; }).join(','), 'hingga ' + baru + (saved[0].lewat_semasa_mohon === 'TRUE' ? ' (lewat)' : '') + '; ' + sebab);
+  try { notifyExtRequest_(ss, saved); } catch (e) { Logger.log('Emel lanjut gagal: ' + e); }
+  return saved.map(extPublic_);
+}
+
+/** Peminjam (atau admin) batal permohonan yang masih menunggu. payload: { ext_id } */
+function cancelExtension_(ss, user, p) {
+  var esh = sheet_(ss, 'Extensions');
+  var saved;
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var et = readTable_(esh);
+    var e = et.rows.filter(function (x) { return !isDeleted_(x) && String(x.ext_id) === String(p.ext_id || ''); })[0];
+    if (!e) throw httpError_(404, 'Permohonan tidak dijumpai');
+    if (String(e.peminjam_email) !== String(user.email) && !isAdmin_(user)) { audit_(user.email, 'FORBIDDEN', 'cancelExtension', String(e.ext_id)); throw httpError_(403, 'Tiada kebenaran'); }
+    if (String(e.status) !== 'Menunggu') throw httpError_(409, 'Permohonan ini sudah ' + e.status);
+    var f = { status: 'Dibatal', updated_at: nowIso_(), updated_by: user.email };
+    updateRowObj_(esh, et.header, e._row, f);
+    saved = Object.assign({}, e, f);
+  } finally {
+    lock.releaseLock();
+  }
+  audit_(user.email, 'CANCEL_EXTENSION', String(saved.asset_no), String(saved.ext_id));
+  return extPublic_(saved);
+}
+
+/** payload: { skop: 'saya' | 'menunggu' | 'semua' }. Selain 'saya': admin sahaja. */
+function listExtensions_(ss, user, p) {
+  var skop = String(p.skop || 'saya');
+  if (['saya', 'menunggu', 'semua'].indexOf(skop) < 0) throw httpError_(400, 'Skop tak sah');
+  if (skop !== 'saya' && !isAdmin_(user)) { audit_(user.email, 'FORBIDDEN', 'listExtensions', skop); throw httpError_(403, 'Hanya admin aset'); }
+  var c = ctx_(ss);
+  var rows = extSheetRows_(ss).filter(function (e) {
+    if (skop === 'saya') return String(e.peminjam_email) === String(user.email);
+    if (skop === 'menunggu') return String(e.status) === 'Menunggu';
+    return true;
+  });
+  rows.sort(function (a, b) { return isoStr_(b.created_at).localeCompare(isoStr_(a.created_at)) || String(b.ext_id).localeCompare(String(a.ext_id)); });
+  var at = readTable_(sheet_(ss, 'Assets'));
+  var movs = {};
+  movementsRows_(ss).forEach(function (m) { movs[String(m.movement_id)] = m; });
+  var res = resSheetRows_(ss);
+  return rows.slice(0, 500).map(function (e) {
+    var o = extPublic_(e);
+    var a = findAsset_(at, e.asset_no);
+    var m = movs[o.movement_id];
+    o.aset = a ? { make: textVal_(a.make), model: textVal_(a.model), serial_no: textVal_(a.serial_no), calib_expiry: dateStr_(a.calib_expiry) } : null;
+    o.pinjaman = m ? { nama_projek: textVal_(m.nama_projek), lokasi: textVal_(m.lokasi), tarikh_mula: startOf_(m), tarikh_jangka_pulang: dueOf_(m), status: String(m.status), bil_lanjut: Number(m.bil_lanjut) || 0 } : null;
+    if (o.status === 'Menunggu' && m) {
+      // Amaran dikira semula (tempahan / kalibrasi mungkin berubah sejak dimohon)
+      o.amaran = extWarnings_(m, a, o.tarikh_mohon, res, c.today).join('; ');
+      o.bertindih = extClashes_(m, o.tarikh_mohon, res, c.today).length > 0;
+    }
+    return o;
+  });
+}
+
+/**
+ * Admin lulus / tolak. payload: { ext_ids: [...], keputusan: 'Lulus' | 'Tolak', tarikh_lulus?, catatan?, paksa? }
+ * Lulus: tarikh_lulus <= tarikh dimohon (kosong = ikut mohon). Bertindih tempahan orang lain -> 409 kecuali paksa.
+ * Tolak: catatan wajib. Pinjaman yang sudah dipulangkan tidak boleh dilanjutkan.
+ */
+function decideExtension_(ss, user, p) {
+  var ids = idList_(p, 'ext_ids', 'permohonan');
+  var keputusan = pick_(p.keputusan, ['Lulus', 'Tolak'], 'Keputusan');
+  var catatan = cleanNote_(p.catatan, 'Sebab tolak', keputusan === 'Tolak');
+  var tarikhAdmin = p.tarikh_lulus ? cleanDate_(p.tarikh_lulus, 'Tarikh lulus', true) : '';
+  var c = ctx_(ss);
+  var esh = sheet_(ss, 'Extensions');
+  var msh = sheet_(ss, 'Movements');
+  var saved = [];
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var et = readTable_(esh);
+    var mt = readTable_(msh);
+    var res = resSheetRows_(ss);
+    var plan = ids.map(function (id) {
+      var e = et.rows.filter(function (x) { return !isDeleted_(x) && String(x.ext_id) === id; })[0];
+      if (!e) throw httpError_(404, 'Permohonan ' + id + ' tidak dijumpai');
+      if (String(e.status) !== 'Menunggu') throw httpError_(409, 'Permohonan aset ' + e.asset_no + ' sudah ' + e.status);
+      var m = findMovement_(mt.rows, { movement_id: e.movement_id });
+      var tarikh = '';
+      if (keputusan === 'Lulus') {
+        if (String(m.status) !== 'Dipinjam') throw httpError_(409, 'Aset ' + e.asset_no + ' sudah dipulangkan. Tolak permohonan ini.');
+        tarikh = tarikhAdmin || dateStr_(e.tarikh_mohon);
+        if (tarikh > dateStr_(e.tarikh_mohon)) throw httpError_(400, 'Tarikh lulus tak boleh melebihi tarikh dimohon (' + dmy_(e.tarikh_mohon) + ')');
+        checkNewDue_(m, tarikh, c.today);
+        var clash = extClashes_(m, tarikh, res, c.today)[0];
+        if (clash && !truthy_(p.paksa)) {
+          throw httpError_(409, 'Aset ' + e.asset_no + ' ditempah oleh ' + textVal_(clash.pemohon_nama) + ' mulai ' + dmy_(clash.tarikh_mula) +
+            '. Lulus hingga ' + dmy_(addDaysIso_(dateStr_(clash.tarikh_mula), -1)) + ', tolak, atau pilih "Teruskan juga".');
+        }
+      }
+      return { e: e, m: m, tarikh: tarikh };
+    });
+    var now = nowIso_();
+    plan.forEach(function (x) {
+      var f = { status: keputusan === 'Lulus' ? 'Lulus' : 'Ditolak', tarikh_lulus: x.tarikh, catatan_admin: catatan, decided_by: user.email, decided_by_name: String(user.nama || ''), decided_at: now, updated_at: now, updated_by: user.email };
+      if (keputusan === 'Lulus') {
+        var cur = findMovement_(mt.rows, { movement_id: x.m.movement_id });
+        var after = applyExtension_(msh, mt.header, cur, x.tarikh, user, now);
+        Object.assign(cur, after);   // permohonan kedua untuk pinjaman sama dalam satu panggilan: tidak mungkin (satu menunggu sahaja)
+      }
+      updateRowObj_(esh, et.header, x.e._row, f);
+      saved.push(Object.assign({}, x.e, f));
+    });
+  } finally {
+    lock.releaseLock();
+  }
+  audit_(user.email, keputusan === 'Lulus' ? 'APPROVE_EXTENSION' : 'REJECT_EXTENSION', saved.map(function (e) { return e.asset_no; }).join(','),
+    (keputusan === 'Lulus' ? 'hingga ' + saved.map(function (e) { return e.tarikh_lulus; }).join(',') : '') + (catatan ? '; ' + catatan : '') + (truthy_(p.paksa) ? '; teruskan walaupun ditempah' : ''));
+  try { notifyExtDecision_(ss, saved); } catch (e) { Logger.log('Emel keputusan lanjut gagal: ' + e); }
+  return saved.map(extPublic_);
+}
+
+/**
+ * Admin lanjut terus bagi pihak peminjam (contoh peminjam telefon). payload: { movement_ids, tarikh_baru, sebab, paksa? }
+ * Direkod dalam Extensions sebagai Lulus + oleh_admin. Permohonan yang masih menunggu untuk pinjaman sama: guna Lulus.
+ */
+function adminExtend_(ss, user, p) {
+  var ids = idList_(p, 'movement_ids', 'pinjaman');
+  var baru = cleanDate_(p.tarikh_baru, 'Tarikh pulang baharu', true);
+  var sebab = cleanNote_(p.sebab, 'Sebab lanjut', true);
+  var c = ctx_(ss);
+  var esh = sheet_(ss, 'Extensions');
+  var msh = sheet_(ss, 'Movements');
+  var saved = [];
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var mt = readTable_(msh);
+    var et = readTable_(esh);
+    var at = readTable_(sheet_(ss, 'Assets'));
+    var res = resSheetRows_(ss);
+    var plan = ids.map(function (id) {
+      var m = findMovement_(mt.rows, { movement_id: id });
+      if (String(m.status) !== 'Dipinjam') throw httpError_(409, 'Aset ' + m.asset_no + ' bukan berstatus Dipinjam');
+      if (et.rows.some(function (e) { return !isDeleted_(e) && String(e.movement_id) === id && String(e.status) === 'Menunggu'; })) {
+        throw httpError_(409, 'Aset ' + m.asset_no + ' ada permohonan lanjut menunggu. Guna Lulus pada permohonan itu.');
+      }
+      checkNewDue_(m, baru, c.today);
+      var clash = extClashes_(m, baru, res, c.today)[0];
+      if (clash && !truthy_(p.paksa)) {
+        throw httpError_(409, 'Aset ' + m.asset_no + ' ditempah oleh ' + textVal_(clash.pemohon_nama) + ' mulai ' + dmy_(clash.tarikh_mula) + '. Pilih tarikh lebih awal atau "Teruskan juga".');
+      }
+      return { m: m, amaran: extWarnings_(m, findAsset_(at, m.asset_no), baru, res, c.today) };
+    });
+    var now = nowIso_();
+    var kumpulan = '';
+    plan.forEach(function (x) {
+      var id = nextId_(ss, 'EXT', 5);
+      if (!kumpulan) kumpulan = id;
+      var due = dueOf_(x.m);
+      var e = {
+        ext_id: id, kumpulan: kumpulan, movement_id: String(x.m.movement_id), asset_no: String(x.m.asset_no), peminjam_email: String(x.m.peminjam_email),
+        peminjam_nama: textVal_(x.m.peminjam_nama), tarikh_asal: due, tarikh_mohon: baru, tarikh_lulus: baru, sebab: sebab, status: 'Lulus',
+        lewat_semasa_mohon: due !== '' && due < c.today ? 'TRUE' : 'FALSE', oleh_admin: 'TRUE', amaran: x.amaran.join('; '), catatan_admin: '',
+        decided_by: user.email, decided_by_name: String(user.nama || ''), decided_at: now,
+        created_at: now, created_by: user.email, updated_at: now, updated_by: user.email, deleted: 'FALSE', deleted_reason: ''
+      };
+      applyExtension_(msh, mt.header, x.m, baru, user, now);
+      appendObj_(esh, et.header, e);
+      saved.push(e);
+    });
+  } finally {
+    lock.releaseLock();
+  }
+  audit_(user.email, 'ADMIN_EXTEND', saved.map(function (e) { return e.asset_no; }).join(','), 'hingga ' + baru + '; ' + sebab + (truthy_(p.paksa) ? '; teruskan walaupun ditempah' : ''));
+  try { notifyExtDecision_(ss, saved); } catch (e) { Logger.log('Emel lanjut admin gagal: ' + e); }
+  return saved.map(extPublic_);
+}
+
+function resPublic_(x, user, today) {
+  var st = String(x.status);
+  if (st === 'Aktif' && dateStr_(x.tarikh_akhir) < today) st = 'Luput';
+  var mine = String(x.pemohon_email) === String(user.email);
+  return {
+    res_id: String(x.res_id), kumpulan: String(x.kumpulan || ''), asset_no: String(x.asset_no), pemohon_nama: textVal_(x.pemohon_nama),
+    nama_projek: textVal_(x.nama_projek), lokasi: textVal_(x.lokasi), tarikh_mula: dateStr_(x.tarikh_mula), tarikh_akhir: dateStr_(x.tarikh_akhir),
+    status: st, movement_id: String(x.movement_id || ''), catatan: textVal_(x.catatan), sebab_batal: textVal_(x.sebab_batal),
+    dibuat_at: isoStr_(x.created_at), milik_saya: mine, boleh_batal: st === 'Aktif' && (mine || isAdmin_(user))
+  };
+}
+
+/**
+ * Tempah aset untuk tarikh akan datang. payload: { items: [asset_no...], nama_projek, lokasi, tarikh_mula, tarikh_akhir, catatan? }
+ * Tolak jika bertindih dengan tempahan lain, atau aset dijangka masih dipinjam (tarikh jangka pulang >= tarikh mula).
+ * Amaran (tidak menyekat): kalibrasi luput sebelum tarikh akhir; permohonan lanjut yang menunggu.
+ */
+function reserve_(ss, user, p) {
+  var nos = idList_(p, 'items', 'aset');
+  var projek = cleanText_(p.nama_projek, 'Nama projek', LIMITS.teks, true);
+  var lokasi = cleanText_(p.lokasi, 'Lokasi', LIMITS.teks, true);
+  var catatan = cleanNote_(p.catatan, 'Catatan', false);
+  var mula = cleanDate_(p.tarikh_mula, 'Tarikh mula', true);
+  var akhir = cleanDate_(p.tarikh_akhir, 'Tarikh akhir', true);
+  var c = ctx_(ss);
+  if (mula < c.today) throw httpError_(400, 'Tarikh mula tempahan tak boleh sebelum hari ini');
+  if (akhir < mula) throw httpError_(400, 'Tarikh akhir mesti sama atau selepas tarikh mula');
+  if (daysBetween_(c.today, mula) > LIMITS.tempah_depan) throw httpError_(400, 'Tempahan paling awal ' + LIMITS.tempah_depan + ' hari ke hadapan');
+  if (daysBetween_(mula, akhir) > LIMITS.tempoh_max) throw httpError_(400, 'Tempoh maksimum ' + LIMITS.tempoh_max + ' hari');
+  var rsh = sheet_(ss, 'Reservations');
+  var saved = [], amaran = [];
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var at = readTable_(sheet_(ss, 'Assets'));
+    var rt = readTable_(rsh);
+    var movs = movementsRows_(ss);
+    var ext = extSheetRows_(ss);
+    nos.forEach(function (no) {
+      var a = mustAsset_(at, no);
+      var label = a.asset_no + ' (' + textVal_(a.make) + ' ' + textVal_(a.model) + ')';
+      var clash = resOverlap_(rt.rows, a.asset_no, mula, akhir, c.today)[0];
+      if (clash) throw httpError_(409, label + ' sudah ditempah ' + (String(clash.pemohon_email) === String(user.email) ? 'oleh anda' : 'oleh ' + textVal_(clash.pemohon_nama)) + ' dari ' + dmy_(clash.tarikh_mula) + ' hingga ' + dmy_(clash.tarikh_akhir));
+      var cur = movs.filter(function (m) { return String(m.asset_no) === String(a.asset_no) && String(m.status) === 'Dipinjam'; })[0];
+      if (cur) {
+        if (String(cur.peminjam_email) === String(user.email)) throw httpError_(409, label + ' sedang anda pinjam. Guna "Mohon lanjut" untuk tambah tempoh.');
+        var due = dueOf_(cur);
+        if (!due || due >= mula) throw httpError_(409, label + ' dijangka dipulangkan ' + (due ? dmy_(due) : '(tiada tarikh)') + '. Pilih tarikh mula selepas itu.');
+        var pend = ext.filter(function (e) { return String(e.movement_id) === String(cur.movement_id) && String(e.status) === 'Menunggu'; })[0];
+        if (pend && dateStr_(pend.tarikh_mohon) >= mula) amaran.push(label + ': peminjam semasa mohon lanjut hingga ' + dmy_(pend.tarikh_mohon) + ' (menunggu admin)');
+        if (due < c.today) amaran.push(label + ': pinjaman semasa sudah lewat');
+      }
+      var exp = dateStr_(a.calib_expiry);
+      if (validDate_(exp) && exp < akhir) amaran.push(label + ': kalibrasi luput ' + dmy_(exp));
+    });
+    var now = nowIso_();
+    var kumpulan = '';
+    nos.forEach(function (no) {
+      var id = nextId_(ss, 'RES', 5);
+      if (!kumpulan) kumpulan = id;
+      var x = {
+        res_id: id, kumpulan: kumpulan, asset_no: String(mustAsset_(at, no).asset_no), pemohon_email: user.email, pemohon_nama: String(user.nama || ''),
+        nama_projek: projek, lokasi: lokasi, tarikh_mula: mula, tarikh_akhir: akhir, status: 'Aktif', movement_id: '', catatan: catatan, dibatal_oleh: '', sebab_batal: '',
+        created_at: now, created_by: user.email, updated_at: now, updated_by: user.email, deleted: 'FALSE', deleted_reason: ''
+      };
+      appendObj_(rsh, rt.header, x);
+      saved.push(x);
+    });
+  } finally {
+    lock.releaseLock();
+  }
+  audit_(user.email, 'RESERVE', nos.join(','), projek + ' @ ' + lokasi + ', ' + mula + ' hingga ' + akhir);
+  return { tempahan: saved.map(function (x) { return resPublic_(x, user, c.today); }), amaran: amaran };
+}
+
+/** Batal tempahan. payload: { res_id, sebab? }. Pemohon atau admin (admin batal tempahan orang lain: sebab wajib + emel). */
+function cancelReservation_(ss, user, p) {
+  var rsh = sheet_(ss, 'Reservations');
+  var saved, other = false;
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var rt = readTable_(rsh);
+    var x = rt.rows.filter(function (r) { return !isDeleted_(r) && String(r.res_id) === String(p.res_id || ''); })[0];
+    if (!x) throw httpError_(404, 'Tempahan tidak dijumpai');
+    var mine = String(x.pemohon_email) === String(user.email);
+    if (!mine && !isAdmin_(user)) { audit_(user.email, 'FORBIDDEN', 'cancelReservation', String(x.res_id)); throw httpError_(403, 'Tiada kebenaran'); }
+    if (String(x.status) !== 'Aktif') throw httpError_(409, 'Tempahan ini sudah ' + x.status);
+    other = !mine;
+    var sebab = cleanNote_(p.sebab, 'Sebab batal', other);
+    var f = { status: 'Dibatal', dibatal_oleh: user.email, sebab_batal: sebab, updated_at: nowIso_(), updated_by: user.email };
+    updateRowObj_(rsh, rt.header, x._row, f);
+    saved = Object.assign({}, x, f);
+  } finally {
+    lock.releaseLock();
+  }
+  audit_(user.email, 'CANCEL_RESERVATION', String(saved.asset_no), String(saved.res_id) + (saved.sebab_batal ? '; ' + saved.sebab_batal : ''));
+  if (other) {
+    var s = settingsMap_(ss);
+    mail_(saved.pemohon_email, '[Voltake AMS] Tempahan aset ' + saved.asset_no + ' dibatalkan admin',
+      'Tempahan anda untuk aset ' + saved.asset_no + ' (' + dmy_(saved.tarikh_mula) + ' hingga ' + dmy_(saved.tarikh_akhir) + ', ' + textVal_(saved.nama_projek) + ') dibatalkan oleh admin aset.\nSebab: ' +
+      saved.sebab_batal + '\n\nSemak aset lain di: ' + portalLink_(s, '#/mobiliti/tempah') + MAIL_FOOT);
+  }
+  return resPublic_(saved, user, todayIso_());
+}
+
+/** payload: { skop: 'saya' | 'aktif' | 'semua' }. aktif/semua: admin sahaja. */
+function listReservations_(ss, user, p) {
+  var skop = String(p.skop || 'saya');
+  if (['saya', 'aktif', 'semua'].indexOf(skop) < 0) throw httpError_(400, 'Skop tak sah');
+  if (skop !== 'saya' && !isAdmin_(user)) { audit_(user.email, 'FORBIDDEN', 'listReservations', skop); throw httpError_(403, 'Hanya admin aset'); }
+  var today = todayIso_();
+  var rows = resSheetRows_(ss).filter(function (x) {
+    if (skop === 'saya') return String(x.pemohon_email) === String(user.email);
+    if (skop === 'aktif') return resLive_(x, today);
+    return true;
+  });
+  rows.sort(function (a, b) { return dateStr_(a.tarikh_mula).localeCompare(dateStr_(b.tarikh_mula)) || String(a.res_id).localeCompare(String(b.res_id)); });
+  var at = readTable_(sheet_(ss, 'Assets'));
+  var movs = movementsRows_(ss);
+  return rows.slice(0, 500).map(function (x) {
+    var o = resPublic_(x, user, today);
+    var a = findAsset_(at, x.asset_no);
+    o.aset = a ? { make: textVal_(a.make), model: textVal_(a.model), serial_no: textVal_(a.serial_no), kategori: textVal_(a.kategori), status_pinjaman: statusPinjaman_(a) } : null;
+    if (o.status === 'Aktif') {
+      // Aset masih dipinjam orang lain melepasi tarikh mula tempahan -> konflik untuk tindakan admin
+      var cur = movs.filter(function (m) { return String(m.asset_no) === o.asset_no && String(m.status) === 'Dipinjam' && String(m.peminjam_email) !== String(x.pemohon_email); })[0];
+      var due = cur ? dueOf_(cur) : '';
+      o.konflik = cur && (!due || due >= o.tarikh_mula) ? 'Masih dipinjam ' + textVal_(cur.peminjam_nama) + ' (jangka pulang ' + dmy_(due) + ')' : '';
+    }
     return o;
   });
 }
