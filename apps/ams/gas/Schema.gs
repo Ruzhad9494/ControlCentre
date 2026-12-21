@@ -50,13 +50,18 @@ var RESERVATION_HEADERS = [
 
 // 21/12/2026: lajur baharu DITAMBAH SELEPAS AUDIT_FIELDS. setupSystem tambah lajur yang tiada di HUJUNG baris header,
 // jadi Sheet sedia ada dan Sheet baharu dapat susunan yang sama.
-//   jenis_aset      '' / Peralatan = peralatan biasa; Kenderaan = kenderaan (serial_no = no. plat, tiada pinjaman/kalibrasi)
 //   rak, level      tempat simpan tetap peralatan (teks bebas, pilihan)
-//   pic_nama/email  PIC kenderaan (taip nama + emel; AMS tiada senarai staf)
-//   roadtax_*       tarikh tamat roadtax + dokumen terkini (sejarah dalam RoadtaxLog)
-//   nama_lokasi     nama lokasi yang dipadankan ke kenderaan ini, pisah " | " (contoh "HILUX VBA1234 | KERETA HQ")
 //   no_lama         "No" dalam sistem AMS lama (untuk sync); kosong = aset dicipta dalam sistem baharu / import pertama
-var ASSET_EXTRA = ['jenis_aset', 'rak', 'level', 'pic_nama', 'pic_email', 'roadtax_expiry', 'roadtax_file_id', 'nama_lokasi', 'no_lama'];
+// 21/12/2026: kenderaan dipindah ke tab Kenderaan sendiri. Lajur kenderaan lama dalam Assets (jenis_aset, pic_*, roadtax_*,
+// nama_lokasi) dibuang oleh setupSystem selepas data dipindah (pindahKenderaan_).
+var ASSET_EXTRA = ['rak', 'level', 'no_lama'];
+
+// Kenderaan (21/12/2026). kenderaan_no K1, K2...; no_plat; jenis (Kereta, Motosikal, Pikap, Van, Lori...);
+//   lokasi = lokasi kenderaan; pic_nama/pic_email (taip; AMS tiada senarai staf); roadtax_* = tarikh + dokumen terkini
+//   (sejarah dalam RoadtaxLog); nama_lokasi = nama lokasi peralatan yang dipadankan ke kenderaan ini, pisah " | ";
+//   photo_file_id = gambar terkini (gambar audit terakhir); last_audit_date/audit_status/audit_remark = audit terakhir.
+var VEHICLE_HEADERS = ['kenderaan_no', 'no_plat', 'jenis', 'make', 'model', 'lokasi', 'pic_nama', 'pic_email', 'roadtax_expiry',
+  'roadtax_file_id', 'nama_lokasi', 'photo_file_id', 'last_audit_date', 'audit_status', 'audit_remark', 'audit_photo_file_id', 'catatan'];
 
 var SCHEMA = {
   Assets: ASSET_HEADERS.concat(AUDIT_FIELDS, ASSET_EXTRA),
@@ -67,7 +72,10 @@ var SCHEMA = {
   Reservations: RESERVATION_HEADERS.concat(AUDIT_FIELDS),
   // 21/12/2026: sejarah roadtax (setiap kemas kini satu baris; dokumen lama kekal)
   RoadtaxLog: ['log_id', 'asset_no', 'tarikh_tamat', 'file_id', 'catatan', 'oleh_nama'].concat(AUDIT_FIELDS),
-  // 21/12/2026: semakan kandungan setiap audit kenderaan (satu baris setiap barang; audit_id = baris Audits kenderaan)
+  // 21/12/2026: kenderaan + audit kenderaan dalam tab sendiri
+  Kenderaan: VEHICLE_HEADERS.concat(AUDIT_FIELDS),
+  AuditKenderaan: ['audit_id', 'kenderaan_no', 'tarikh', 'keadaan', 'catatan', 'photo_file_id', 'auditor_email', 'auditor_nama'].concat(AUDIT_FIELDS),
+  // 21/12/2026: semakan kandungan setiap audit kenderaan (satu baris setiap barang; audit_id = baris AuditKenderaan)
   AuditKandungan: ['audit_id', 'kenderaan_no', 'asset_no', 'status', 'catatan'].concat(AUDIT_FIELDS),
   // 21/12/2026: salinan terakhir setiap baris sistem lama yang disync (asas perbandingan 3 hala). Jangan edit.
   _SyncLama: ['no_lama', 'asset_no', 'data', 'synced_at'],
@@ -102,7 +110,9 @@ var VALIDATIONS = [
   ['Assets', 'status_pinjaman', STATUS_PINJAMAN],
   ['Assets', 'audit_status', [''].concat(AUDIT_KEADAAN)],
   ['Assets', 'deleted', ['TRUE', 'FALSE']],
-  ['Assets', 'jenis_aset', [''].concat(JENIS_ASET)],
+  ['Kenderaan', 'audit_status', [''].concat(KEADAAN_KENDERAAN)],
+  ['Kenderaan', 'deleted', ['TRUE', 'FALSE']],
+  ['AuditKenderaan', 'keadaan', KEADAAN_KENDERAAN],
   ['AuditKandungan', 'status', STATUS_KANDUNGAN],
   ['Audits', 'keadaan', AUDIT_KEADAAN],
   ['Movements', 'status', MOVEMENT_STATUS],

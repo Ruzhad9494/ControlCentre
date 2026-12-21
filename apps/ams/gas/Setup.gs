@@ -26,6 +26,8 @@ function setupSystem() {
   });
   var added = ensureSettings_(ss);
   if (added.length) report.push('Settings +' + added.join(','));
+  var pindah = pindahKenderaan_(ss);
+  if (pindah) report.push(pindah);
   formatTextColumns_(ss);
   applyValidation_(ss);
   var folders = ensureFolders_();
@@ -52,7 +54,9 @@ function ensureSettings_(ss) {
 function formatTextColumns_(ss) {
   var cols = {
     Assets: ['asset_no', 'serial_no', 'calib_date', 'calib_expiry', 'last_audit_date', 'cert_file_id', 'photo_file_id', 'audit_photo_file_id',
-      'rak', 'level', 'pic_email', 'roadtax_expiry', 'roadtax_file_id', 'nama_lokasi', 'no_lama'],
+      'rak', 'level', 'no_lama'],
+    Kenderaan: ['kenderaan_no', 'no_plat', 'pic_email', 'roadtax_expiry', 'roadtax_file_id', 'nama_lokasi', 'photo_file_id', 'last_audit_date', 'audit_photo_file_id'],
+    AuditKenderaan: ['audit_id', 'kenderaan_no', 'tarikh', 'photo_file_id'],
     CalibrationLog: ['log_id', 'asset_no', 'tarikh_kalibrasi', 'tarikh_luput', 'cert_file_id'],
     Audits: ['audit_id', 'asset_no', 'tarikh', 'photo_file_id'],
     Movements: ['movement_id', 'kumpulan', 'asset_no', 'tarikh_pulang', 'return_photo_file_id', 'tarikh_mula', 'tarikh_jangka_pulang', 'tarikh_jangka_asal'],

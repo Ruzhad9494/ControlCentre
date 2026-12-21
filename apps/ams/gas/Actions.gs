@@ -318,21 +318,23 @@ function listAssets_(ss, user) {
   c.resMap = resMap_(ss, c.today);
   var t = readTable_(sheet_(ss, 'Assets'));
   var ciri = ciri_(ss, t.header);
-  var rows = t.rows.filter(function (r) { return !isDeleted_(r) && String(r.asset_no) !== ''; });
+  var rows = liveEquipment_(t.rows);
+  var vrows = ciri.kenderaan ? liveVehicles_(readVehicles_(ss)) : [];
   if (ciri.kenderaan) {
-    c.vIndex = vehicleIndex_(rows);
+    c.vIndex = vehicleIndex_(vrows);
     c.kandungan = contentsCount_(rows, c.vIndex);
   }
   // role roadtax sahaja (HR): kenderaan sahaja, tiada peralatan / lokasi peralatan
   var onlyV = vehiclesOnly_(user);
-  var shown = onlyV ? rows.filter(isVehicle_) : rows;
+  var shown = onlyV ? vrows : rows.concat(vrows);
   var list = shown.map(function (r) { return assetPublic_(r, user, c); });
   list.sort(assetOrder_);
   var seen = {}, lokasi = [];
   var addLoc = function (v) { var s = normLoc_(textVal_(v)); if (!s || isNA_(s) || seen[s]) return; seen[s] = true; lokasi.push(s); };
   if (!onlyV) {
     // Kenderaan baharu terus muncul dalam pilihan lokasi (no. plat)
-    rows.forEach(function (r) { if (isVehicle_(r)) addLoc(r.serial_no); addLoc(r.lokasi_asal); addLoc(r.lokasi_semasa); });
+    vrows.forEach(function (r) { addLoc(r.serial_no); });
+    rows.forEach(function (r) { addLoc(r.lokasi_asal); addLoc(r.lokasi_semasa); });
     movementsRows_(ss).forEach(function (m) { addLoc(m.lokasi); addLoc(m.lokasi_akhir); });
     lokasi.sort(function (a, b) { return a.localeCompare(b); });
   }
@@ -353,15 +355,18 @@ function getAsset_(ss, user, p) {
   var c = ctx_(ss);
   c.resMap = resMap_(ss, c.today);
   var t = readTable_(sheet_(ss, 'Assets'));
-  var r = mustAsset_(t, p.asset_no);
-  if (isVehicle_(r)) return vehicleDetail_(ss, user, r, t, c);
+  var vrows = ciri_(ss, t.header).kenderaan ? liveVehicles_(readVehicles_(ss)) : [];
+  var v = findAsset_({ rows: vrows }, p.asset_no);
+  if (v) return vehicleDetail_(ss, user, v, liveEquipment_(t.rows), vrows, c);
+  var r = findAsset_(t, p.asset_no);
+  if (!r || isVehicle_(r)) throw httpError_(404, 'Aset tidak dijumpai');
   if (vehiclesOnly_(user)) { audit_(user.email, 'FORBIDDEN', 'getAsset', String(r.asset_no)); throw httpError_(403, 'Tiada kebenaran'); }
-  if (ciri_(ss, t.header).kenderaan) c.vIndex = vehicleIndex_(t.rows);
+  if (vrows.length) c.vIndex = vehicleIndex_(vrows);
   var no = String(r.asset_no);
   var out = assetPublic_(r, user, c);
   if (out.kenderaan_no) {
     // Plat dihantar terus supaya butiran tidak bergantung pada cache senarai aset di pelayar
-    var vk = t.rows.filter(function (x) { return String(x.asset_no) === out.kenderaan_no; })[0];
+    var vk = vrows.filter(function (x) { return String(x.asset_no) === out.kenderaan_no; })[0];
     out.kenderaan_plat = vk ? textVal_(vk.serial_no) : '';
   }
   out.kalibrasi = readTable_(sheet_(ss, 'CalibrationLog')).rows
@@ -397,8 +402,9 @@ function getFile_(ss, user, p) {
   var onlyV = vehiclesOnly_(user);
   var deny = function (what) { audit_(user.email, 'FORBIDDEN', 'getFile', what); throw httpError_(403, 'Tiada kebenaran'); };
   if (jenis === 'sijil' || jenis === 'gambar' || jenis === 'audit' || jenis === 'roadtax') {
-    var r = mustAsset_(readTable_(sheet_(ss, 'Assets')), p.asset_no);
-    var veh = isVehicle_(r);
+    var vf = findVehicle_(ss, p.asset_no);
+    var r = vf || mustAsset_(readTable_(sheet_(ss, 'Assets')), p.asset_no);
+    var veh = Boolean(vf);
     // role roadtax sahaja: fail kenderaan sahaja. Dokumen roadtax: admin + roadtax. Gambar audit kenderaan: + PIC.
     if (onlyV && !veh) deny(jenis + ' ' + r.asset_no);
     if (jenis === 'roadtax' && (!veh || !canRoadtax_(user))) deny('roadtax ' + r.asset_no);
@@ -406,7 +412,9 @@ function getFile_(ss, user, p) {
     if (jenis === 'roadtax') {
       fileId = String(r.roadtax_file_id || '');
     } else if (jenis === 'audit' && p.audit_id) {
-      var a = readTable_(sheet_(ss, 'Audits')).rows.filter(function (x) { return !isDeleted_(x) && String(x.audit_id) === String(p.audit_id) && String(x.asset_no) === String(r.asset_no); })[0];
+      var a = veh
+        ? readTable_(sheet_(ss, VEHICLE_AUDIT_TAB)).rows.filter(function (x) { return !isDeleted_(x) && String(x.audit_id) === String(p.audit_id) && String(x.kenderaan_no) === String(r.asset_no); })[0]
+        : readTable_(sheet_(ss, 'Audits')).rows.filter(function (x) { return !isDeleted_(x) && String(x.audit_id) === String(p.audit_id) && String(x.asset_no) === String(r.asset_no); })[0];
       fileId = a ? String(a.photo_file_id || '') : '';
     } else {
       fileId = String((jenis === 'sijil' ? r.cert_file_id : jenis === 'gambar' ? r.photo_file_id : r.audit_photo_file_id) || '');
@@ -446,9 +454,10 @@ function saveAsset_(ss, user, p) {
   var jenisReq = String(p.jenis_aset || '').trim();
   if (jenisReq && JENIS_ASET.indexOf(jenisReq) < 0) throw httpError_(400, 'Jenis aset tak sah');
   var editNo0 = String(p.asset_no || '').trim();
-  var cur0 = editNo0 ? findAsset_(readTable_(sheet_(ss, 'Assets')), editNo0) : null;
-  if (cur0 && jenisReq && (jenisReq === 'Kenderaan') !== isVehicle_(cur0)) throw httpError_(400, 'Jenis aset tak boleh ditukar');
-  if (cur0 ? isVehicle_(cur0) : jenisReq === 'Kenderaan') return saveVehicle_(ss, user, p);
+  var veh0 = editNo0 ? findVehicle_(ss, editNo0) : null;
+  var cur0 = veh0 || (editNo0 ? findAsset_(readTable_(sheet_(ss, 'Assets')), editNo0) : null);
+  if (cur0 && jenisReq && (jenisReq === 'Kenderaan') !== Boolean(veh0)) throw httpError_(400, 'Jenis aset tak boleh ditukar');
+  if (cur0 ? Boolean(veh0) : jenisReq === 'Kenderaan') return saveVehicle_(ss, user, p);
   var f = {
     kategori: cleanText_(p.kategori, 'Kategori', LIMITS.teks, true),
     make: cleanText_(p.make, 'Make', LIMITS.teks, true),
@@ -524,10 +533,18 @@ function disposeAsset_(ss, user, p) {
   lock.waitLock(10000);
   var r;
   try {
-    var t = readTable_(sh);
-    r = mustAsset_(t, p.asset_no);
-    if (statusPinjaman_(r) !== 'Tersedia') throw httpError_(409, 'Aset sedang dipinjam. Sahkan pemulangan dahulu.');
-    updateRowObj_(sh, t.header, r._row, { deleted: 'TRUE', deleted_reason: 'Dilupus: ' + sebab, updated_at: nowIso_(), updated_by: user.email });
+    var vt = readVehicles_(ss);
+    var v = findAsset_(vt, p.asset_no);
+    var lupus = { deleted: 'TRUE', deleted_reason: 'Dilupus: ' + sebab, updated_at: nowIso_(), updated_by: user.email };
+    if (v) {
+      writeVehicle_(vt, v._row, lupus);
+      r = v;
+    } else {
+      var t = readTable_(sh);
+      r = mustAsset_(t, p.asset_no);
+      if (statusPinjaman_(r) !== 'Tersedia') throw httpError_(409, 'Aset sedang dipinjam. Sahkan pemulangan dahulu.');
+      updateRowObj_(sh, t.header, r._row, lupus);
+    }
   } finally {
     lock.releaseLock();
   }
@@ -551,7 +568,8 @@ function recalibrate_(ss, user, p) {
   if (!p.sijil) throw httpError_(400, 'Sijil kalibrasi wajib dimuat naik');
   var parsed = parseUpload_(p.sijil, 'Sijil');
   var sh = sheet_(ss, 'Assets');
-  if (isVehicle_(mustAsset_(readTable_(sh), p.asset_no))) throw httpError_(400, 'Kenderaan tiada kalibrasi. Guna kemas kini roadtax.');
+  if (findVehicle_(ss, p.asset_no)) throw httpError_(400, 'Kenderaan tiada kalibrasi. Guna kemas kini roadtax.');
+  mustAsset_(readTable_(sh), p.asset_no);
   var fileId = storeFile_(parsed, 'AST-' + String(p.asset_no).trim(), 'sijil');
   var saved;
   var lock = LockService.getScriptLock();
@@ -593,7 +611,8 @@ function recordAudit_(ss, user, p) {
   var gambar = keadaan === 'Hilang' ? null : parseUpload_(p.gambar, 'Gambar audit');
   if (gambar && gambar.mime.indexOf('image/') !== 0) throw httpError_(400, 'Gambar audit mesti gambar (JPG, PNG, HEIC, WEBP)');
   var sh = sheet_(ss, 'Assets');
-  if (isVehicle_(mustAsset_(readTable_(sh), p.asset_no))) throw httpError_(400, 'Kenderaan diaudit melalui audit kenderaan (semakan kandungan)');
+  if (findVehicle_(ss, p.asset_no)) throw httpError_(400, 'Kenderaan diaudit melalui audit kenderaan (semakan kandungan)');
+  mustAsset_(readTable_(sh), p.asset_no);
   var fileId = gambar ? storeFile_(gambar, 'AST-' + String(p.asset_no).trim(), 'audit') : '';
   var saved;
   var today = todayIso_();
@@ -672,7 +691,9 @@ function checkout_(ss, user, p) {
     var rsh = ss.getSheetByName('Reservations');
     var rt = rsh ? readTable_(rsh) : null;
     var ownRes = [];
+    var vmap = vehicleMap_(ss);
     var rows = items.map(function (it) {
+      if (vmap[String(it.no).trim()]) throw httpError_(409, 'Kenderaan ' + vmap[String(it.no).trim()] + ' tidak dipinjam melalui AMS');
       var r = mustAsset_(t, it.no);
       var label = r.asset_no + ' (' + textVal_(r.make) + ' ' + textVal_(r.model) + ')';
       if (isVehicle_(r)) throw httpError_(409, 'Kenderaan ' + textVal_(r.serial_no) + ' tidak dipinjam melalui AMS');
@@ -1271,7 +1292,9 @@ function reserve_(ss, user, p) {
     var rt = readTable_(rsh);
     var movs = movementsRows_(ss);
     var ext = extSheetRows_(ss);
+    var vmap = vehicleMap_(ss);
     nos.forEach(function (no) {
+      if (vmap[String(no).trim()]) throw httpError_(409, 'Kenderaan ' + vmap[String(no).trim()] + ' tidak ditempah melalui AMS');
       var a = mustAsset_(at, no);
       var label = a.asset_no + ' (' + textVal_(a.make) + ' ' + textVal_(a.model) + ')';
       if (isVehicle_(a)) throw httpError_(409, 'Kenderaan ' + textVal_(a.serial_no) + ' tidak ditempah melalui AMS');

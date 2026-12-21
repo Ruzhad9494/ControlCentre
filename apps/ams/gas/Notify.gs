@@ -76,7 +76,7 @@ function weeklyReport() {
   var weekEnd = addDaysIso_(c.today, 7);
   var resWeek = resSheetRows_(ss).filter(function (x) { return resLive_(x, c.today) && dateStr_(x.tarikh_mula) <= weekEnd; })
     .map(function (x) { return '- ' + x.asset_no + ' ' + assetLabel_(byNo[String(x.asset_no)]) + ': ' + textVal_(x.pemohon_nama) + ', ' + dmy_(x.tarikh_mula) + ' hingga ' + dmy_(x.tarikh_akhir); });
-  var veh = assets.filter(isVehicle_);
+  var veh = liveVehicles_(readVehicles_(ss));
   var vline = function (v) { return '- ' + v.asset_no + ' ' + vehicleLabel_(v) + (textVal_(v.pic_nama) ? ', PIC ' + textVal_(v.pic_nama) : ''); };
   var belumAudit = veh.filter(function (v) { return !auditedThisMonth_(v, c.today); }).map(vline);
   var tiadaPic = veh.filter(function (v) { return !normEmail_(v.pic_email); }).map(vline);

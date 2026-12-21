@@ -40,9 +40,14 @@ Projek `VP-AMS`. Paste dari GitHub folder **`apps/ams/gas/`**:
 
 Ctrl+S, kemudian:
 
-1. Pilih **`setupSystem`** > Run. Log mesti ada `Assets +jenis_aset,rak,level,...`, `RoadtaxLog (baru)`,
-   `AuditKandungan (baru)`, `_SyncLama (baru)`, folder `Roadtax` (dalam `VP-Files/AMS`) dan
+1. Pilih **`setupSystem`** > Run. Log mesti ada `Kenderaan (baru)`, `AuditKenderaan (baru)`, `RoadtaxLog`,
+   `AuditKandungan`, `_SyncLama`, `Assets +rak,level,no_lama` (jika belum), folder `Roadtax` (dalam `VP-Files/AMS`) dan
    `Settings +roadtax_notify_emails`. Lajur baharu ditambah di **hujung** header `Assets`; lajur lama tidak berubah.
+   **Jika kenderaan sudah diimport ke `Assets` dengan kod 21/12/2026 yang awal** (baris K1, K2... dalam `Assets`), log juga
+   tunjuk `Kenderaan: N dipindah dari Assets (...), N PIC diisi dari lokasi; Assets -jenis_aset,pic_nama,...`. Baris itu
+   pindah ke tab `Kenderaan` (no K, roadtax dan dokumen kekal), PIC diisi dari lokasi seperti `HQ -PIC (HAIRYIZAD)`
+   (lokasi jadi `HQ`, PIC `Hairyizad`), dan lajur kenderaan dalam `Assets` dibuang. Tak perlu import semula. Emel PIC
+   masih perlu diisi (Langkah 5).
 2. Deploy > Manage deployments > Edit > Version: **New version** > Deploy.
 3. Buka portal > AMS sebagai admin. Menu kini: Papan pemuka, Aset, Kenderaan, Mobiliti, Audit. Kalibrasi dibuka dari
    butang **Kalibrasi** dalam skrin Aset (menu maksimum 5 item).
@@ -61,7 +66,8 @@ Ctrl+S, kemudian:
 1. Buka `VP-Compliance` > tab **Vehicles** > klik sel A1 > Ctrl+A > Ctrl+C.
 2. Buka `VP-AMS` > + (tab baharu) > namakan **`IMPORT_KENDERAAN`** > klik A1 > Edit > Paste special > **Values only**.
 3. Apps Script AMS > pilih **`importKenderaan`** > Run. Log contoh:
-   `importKenderaan: 12 kenderaan ditambah (K1 VBA 1234, ...), 0 dilangkau (plat sudah wujud), 5 dipadankan automatik ke lokasi peralatan.`
+   `importKenderaan: 12 kenderaan ditambah (K1 VBA 1234, ...), 0 dilangkau (plat sudah wujud), 5 dipadankan automatik ke lokasi peralatan, 8 PIC diisi dari lokasi (emel PIC perlu diisi).`
+   Kenderaan masuk tab **`Kenderaan`** (bukan `Assets`). PIC dalam teks lokasi (`HQ -PIC (NAMA)`) diisi automatik.
    Baca bahagian `Amaran` jika ada (contoh tarikh roadtax tak sah).
 4. Selamat dijalankan semula: plat yang sudah wujud dilangkau.
 5. Tarikh roadtax dan dokumen dibawa. Dokumen kekal dalam folder Compliance (ID fail sama), tiada fail disalin.
@@ -70,7 +76,7 @@ Ctrl+S, kemudian:
 
 ## Langkah 5 - Isi PIC dan nama lokasi
 
-Portal > AMS > **Kenderaan** > penapis **Tiada PIC** > buka setiap kenderaan > **Kemaskini**:
+Portal > AMS > **Kenderaan** > penapis **Tiada PIC** dan **PIC tanpa emel** > buka setiap kenderaan > **Kemaskini**:
 
 - **PIC**: nama + emel (cadangan muncul dari PIC sedia ada). Tanpa emel, PIC tak dapat audit atau peringatan roadtax.
 - **Nama lokasi peralatan**: pilih nama lokasi peralatan yang sebenarnya kenderaan ini (contoh `HILUX (VBA 1234)`).
@@ -124,6 +130,11 @@ Peraturan sync:
 - Status pinjaman, pemegang dan lokasi semasa dilangkau jika aset ada pinjaman aktif dalam AMS.
 - **Tidak disentuh**: kenderaan, Rak/Level, PIC, roadtax, catatan.
 
+Tab sync boleh dipadam? `SYNC_LAMA_LAPORAN`: ya, bila-bila (ditulis semula setiap kali). `_SyncLama`: hanya selepas
+`hentikanSyncHarian` dan tiada sync lagi. Ia asas perbandingan 3 hala; jika dipadam semasa sync masih berjalan, sync
+seterusnya dianggap kali pertama dan nilai sistem lama boleh menimpa perubahan dalam AMS. `setupSystem` cipta semula tab
+kosong jika dipadam. Lajur `no_lama` dalam `Assets` jangan dipadam. Tab `IMPORT_*` boleh dipadam selepas semakan.
+
 ## Langkah 7 - Rak dan Level
 
 Isi melalui **Aset > Kemaskini** (medan Rak, Level, dengan cadangan dari nilai sedia ada). Untuk isi pukal: lajur `rak`
@@ -141,8 +152,8 @@ HQ · Rak B · Level 3"), carian dan eksport. Admin boleh betulkan semasa **Sahk
 ## Rollback
 
 Deploy > Manage deployments > Edit > Version: pilih versi sebelum ini > Deploy. Lajur dan tab baharu boleh dibiarkan;
-kod lama tidak membacanya. Web app kembali ke paparan lama secara automatik. Satu kesan: kenderaan yang sudah diimport
-(`K1`, `K2`...) akan muncul sebagai aset biasa dalam kod lama sehingga kod baharu dipasang semula.
+kod lama tidak membacanya. Web app kembali ke paparan lama secara automatik. Selepas pindahan ke tab `Kenderaan`, kod lama tidak
+nampak kenderaan langsung (tab baharu tidak dibaca).
 
 ## Selepas data disahkan (kemudian)
 

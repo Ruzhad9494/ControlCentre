@@ -99,6 +99,7 @@ class MockSheet {
   insertRowsAfter(row, n) { const before = this.getMaxRows(); this.data.splice(row, 0, ...Array.from({ length: n }, () => [])); this.maxRows = before + n; }
   copyTo(ss) { const c = new MockSheet('Copy of ' + this.name); c.data = this.data.map((l) => (l ? l.slice() : [])); ss.sheets.set(c.name, c); return c; }
   deleteRow(n) { this.data.splice(n - 1, 1); }
+  deleteColumn(c) { this.data.forEach((l) => { if (l) l.splice(c - 1, 1); }); }
   clearContents() { this.data = []; return this; }
   appendRow(line) { this.data[this.getLastRow()] = Array.from(line); return this; }
   header() { return (this.data[0] || []).slice(0, this.getLastColumn()); }

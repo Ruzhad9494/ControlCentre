@@ -22,7 +22,9 @@ async function call(gas, user, action, payload) {
 }
 const ok = (r) => { assert.equal(r.ok, true, JSON.stringify(r)); return r.data; };
 const rowsOf = (gas, tab) => gas.spreadsheet.getSheetByName(tab).rows();
-const assetRow = (gas, no) => rowsOf(gas, 'Assets').find((r) => String(r.asset_no) === String(no) && r.deleted !== 'TRUE');
+// Tab Kenderaan (21/12/2026) dibaca dalam bentuk baris aset supaya semakan sama untuk peralatan & kenderaan
+const vehRows = (gas) => rowsOf(gas, 'Kenderaan').map((r) => ({ ...r, asset_no: r.kenderaan_no, serial_no: r.no_plat, kategori: r.jenis, lokasi_asal: r.lokasi, jenis_aset: 'Kenderaan' }));
+const assetRow = (gas, no) => (/^K\d+$/.test(String(no)) ? vehRows(gas) : rowsOf(gas, 'Assets')).find((r) => String(r.asset_no) === String(no) && r.deleted !== 'TRUE');
 
 const EQ = { kategori: 'Test Set', make: 'Megger', model: 'MIT525', serial_no: 'SN-001', lokasi_asal: 'HQ', calib_expiry: myt(200), calib_by: 'SIRIM' };
 const VEH = { jenis_aset: 'Kenderaan', serial_no: 'vba  1234', kategori: 'Kereta', make: 'Toyota', model: 'Hilux', lokasi_asal: 'HQ', pic_nama: 'Pic Kenderaan', pic_email: 'PIC@gmail.com' };
@@ -229,7 +231,8 @@ test('Audit kenderaan: PIC / auditor / admin sahaja; gambar wajib; setiap barang
   assert.equal(assetRow(gas, b.asset_no).audit_status, '', 'status aset barang tidak diubah');
   const kand = rowsOf(gas, 'AuditKandungan');
   assert.deepEqual(kand.map((k) => [k.kenderaan_no, String(k.asset_no), k.status, k.catatan]), [['K1', a.asset_no, 'Ada', ''], ['K1', b.asset_no, 'Tiada', 'Tak jumpa']]);
-  const auditRow = rowsOf(gas, 'Audits').find((x) => x.asset_no === 'K1');
+  const auditRow = rowsOf(gas, 'AuditKenderaan').find((x) => x.kenderaan_no === 'K1');
+  assert.equal(rowsOf(gas, 'Audits').length, 0, 'audit kenderaan tidak masuk tab Audits peralatan');
   assert.equal(auditRow.auditor_nama, 'Pic Kenderaan');
   assert.equal(kand[0].audit_id, auditRow.audit_id);
   assert.equal(assetRow(gas, 'K1').photo_file_id, auditRow.photo_file_id, 'gambar audit jadi gambar kenderaan');
@@ -295,7 +298,10 @@ test('Rak / Level: simpan, papar, betulkan semasa sahkan pulang; payload lama (t
   const gas = setupAmsGas();
   const sh = gas.spreadsheet.getSheetByName('Assets');
   const h = sh.header();
-  for (const k of ['rak', 'level', 'roadtax_expiry', 'no_lama', 'nama_lokasi']) assert.ok(sh.formats.some((f) => f.col === h.indexOf(k) + 1 && f.f === '@'), 'format teks ' + k);
+  for (const k of ['rak', 'level', 'no_lama']) assert.ok(sh.formats.some((f) => f.col === h.indexOf(k) + 1 && f.f === '@'), 'format teks ' + k);
+  for (const k of ['jenis_aset', 'pic_email', 'roadtax_expiry', 'nama_lokasi']) assert.equal(h.indexOf(k), -1, 'Assets tiada lajur kenderaan: ' + k);
+  const vsh = gas.spreadsheet.getSheetByName('Kenderaan');
+  for (const k of ['no_plat', 'roadtax_expiry', 'nama_lokasi', 'pic_email']) assert.ok(vsh.formats.some((f) => f.col === vsh.header().indexOf(k) + 1 && f.f === '@'), 'format teks Kenderaan ' + k);
   const a = await addEq(gas, { rak: ' B ', level: '3-1' });
   assert.deepEqual([a.rak, a.level], ['B', '3-1']);
   assert.equal((await call(gas, U.admin, 'saveAsset', { ...EQ, serial_no: 'X2', rak: 'x'.repeat(21) })).status, 400);
@@ -316,9 +322,9 @@ test('Naik taraf Sheet sedia ada: lajur baharu di hujung, ciri dimatikan sebelum
   await addEq(gas);
   const sh = gas.spreadsheet.getSheetByName('Assets');
   const h = sh.header();
-  const cut = h.indexOf('jenis_aset');
+  const cut = h.indexOf('rak');
   sh.data = sh.data.map((line) => line.slice(0, cut));
-  for (const t of ['RoadtaxLog', 'AuditKandungan', '_SyncLama']) gas.spreadsheet.deleteSheet(gas.spreadsheet.getSheetByName(t));
+  for (const t of ['Kenderaan', 'AuditKenderaan', 'RoadtaxLog', 'AuditKandungan', '_SyncLama']) gas.spreadsheet.deleteSheet(gas.spreadsheet.getSheetByName(t));
   const before = ok(await call(gas, U.admin, 'listAssets', {}));
   assert.deepEqual(before.ciri, { kenderaan: false, rak: false, audit_kenderaan: false });
   assert.equal(before.aset[0].rak, '');
@@ -330,7 +336,7 @@ test('Naik taraf Sheet sedia ada: lajur baharu di hujung, ciri dimatikan sebelum
   gas.ctx.setupSystem();
   const h2 = sh.header();
   assert.deepEqual(h2.slice(0, cut), h.slice(0, cut), 'lajur lama kekal di tempat');
-  assert.deepEqual(h2.slice(cut), ['jenis_aset', 'rak', 'level', 'pic_nama', 'pic_email', 'roadtax_expiry', 'roadtax_file_id', 'nama_lokasi', 'no_lama']);
+  assert.deepEqual(h2.slice(cut), ['rak', 'level', 'no_lama']);
   assert.deepEqual(ok(await call(gas, U.admin, 'listAssets', {})).ciri, { kenderaan: true, rak: true, audit_kenderaan: true });
   assert.equal((await addVeh(gas)).asset_no, 'K1');
 });
@@ -350,7 +356,7 @@ test('importKenderaan: tab Vehicles Compliance + tab UniTrack lama, deleted / pl
   gas.spreadsheet.insertSheet('IMPORT_MOTOSIKAL').data = [
     ['SENARAI MOTOSIKAL PLANT'],
     ['No.', 'Plate No.', 'Location', 'Condition', 'Expired Date', 'Document'],
-    [1, 'MNO 7', 'Plant Kerian', 'Baik', '15/06/2027', `https://drive.google.com/file/d/${docId}/view`],
+    [1, 'MNO 7', 'Plant Kerian -PIC (ABU BAKAR)', 'Baik', '15/06/2027', `https://drive.google.com/file/d/${docId}/view`],
     [2, 'JKL55', 'Plant Gemas', 'Baik', '', ''],
   ];
   const r1 = gas.ctx.importKenderaan();
@@ -358,7 +364,10 @@ test('importKenderaan: tab Vehicles Compliance + tab UniTrack lama, deleted / pl
   assert.equal(r1.dilangkau, 1);
   assert.equal(r1.dipadankan, 1);
   assert.ok(r1.amaran.some((w) => /BAD@@/.test(w)));
-  const veh = rowsOf(gas, 'Assets').filter((r) => r.jenis_aset === 'Kenderaan');
+  assert.equal(r1.pic_auto, 1);
+  assert.ok(rowsOf(gas, 'Assets').every((r) => !/^K/.test(r.asset_no)), 'kenderaan tidak masuk Assets');
+  const veh = vehRows(gas);
+  assert.deepEqual(veh.map((r) => r.pic_nama), ['', '', 'Abu Bakar'], 'PIC dari teks lokasi');
   assert.deepEqual(veh.map((r) => [r.asset_no, r.serial_no, r.kategori, r.lokasi_asal, r.roadtax_expiry]), [
     ['K1', 'VBA 1234', 'Kereta', 'HQ', '2027-01-31'],
     ['K2', 'JKL 55', 'Motosikal', 'Plant Gemas', '2026-12-25'],
@@ -441,7 +450,7 @@ test('Sync sistem lama: semak tanpa ubah, sync pertama (lama menang), aset bahar
   const old5 = rowsOf(gas, 'Assets').find((r) => r.no_lama === '5');
   assert.deepEqual([String(old5.asset_no), old5.make], ['7', 'Hioki']);
   const a6 = assetRow(gas, '6');
-  assert.deepEqual([a6.make, a6.no_lama, a6.status_pinjaman, a6.pemegang_nama, a6.lokasi_semasa, a6.jenis_aset], ['Kyoritsu', '6', 'Dipinjam', 'Ahmad', 'Site Lama', 'Peralatan']);
+  assert.deepEqual([a6.make, a6.no_lama, a6.status_pinjaman, a6.pemegang_nama, a6.lokasi_semasa], ['Kyoritsu', '6', 'Dipinjam', 'Ahmad', 'Site Lama']);
   assert.equal(rowsOf(gas, 'Assets').filter((r) => String(r.asset_no) === '3').length, 1);
   assert.equal(rowsOf(gas, 'Assets').find((r) => String(r.asset_no) === '3').deleted, 'TRUE', 'aset dilupus tidak dihidupkan');
   assert.equal(assetRow(gas, 'K1').updated_by, 'aset@voltake.com', 'kenderaan tidak disentuh');
@@ -547,4 +556,54 @@ test('Sync harian: perlu AMS_LAMA_SPREADSHEET_ID, trigger tanpa pendua, dihentik
   assert.equal(gas.ctx.hentikanSyncHarian(), 1);
   assert.equal(gas.triggers.filter((x) => x.handler === 'syncLamaHarian').length, 0);
   assert.deepEqual(gas.triggers.map((x) => x.handler), ['weeklyReport', 'dailyReminders'], 'trigger lain kekal');
+});
+
+test('Pindah kenderaan dari Assets ke tab Kenderaan (setupSystem): no K kekal, PIC dari lokasi, audit dipindah, lajur kenderaan lama dibuang, ulang = tiada perubahan', async () => {
+  const gas = setupAmsGas();
+  const ss = gas.spreadsheet;
+  // Keadaan selepas kod 21/12/2026: kenderaan sebagai baris Assets + lajur kenderaan dalam Assets
+  for (const t of ['Kenderaan', 'AuditKenderaan']) ss.deleteSheet(ss.getSheetByName(t));
+  const sh = ss.getSheetByName('Assets');
+  const LEG = ['jenis_aset', 'pic_nama', 'pic_email', 'roadtax_expiry', 'roadtax_file_id', 'nama_lokasi'];
+  sh.data[0] = sh.header().concat(LEG);
+  const e1 = await addEq(gas, { serial_no: 'VES9833', lokasi_asal: 'VES 9833' });   // no. siri sama bunyi dengan plat: bukan kenderaan
+  const h = sh.header();
+  const put = (o) => { sh.data[sh.getLastRow()] = h.map((k) => o[k] ?? ''); };
+  put({ asset_no: 'K1', jenis_aset: 'Kenderaan', kategori: 'Kereta', serial_no: 'VES 9833', lokasi_asal: 'HQ -PIC (HAIRYIZAD)', lokasi_semasa: 'HQ -PIC (HAIRYIZAD)', status_pinjaman: 'Tersedia', roadtax_expiry: '2027-03-01', roadtax_file_id: '1RtDocAbCdEfGhIjKlMnOpQrSt', last_audit_date: myt(0), audit_status: 'Baik', deleted: 'FALSE' });
+  put({ asset_no: 'K2', jenis_aset: 'Kenderaan', kategori: 'Motosikal', serial_no: 'PRA 8141', lokasi_asal: 'SELARONG', pic_nama: 'Siti', pic_email: 'siti@gmail.com', deleted: 'FALSE' });
+  put({ asset_no: 'K3', jenis_aset: 'Kenderaan', kategori: 'Kereta', serial_no: 'RAD 2188', lokasi_asal: 'HQ', deleted: 'TRUE', deleted_reason: 'Dilupus: jual' });
+  const ah = ss.getSheetByName('Audits');
+  ah.data[ah.getLastRow()] = ah.header().map((k) => ({ audit_id: 'AUD-00009', asset_no: 'K1', tarikh: myt(0), keadaan: 'Baik', photo_file_id: 'p1', auditor_nama: 'Pic', deleted: 'FALSE' })[k] ?? '');
+
+  const before = ok(await call(gas, U.admin, 'listAssets', {}));
+  assert.equal(before.ciri.kenderaan, false);
+  assert.deepEqual(before.aset.map((a) => a.asset_no), [e1.asset_no], 'baris kenderaan lama tidak muncul sebagai peralatan');
+
+  gas.ctx.setupSystem();
+  const v = vehRows(gas);
+  assert.deepEqual(v.map((r) => [r.asset_no, r.serial_no, r.kategori, r.lokasi_asal, r.pic_nama, r.pic_email, r.deleted]), [
+    ['K1', 'VES 9833', 'Kereta', 'HQ', 'Hairyizad', '', 'FALSE'],
+    ['K2', 'PRA 8141', 'Motosikal', 'SELARONG', 'Siti', 'siti@gmail.com', 'FALSE'],
+    ['K3', 'RAD 2188', 'Kereta', 'HQ', '', '', 'TRUE'],
+  ]);
+  assert.deepEqual([v[0].roadtax_expiry, v[0].roadtax_file_id, v[0].audit_status], ['2027-03-01', '1RtDocAbCdEfGhIjKlMnOpQrSt', 'Baik']);
+  assert.deepEqual(rowsOf(gas, 'Assets').map((r) => r.asset_no), [e1.asset_no], 'Assets: peralatan sahaja');
+  for (const k of LEG) assert.equal(sh.header().indexOf(k), -1, 'lajur lama dibuang: ' + k);
+  assert.equal(assetRow(gas, e1.asset_no).serial_no, 'VES9833', 'data peralatan tidak beralih lajur');
+  assert.equal(rowsOf(gas, 'Audits').length, 0);
+  assert.deepEqual(rowsOf(gas, 'AuditKenderaan').map((a) => [a.audit_id, a.kenderaan_no, a.photo_file_id]), [['AUD-00009', 'K1', 'p1']]);
+  assert.ok(rowsOf(gas, 'AuditLog').some((l) => l.tindakan === 'PINDAH_KENDERAAN' && /1 PIC diisi dari lokasi/.test(l.butiran)));
+
+  const after = ok(await call(gas, U.admin, 'listAssets', {}));
+  assert.equal(after.ciri.kenderaan, true);
+  assert.deepEqual(after.aset.map((a) => a.asset_no), [e1.asset_no, 'K1', 'K2']);
+  assert.equal(after.aset[0].kenderaan_no, 'K1', 'peralatan di lokasi "VES 9833" dalam kenderaan K1');
+  const d = ok(await call(gas, U.admin, 'getAsset', { asset_no: 'K1' }));
+  assert.equal(d.audit.length, 1);
+  assert.equal(d.kandungan.dijangka.length, 1);
+  assert.equal((await addVeh(gas, { serial_no: 'NEW 1' })).asset_no, 'K4', 'nombor dilupus tidak diguna semula');
+
+  const snap = JSON.stringify([rowsOf(gas, 'Kenderaan'), rowsOf(gas, 'Assets'), sh.header()]);
+  gas.ctx.setupSystem();
+  assert.equal(JSON.stringify([rowsOf(gas, 'Kenderaan'), rowsOf(gas, 'Assets'), sh.header()]), snap, 'ulang: tiada perubahan');
 });

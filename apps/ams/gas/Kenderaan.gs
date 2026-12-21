@@ -2,8 +2,10 @@
  * Kenderaan.gs - kenderaan dalam AMS (21/12/2026; dipindah dari Compliance Track).
  *
  * Keputusan pemilik:
- * - Kenderaan = aset (jenis_aset = Kenderaan) dalam tab Assets. No. plat disimpan dalam serial_no. No aset K1, K2, ...
- *   (asing dari nombor peralatan supaya tak bertembung dengan nombor sistem AMS lama).
+ * - Kenderaan dalam tab sendiri `Kenderaan` (21/12/2026; asalnya baris jenis_aset = Kenderaan dalam Assets). No K1, K2, ...
+ *   (asing dari nombor peralatan supaya tak bertembung dengan nombor sistem AMS lama). Audit kenderaan dalam `AuditKenderaan`.
+ * - Dalam kod, baris kenderaan ditukar ke bentuk baris aset (asset_no, serial_no = no. plat, kategori = jenis, lokasi_asal)
+ *   supaya API ke web kekal sama. Penukaran hanya di readVehicles_ / vehicleFields_.
  * - Kenderaan TIDAK dipinjam / ditempah / dikalibrasi melalui AMS.
  * - Roadtax diurus HR (role `roadtax`: tarikh + dokumen sahaja) dan Strategic Planning (admin).
  * - Setiap kenderaan ada PIC (nama + emel ditaip; AMS tiada senarai staf).
@@ -15,6 +17,50 @@
 
 var PLATE_RE = /^[A-Z0-9 -]{2,15}$/;
 var PLATE_HEADERS = ['plate_no', 'plate no.', 'plate no', 'no. plat', 'no plat', 'plat', 'no. pendaftaran', 'no pendaftaran'];
+
+// ---------------------------------------------------------------- simpanan (tab Kenderaan)
+
+var VEHICLE_TAB = 'Kenderaan';
+var VEHICLE_AUDIT_TAB = 'AuditKenderaan';
+// lajur tab Kenderaan <-> nama dalaman (bentuk baris aset)
+var V_IN = { kenderaan_no: 'asset_no', no_plat: 'serial_no', jenis: 'kategori', lokasi: 'lokasi_asal' };
+var V_OUT = { asset_no: 'kenderaan_no', serial_no: 'no_plat', kategori: 'jenis', lokasi_asal: 'lokasi' };
+
+function vehicleRow_(r) {
+  var o = {};
+  Object.keys(r).forEach(function (k) { o[V_IN[k] || k] = r[k]; });
+  o.lokasi_semasa = o.lokasi_asal;   // kenderaan tiada pinjaman: satu lokasi
+  o.jenis_aset = 'Kenderaan';
+  return o;
+}
+
+/** { sh, header, rows } (rows dalam bentuk dalaman, termasuk yang dilupus). Tab belum wujud: rows kosong. */
+function readVehicles_(ss) {
+  var sh = ss.getSheetByName(VEHICLE_TAB);
+  if (!sh) return { sh: null, header: [], rows: [] };
+  var t = readTable_(sh);
+  return { sh: sh, header: t.header, rows: t.rows.map(vehicleRow_) };
+}
+
+/** Medan dalaman -> lajur tab Kenderaan (medan yang tiada lajur diabaikan). */
+function vehicleFields_(header, fields) {
+  var out = {};
+  Object.keys(fields).forEach(function (k) { var h = V_OUT[k] || k; if (header.indexOf(h) >= 0) out[h] = fields[k]; });
+  return out;
+}
+
+function writeVehicle_(vt, row, fields) { updateRowObj_(vt.sh, vt.header, row, vehicleFields_(vt.header, fields)); }
+function liveVehicles_(vt) { return vt.rows.filter(function (r) { return !isDeleted_(r) && String(r.asset_no) !== ''; }); }
+/** Kenderaan aktif ikut no (K1); null jika bukan kenderaan. */
+function findVehicle_(ss, no) { return findAsset_(readVehicles_(ss), no); }
+/** { no K: no. plat } kenderaan aktif (sekat pinjam / tempah). */
+function vehicleMap_(ss) {
+  var m = {};
+  liveVehicles_(readVehicles_(ss)).forEach(function (r) { m[String(r.asset_no)] = textVal_(r.serial_no); });
+  return m;
+}
+/** Peralatan aktif dalam Assets (baris kenderaan lama sebelum dipindah diabaikan). */
+function liveEquipment_(rows) { return rows.filter(function (r) { return !isDeleted_(r) && String(r.asset_no) !== '' && !isVehicle_(r); }); }
 
 // ---------------------------------------------------------------- bantuan
 
@@ -114,16 +160,15 @@ function nextVehicleNo_(t) {
   return 'K' + (max + 1);
 }
 
-/** Ciri yang sudah aktif (lajur & tab wujud selepas setupSystem). Frontend sorok ciri yang belum aktif. */
+/** Ciri yang sudah aktif (lajur & tab wujud selepas setupSystem). Frontend sorok ciri yang belum aktif. header = Assets. */
 function ciri_(ss, header) {
   var has = function (k) { return header.indexOf(k) >= 0; };
-  var kenderaan = ['jenis_aset', 'pic_nama', 'pic_email', 'roadtax_expiry', 'roadtax_file_id', 'nama_lokasi'].every(has) &&
-    !!ss.getSheetByName('RoadtaxLog') && !!ss.getSheetByName('AuditKandungan');
+  var kenderaan = [VEHICLE_TAB, VEHICLE_AUDIT_TAB, 'RoadtaxLog', 'AuditKandungan'].every(function (n) { return !!ss.getSheetByName(n); });
   return { kenderaan: kenderaan, rak: has('rak') && has('level'), audit_kenderaan: kenderaan };
 }
 
-function needKenderaan_(ss, header) {
-  if (!ciri_(ss, header).kenderaan) throw httpError_(409, 'Ciri kenderaan belum diaktifkan. Admin sistem perlu jalankan setupSystem() dalam Apps Script AMS.');
+function needKenderaan_(ss) {
+  if (!ciri_(ss, []).kenderaan) throw httpError_(409, 'Ciri kenderaan belum diaktifkan. Admin sistem perlu jalankan setupSystem() dalam Apps Script AMS.');
 }
 
 function vehicleLabel_(v) {
@@ -195,10 +240,10 @@ function itemPublic_(r) {
   };
 }
 
-/** Butiran kenderaan: sejarah roadtax (admin/roadtax), kandungan + sejarah audit (admin/auditor/PIC). */
-function vehicleDetail_(ss, user, r, t, c) {
-  var live = t.rows.filter(function (x) { return !isDeleted_(x) && String(x.asset_no) !== ''; });
-  c.kandungan = contentsCount_(live, vehicleIndex_(live));
+/** Butiran kenderaan: sejarah roadtax (admin/roadtax), kandungan + sejarah audit (admin/auditor/PIC). eq = peralatan aktif. */
+function vehicleDetail_(ss, user, r, eq, vrows, c) {
+  var live = eq;
+  c.kandungan = contentsCount_(live, vehicleIndex_(vrows));
   var out = assetPublic_(r, user, c);
   var no = String(r.asset_no);
   out.kalibrasi = [];
@@ -218,7 +263,7 @@ function vehicleDetail_(ss, user, r, t, c) {
   if (canAudit_(user) || isPic_(r, user)) {
     var k = vehicleContents_(live, r);
     out.kandungan = { dijangka: k.dijangka.map(itemPublic_), di_luar: k.di_luar.map(itemPublic_) };
-    out.audit = vehicleAudits_(ss, no, t.rows);
+    out.audit = vehicleAudits_(ss, no, live);
   }
   return out;
 }
@@ -235,8 +280,9 @@ function vehicleAudits_(ss, no, allRows) {
       (kand[String(k.audit_id)] = kand[String(k.audit_id)] || []).push(k);
     });
   }
-  return readTable_(sheet_(ss, 'Audits')).rows
-    .filter(function (a) { return !isDeleted_(a) && String(a.asset_no) === no; })
+  var ash = ss.getSheetByName(VEHICLE_AUDIT_TAB);
+  return (ash ? readTable_(ash).rows : [])
+    .filter(function (a) { return !isDeleted_(a) && String(a.kenderaan_no) === no; })
     .map(function (a) {
       var list = kand[String(a.audit_id)] || [];
       var bil = { Ada: 0, Tiada: 0, Rosak: 0 };
@@ -318,18 +364,16 @@ function saveVehicle_(ss, user, p) {
   var dok = editNo ? null : optUpload_(p.dokumen_roadtax, 'Dokumen roadtax');
   var gambar = optUpload_(p.gambar, 'Gambar');
   if (gambar && gambar.mime.indexOf('image/') !== 0) throw httpError_(400, 'Gambar kenderaan mesti gambar (JPG, PNG, HEIC, WEBP)');
-  var sh = sheet_(ss, 'Assets');
+  needKenderaan_(ss);
   var newPhoto = '', newDoc = '', oldPhoto = '', saved, cur;
   var lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
-    var t = readTable_(sh);
-    needKenderaan_(ss, t.header);
+    var t = readVehicles_(ss);
     cur = editNo ? mustAsset_(t, editNo) : null;
-    if (cur && !isVehicle_(cur)) throw httpError_(400, 'Jenis aset tak boleh ditukar');
     var pk = compactLoc_(plat);
     var dup = t.rows.filter(function (r) { return !isDeleted_(r) && compactLoc_(textVal_(r.serial_no)) === pk && (!cur || r._row !== cur._row); })[0];
-    if (dup) throw httpError_(409, 'No. plat ' + plat + ' sudah didaftar (aset ' + dup.asset_no + ')');
+    if (dup) throw httpError_(409, 'No. plat ' + plat + ' sudah didaftar (' + dup.asset_no + ')');
     checkAliasClash_(t.rows, cur, plat, aliases === null ? aliasList_(cur || {}) : aliases);
     var no = cur ? String(cur.asset_no) : nextVehicleNo_(t);
     if (gambar) newPhoto = storeFile_(gambar, 'AST-' + no, 'gambar');
@@ -339,17 +383,16 @@ function saveVehicle_(ss, user, p) {
     if (aliases !== null) fields.nama_lokasi = aliases.join(' | ');
     if (newPhoto) { fields.photo_file_id = newPhoto; oldPhoto = cur ? String(cur.photo_file_id || '') : ''; }
     if (cur) {
-      updateRowObj_(sh, t.header, cur._row, fields);
+      writeVehicle_(t, cur._row, fields);
       saved = Object.assign({}, cur, fields);
     } else {
       saved = Object.assign({
-        asset_no: no, jenis_aset: 'Kenderaan', pemegang_email: '', pemegang_nama: '', status_pinjaman: 'Tersedia',
-        calib_date: '', calib_expiry: '', calib_by: '', cert_file_id: '', photo_file_id: '',
+        asset_no: no, jenis_aset: 'Kenderaan', photo_file_id: '',
         last_audit_date: '', audit_status: '', audit_remark: '', audit_photo_file_id: '',
-        rak: '', level: '', roadtax_expiry: roadtax, roadtax_file_id: newDoc, nama_lokasi: '', no_lama: '',
+        roadtax_expiry: roadtax, roadtax_file_id: newDoc, nama_lokasi: '',
         created_at: now, created_by: user.email, deleted: 'FALSE', deleted_reason: ''
       }, fields);
-      appendObj_(sh, t.header, saved);
+      appendObj_(t.sh, t.header, vehicleFields_(t.header, saved));
       if (roadtax || newDoc) logRoadtax_(ss, no, roadtax, newDoc, 'Didaftar bersama kenderaan', user, now);
     }
   } catch (e) {
@@ -385,23 +428,19 @@ function updateRoadtax_(ss, user, p) {
   var tarikh = cleanDate_(p.tarikh_tamat, 'Tarikh tamat roadtax', true);
   var catatan = cleanNote_(p.catatan, 'Catatan', false);
   var dok = optUpload_(p.dokumen, 'Dokumen roadtax');
-  var sh = sheet_(ss, 'Assets');
-  var t0 = readTable_(sh);
-  needKenderaan_(ss, t0.header);
-  var v0 = mustAsset_(t0, p.asset_no);
-  if (!isVehicle_(v0)) throw httpError_(400, 'Roadtax untuk kenderaan sahaja');
+  needKenderaan_(ss);
+  var v0 = mustVehicleNo_(ss, readVehicles_(ss), p.asset_no);
   var fileId = dok ? storeFile_(dok, 'AST-' + String(v0.asset_no), 'roadtax') : '';
   var saved;
   var lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
-    var t = readTable_(sh);
+    var t = readVehicles_(ss);
     var v = mustAsset_(t, p.asset_no);
-    if (!isVehicle_(v)) throw httpError_(400, 'Roadtax untuk kenderaan sahaja');
     var now = nowIso_();
     var fields = { roadtax_expiry: tarikh, updated_at: now, updated_by: user.email };
     if (fileId) fields.roadtax_file_id = fileId;
-    updateRowObj_(sh, t.header, v._row, fields);
+    writeVehicle_(t, v._row, fields);
     logRoadtax_(ss, String(v.asset_no), tarikh, fileId, catatan, user, now);
     saved = Object.assign({}, v, fields);
   } catch (e) {
@@ -416,6 +455,14 @@ function updateRoadtax_(ss, user, p) {
 
 // ---------------------------------------------------------------- audit kenderaan (admin, auditor, PIC)
 
+/** Kenderaan ikut no; peralatan -> 400, tiada -> 404. */
+function mustVehicleNo_(ss, vt, no) {
+  var v = findAsset_(vt, no);
+  if (v) return v;
+  if (findAsset_(readTable_(sheet_(ss, 'Assets')), no)) throw httpError_(400, 'Aset ini bukan kenderaan');
+  throw httpError_(404, 'Kenderaan tidak dijumpai');
+}
+
 function mustVehicleAuditor_(v, user) {
   if (!isVehicle_(v)) throw httpError_(400, 'Aset ini bukan kenderaan');
   if (!canAudit_(user) && !isPic_(v, user)) {
@@ -426,11 +473,11 @@ function mustVehicleAuditor_(v, user) {
 
 /** Status setiap barang dalam audit terakhir kenderaan ini: { tarikh, status: { asset_no: Ada|Tiada|Rosak } }. */
 function lastItemStatus_(ss, no) {
-  var ash = ss.getSheetByName('Audits'), ksh = ss.getSheetByName('AuditKandungan');
+  var ash = ss.getSheetByName(VEHICLE_AUDIT_TAB), ksh = ss.getSheetByName('AuditKandungan');
   var out = { tarikh: '', status: {} };
   if (!ash || !ksh) return out;
   var last = readTable_(ash).rows
-    .filter(function (a) { return !isDeleted_(a) && String(a.asset_no) === no; })
+    .filter(function (a) { return !isDeleted_(a) && String(a.kenderaan_no) === no; })
     .sort(function (a, b) { return dateStr_(b.tarikh).localeCompare(dateStr_(a.tarikh)) || String(b.audit_id).localeCompare(String(a.audit_id)); })[0];
   if (!last) return out;
   out.tarikh = dateStr_(last.tarikh);
@@ -440,13 +487,13 @@ function lastItemStatus_(ss, no) {
 
 /** payload: { asset_no }. Senarai semak: barang dijangka dalam kenderaan + status audit lepas. */
 function vehicleChecklist_(ss, user, p) {
-  var t = readTable_(sheet_(ss, 'Assets'));
-  needKenderaan_(ss, t.header);
-  var v = mustAsset_(t, p.asset_no);
+  needKenderaan_(ss);
+  var vt = readVehicles_(ss);
+  var v = mustVehicleNo_(ss, vt, p.asset_no);
   mustVehicleAuditor_(v, user);
-  var live = t.rows.filter(function (x) { return !isDeleted_(x) && String(x.asset_no) !== ''; });
+  var live = liveEquipment_(readTable_(sheet_(ss, 'Assets')).rows);
   var c = ctx_(ss);
-  c.kandungan = contentsCount_(live, vehicleIndex_(live));
+  c.kandungan = contentsCount_(live, vehicleIndex_(liveVehicles_(vt)));
   var k = vehicleContents_(live, v);
   var lepas = lastItemStatus_(ss, String(v.asset_no));
   return {
@@ -460,7 +507,7 @@ function vehicleChecklist_(ss, user, p) {
 /**
  * payload: { asset_no, keadaan: Baik|Rosak, catatan? (WAJIB bila Rosak), gambar (WAJIB, gambar kenderaan),
  *            items: [{ asset_no, status: Ada|Tiada|Rosak, catatan? }] }  - SETIAP barang dijangka mesti ada status
- * Rekod: baris Audits (kenderaan), audit terkini + gambar dalam Assets, satu baris AuditKandungan setiap barang.
+ * Rekod: baris AuditKenderaan, audit terkini + gambar dalam tab Kenderaan, satu baris AuditKandungan setiap barang.
  * Barang Tiada / Rosak atau kenderaan Rosak -> emel admin. Status barang dalam Assets TIDAK diubah (admin semak dahulu).
  */
 function recordVehicleAudit_(ss, user, p) {
@@ -479,10 +526,8 @@ function recordVehicleAudit_(ss, user, p) {
     if (Object.prototype.hasOwnProperty.call(items, no)) throw httpError_(400, 'Barang berulang: ' + no);
     items[no] = { status: pick_(it.status, STATUS_KANDUNGAN, 'Status barang ' + no), catatan: cleanNote_(it.catatan, 'Catatan barang ' + no, false) };
   });
-  var sh = sheet_(ss, 'Assets');
-  var t0 = readTable_(sh);
-  needKenderaan_(ss, t0.header);
-  var v0 = mustAsset_(t0, p.asset_no);
+  needKenderaan_(ss);
+  var v0 = mustVehicleNo_(ss, readVehicles_(ss), p.asset_no);
   mustVehicleAuditor_(v0, user);
   var fileId = storeFile_(gambar, 'AST-' + String(v0.asset_no), 'audit');
   var saved, expected, auditId;
@@ -490,23 +535,23 @@ function recordVehicleAudit_(ss, user, p) {
   var lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
-    var t = readTable_(sh);
+    var t = readVehicles_(ss);
     var v = mustAsset_(t, p.asset_no);
     mustVehicleAuditor_(v, user);
-    expected = vehicleContents_(t.rows, v).dijangka;
+    expected = vehicleContents_(liveEquipment_(readTable_(sheet_(ss, 'Assets')).rows), v).dijangka;
     var expNos = expected.map(function (r) { return String(r.asset_no); });
     var sent = Object.keys(items);
     var berubah = expNos.some(function (n) { return !items[n]; }) || sent.some(function (n) { return expNos.indexOf(n) < 0; });
     if (berubah) throw httpError_(409, 'Senarai barang dalam kenderaan telah berubah. Muat semula dan semak semula.');
     var now = nowIso_();
     var fields = { last_audit_date: today, audit_status: keadaan, audit_remark: catatan, audit_photo_file_id: fileId, photo_file_id: fileId, updated_at: now, updated_by: user.email };
-    updateRowObj_(sh, t.header, v._row, fields);
-    var ash = sheet_(ss, 'Audits');
+    writeVehicle_(t, v._row, fields);
+    var ash = sheet_(ss, VEHICLE_AUDIT_TAB);
     var ah = ash.getRange(1, 1, 1, ash.getLastColumn()).getValues()[0].map(String);
     auditId = nextId_(ss, 'AUD', 5);
     var base = { created_at: now, created_by: user.email, updated_at: now, updated_by: user.email, deleted: 'FALSE', deleted_reason: '' };
     appendObj_(ash, ah, Object.assign({
-      audit_id: auditId, asset_no: String(v.asset_no), tarikh: today, keadaan: keadaan, lokasi_ditemui: textVal_(v.lokasi_semasa), photo_file_id: fileId,
+      audit_id: auditId, kenderaan_no: String(v.asset_no), tarikh: today, keadaan: keadaan, photo_file_id: fileId,
       catatan: catatan, auditor_email: user.email, auditor_nama: String(user.nama || '')
     }, base));
     var ksh = sheet_(ss, 'AuditKandungan');
@@ -592,19 +637,19 @@ function importKenderaan() {
   assertEnvMatchesSpreadsheet_(ss);
   var tabs = [['IMPORT_KENDERAAN', ''], ['IMPORT_KERETA', 'Kereta'], ['IMPORT_MOTOSIKAL', 'Motosikal']].filter(function (x) { return ss.getSheetByName(x[0]); });
   if (!tabs.length) throw new Error('Tab IMPORT_KENDERAAN tiada. Salin tab Vehicles dari VP-Compliance (Paste special > Values only) ke tab baharu IMPORT_KENDERAAN dahulu.');
-  var sh = sheet_(ss, 'Assets');
-  var out = [], logs = [], skipped = 0, linked = 0, warn = [];
+  if (!ciri_(ss, []).kenderaan) throw new Error('Jalankan setupSystem() dahulu: tab kenderaan belum wujud.');
+  var out = [], logs = [], skipped = 0, linked = 0, picAuto = 0, warn = [];
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
-    var t = readTable_(sh);
-    if (!ciri_(ss, t.header).kenderaan) throw new Error('Jalankan setupSystem() dahulu: lajur / tab kenderaan belum wujud.');
-    var live = t.rows.filter(function (r) { return !isDeleted_(r); });
+    var t = readVehicles_(ss);
     var havePlate = {}, taken = {}, locs = {};
-    live.forEach(function (r) {
+    liveVehicles_(t).forEach(function (r) {
       var k = compactLoc_(textVal_(r.serial_no));
       if (k) havePlate[k] = String(r.asset_no);
-      if (isVehicle_(r)) { Object.keys(vehicleKeySet_(r)).forEach(function (x) { taken[x] = true; }); return; }
+      Object.keys(vehicleKeySet_(r)).forEach(function (x) { taken[x] = true; });
+    });
+    liveEquipment_(readTable_(sheet_(ss, 'Assets')).rows).forEach(function (r) {
       [r.lokasi_asal, r.lokasi_semasa].forEach(function (v) { var s = textVal_(v).trim(); if (s && !isNA_(s)) locs[s] = true; });
     });
     var now = nowIso_(), by = currentUserEmail_(), today = todayIso_();
@@ -624,6 +669,9 @@ function importKenderaan() {
         if (!jenis) { jenis = 'Kenderaan'; warn.push(line + ' (' + plat + '): jenis kosong, ditetapkan "Kenderaan"'); }
         var lokasi = String(col_(o, ['lokasi', 'location', 'lokasi kenderaan'])).trim();
         if (!lokasi) warn.push(line + ' (' + plat + '): lokasi kosong, isi di skrin Kenderaan');
+        var picNama = String(col_(o, ['pic', 'pic_nama', 'nama pic'])).trim();
+        var pp = picNama ? null : picDariLokasi_(lokasi);
+        if (pp) { picNama = pp.pic; lokasi = pp.lokasi; picAuto++; }
         var expRaw = col_(o, ['roadtax_expiry', 'roadtax expiry', 'expired date', 'expiry date', 'tarikh tamat', 'tarikh luput', 'roadtax']);
         var exp = oldDate_(expRaw);
         if (expRaw !== '' && !exp) warn.push(line + ' (' + plat + '): tarikh roadtax "' + expRaw + '" tak difahami, dibiarkan kosong');
@@ -641,18 +689,18 @@ function importKenderaan() {
         numbering.rows.push({ asset_no: no });
         havePlate[pk] = no;
         if (aliases.length) linked++;
-        out.push({
-          asset_no: no, jenis_aset: 'Kenderaan', kategori: jenis.slice(0, LIMITS.teks), make: '', model: '', serial_no: plat,
-          lokasi_asal: lokasi.slice(0, LIMITS.teks), lokasi_semasa: lokasi.slice(0, LIMITS.teks), status_pinjaman: 'Tersedia',
+        out.push(vehicleFields_(t.header, {
+          asset_no: no, kategori: jenis.slice(0, LIMITS.teks), make: '', model: '', serial_no: plat,
+          lokasi_asal: lokasi.slice(0, LIMITS.teks), pic_nama: picNama.slice(0, LIMITS.teks), pic_email: '',
           roadtax_expiry: exp, roadtax_file_id: doc, nama_lokasi: aliases.join(' | '), catatan: catatan.slice(0, LIMITS.catatan),
           created_at: now, created_by: by, updated_at: now, updated_by: by, deleted: 'FALSE', deleted_reason: ''
-        });
+        }));
         if (exp || doc) {
           logs.push({ asset_no: no, tarikh_tamat: exp, file_id: doc, catatan: 'Diimport dari Compliance', oleh_nama: '(import)', created_at: now, created_by: by, updated_at: now, updated_by: by, deleted: 'FALSE', deleted_reason: '' });
         }
       });
     });
-    appendRowsObj_(sh, t.header, out);
+    appendRowsObj_(t.sh, t.header, out);
     if (logs.length) {
       var lsh = sheet_(ss, 'RoadtaxLog');
       var lh = lsh.getRange(1, 1, 1, lsh.getLastColumn()).getValues()[0].map(String);
@@ -663,9 +711,95 @@ function importKenderaan() {
   } finally {
     lock.releaseLock();
   }
-  var msg = 'importKenderaan: ' + out.length + ' kenderaan ditambah (' + out.map(function (x) { return x.asset_no + ' ' + x.serial_no; }).join(', ') + '), ' +
-    skipped + ' dilangkau (plat sudah wujud), ' + linked + ' dipadankan automatik ke lokasi peralatan.' + (warn.length ? ' Amaran: ' + warn.join(' | ') : '');
+  var msg = 'importKenderaan: ' + out.length + ' kenderaan ditambah (' + out.map(function (x) { return x.kenderaan_no + ' ' + x.no_plat; }).join(', ') + '), ' +
+    skipped + ' dilangkau (plat sudah wujud), ' + linked + ' dipadankan automatik ke lokasi peralatan, ' + picAuto + ' PIC diisi dari lokasi (emel PIC perlu diisi).' +
+    (warn.length ? ' Amaran: ' + warn.join(' | ') : '');
   audit_(currentUserEmail_(), 'IMPORT_KENDERAAN', String(out.length), skipped + ' dilangkau; ' + linked + ' dipadankan; ' + warn.length + ' amaran');
   Logger.log(msg);
-  return { ditambah: out.length, dilangkau: skipped, dipadankan: linked, amaran: warn };
+  return { ditambah: out.length, dilangkau: skipped, dipadankan: linked, pic_auto: picAuto, amaran: warn };
+}
+
+/**
+ * PIC dalam teks lokasi (data Compliance lama): "HQ -PIC (HAIRYIZAD)" -> { lokasi: 'HQ', pic: 'Hairyizad' }.
+ * null jika tiada corak PIC atau nama tak munasabah.
+ */
+function picDariLokasi_(raw) {
+  var s = textVal_(raw).trim();
+  var m = /^(.*?)[\s,\-\u2013]*\bPIC\b\s*[:\-\u2013]?\s*\(?\s*([^()]+?)\s*\)?\s*$/i.exec(s);
+  if (!m) return null;
+  var nama = m[2].replace(/\s+/g, ' ').trim();
+  if (nama.length < 2 || nama.length > 60 || /[0-9@]/.test(nama)) return null;
+  nama = nama.toLowerCase().replace(/(^|[\s'.\-\/])([a-z])/g, function (x, a, b) { return a + b.toUpperCase(); });
+  return { lokasi: m[1].trim() || s, pic: nama };
+}
+
+// ---------------------------------------------------------------- pindah dari Assets (dipanggil setupSystem)
+
+var LEGACY_VEHICLE_COLS = ['jenis_aset', 'pic_nama', 'pic_email', 'roadtax_expiry', 'roadtax_file_id', 'nama_lokasi'];
+
+/**
+ * 21/12/2026: kenderaan dahulu disimpan dalam Assets (jenis_aset = Kenderaan). Pindah ke tab Kenderaan (no K kekal),
+ * audit kenderaan dari Audits ke AuditKenderaan, buang baris itu dari Assets, kemudian buang lajur kenderaan dalam
+ * Assets yang kosong. PIC kosong diisi dari teks lokasi ("HQ -PIC (NAMA)"). Idempotent. Pulang teks laporan ('' = tiada).
+ */
+function pindahKenderaan_(ss) {
+  var ash = sheet_(ss, 'Assets');
+  var at = readTable_(ash);
+  var legacy = at.rows.filter(function (r) { return isVehicle_(r) && String(r.asset_no).trim() !== ''; });
+  var dropped = dropLegacyVehicleCols_(ss, legacy.length);
+  if (!legacy.length) return dropped ? 'Assets -' + dropped : '';
+  var vt = readVehicles_(ss);
+  var have = {};
+  vt.rows.forEach(function (r) { have[String(r.asset_no)] = true; });
+  var out = [], nos = {}, pic = 0;
+  legacy.forEach(function (r) {
+    var no = String(r.asset_no).trim();
+    nos[no] = true;
+    if (have[no]) return;
+    have[no] = true;
+    var o = Object.assign({}, r);
+    var pp = textVal_(o.pic_nama).trim() ? null : picDariLokasi_(o.lokasi_asal);
+    if (pp) { o.pic_nama = pp.pic; o.lokasi_asal = pp.lokasi; pic++; }
+    out.push(vehicleFields_(vt.header, o));
+  });
+  appendRowsObj_(vt.sh, vt.header, out);
+  // audit kenderaan: Audits -> AuditKenderaan
+  var aush = sheet_(ss, 'Audits');
+  var aut = readTable_(aush);
+  var ksh = sheet_(ss, VEHICLE_AUDIT_TAB);
+  var kt = readTable_(ksh);
+  var haveA = {};
+  kt.rows.forEach(function (a) { haveA[String(a.audit_id)] = true; });
+  var aRows = aut.rows.filter(function (a) { return nos[String(a.asset_no)]; });
+  appendRowsObj_(ksh, kt.header, aRows.filter(function (a) { return !haveA[String(a.audit_id)]; })
+    .map(function (a) { return Object.assign({}, a, { kenderaan_no: String(a.asset_no) }); }));
+  deleteRowsDesc_(aush, aRows.map(function (a) { return a._row; }));
+  deleteRowsDesc_(ash, legacy.map(function (r) { return r._row; }));
+  dropped = dropLegacyVehicleCols_(ss, 0);
+  var msg = 'Kenderaan: ' + out.length + ' dipindah dari Assets (' + legacy.map(function (r) { return r.asset_no; }).join(',') + '), ' +
+    aRows.length + ' audit dipindah, ' + pic + ' PIC diisi dari lokasi' + (dropped ? '; Assets -' + dropped : '');
+  audit_(currentUserEmail_(), 'PINDAH_KENDERAAN', String(out.length), msg);
+  return msg;
+}
+
+function deleteRowsDesc_(sh, rows) {
+  rows.slice().sort(function (a, b) { return b - a; }).forEach(function (n) { sh.deleteRow(n); });
+}
+
+/** Buang lajur kenderaan lama dalam Assets jika semua kosong (jenis_aset "Peralatan" dikira kosong). Pulang nama lajur. */
+function dropLegacyVehicleCols_(ss, pending) {
+  if (pending) return '';
+  var sh = sheet_(ss, 'Assets');
+  var t = readTable_(sh);
+  var gone = [];
+  LEGACY_VEHICLE_COLS.map(function (h) { return { h: h, i: t.header.indexOf(h) }; })
+    .filter(function (c) { return c.i >= 0; })
+    .sort(function (a, b) { return b.i - a.i; })
+    .forEach(function (c) {
+      var used = t.rows.some(function (r) { var v = textVal_(r[c.h]).trim(); return v !== '' && !(c.h === 'jenis_aset' && v === 'Peralatan'); });
+      if (used) return;
+      sh.deleteColumn(c.i + 1);
+      gone.push(c.h);
+    });
+  return gone.reverse().join(',');
 }
