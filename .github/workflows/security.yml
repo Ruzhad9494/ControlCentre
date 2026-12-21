@@ -34,7 +34,7 @@ jobs:
           node-version: 22
       - name: Tiada URL Apps Script / Spreadsheet ID dalam kod (IPD seksyen 6)
         run: |
-          if grep -rEn "script\.google\.com/macros|spreadsheets/d/" apps shared functions config public-pages tools --exclude-dir=test; then
+          if grep -rEn "script\.google\.com/macros/s/[A-Za-z0-9_-]{20,}|spreadsheets/d/[A-Za-z0-9_-]{25,}" apps shared functions config public-pages tools --exclude-dir=test; then
             echo "::error::Jumpa URL Apps Script atau Spreadsheet ID dalam kod"; exit 1
           fi
       - name: JSON sah

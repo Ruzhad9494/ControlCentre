@@ -1,0 +1,3 @@
+# Positif palsu yang disemak manual. Satu baris = satu fingerprint gitleaks.
+# ID palsu (fixture ujian, bukan Spreadsheet sebenar) dalam sejarah commit 355bb8f; fail semasa sudah dipendekkan.
+355bb8f9f33d5cef29f201d2fc16f00f68c2298e:tools/test/claimreport.test.mjs:google-spreadsheet-id:193
