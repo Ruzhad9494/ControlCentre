@@ -236,6 +236,15 @@ Nota pelaksanaan Fasa 2C (ikut sistem AMS lama, 20/11/2026): `Assets.status` dip
 
 Kemas kini 11/12/2026 (lanjut tarikh & tempahan): `Movements` tambah `tarikh_jangka_asal` (tarikh pulang asal, diisi sekali pada lanjutan pertama) dan `bil_lanjut`. Tab baharu `Extensions`: `ext_id`, `kumpulan`, `movement_id`, `asset_no`, `peminjam_email`, `peminjam_nama`, `tarikh_asal`, `tarikh_mohon`, `tarikh_lulus`, `sebab`, `status` (`Menunggu`, `Lulus`, `Ditolak`, `Dibatal`), `lewat_semasa_mohon`, `oleh_admin`, `amaran`, `catatan_admin`, `decided_by`, `decided_by_name`, `decided_at`, + audit. Tab baharu `Reservations`: `res_id`, `kumpulan`, `asset_no`, `pemohon_email`, `pemohon_nama`, `nama_projek`, `lokasi`, `tarikh_mula`, `tarikh_akhir`, `status` (`Aktif`, `Diambil`, `Dibatal`, `Luput`), `movement_id`, `catatan`, `dibatal_oleh`, `sebab_batal`, + audit. Settings tambah `ulang_peringatan_lewat_hari` (lalai 3). Akses: semua role ams mohon / batal lanjutan sendiri, tempah / batal tempahan sendiri; admin lulus / tolak, lanjut bagi pihak peminjam, batal tempahan orang lain (sebab wajib).
 
+Kemas kini 21/12/2026 (kenderaan, Rak/Level, sync sistem lama). Kenderaan dipindah dari Compliance ke AMS sebagai aset `jenis_aset = Kenderaan` (no. aset `K1`, `K2`..., no. plat dalam `serial_no`). Lajur baharu `Assets` (ditambah di hujung header oleh `setupSystem`): `jenis_aset` (`Peralatan` / `Kenderaan`, kosong = Peralatan), `rak`, `level` (tempat simpan tetap peralatan, teks bebas), `pic_nama`, `pic_email`, `roadtax_expiry`, `roadtax_file_id`, `nama_lokasi` (nama lokasi peralatan yang dipaut ke kenderaan, satu setiap baris, maks 10), `no_lama` (No. aset dalam sistem AMS lama, untuk sync). Padanan lokasi peralatan ke kenderaan abaikan huruf besar/kecil, ruang, kurungan dan tarikh di hujung; satu nama lokasi hanya milik satu kenderaan. Tab baharu:
+
+- `RoadtaxLog`: `log_id`, `asset_no`, `tarikh_tamat`, `file_id`, `catatan`, `oleh_nama`, + audit. Satu baris setiap kemas kini roadtax (dokumen lama kekal).
+- `AuditKandungan`: `audit_id`, `kenderaan_no`, `asset_no`, `status` (`Ada`, `Tiada`, `Rosak`), `catatan`, + audit. Satu baris setiap barang yang disemak dalam audit kenderaan. Audit kenderaan sendiri (keadaan `Baik` / `Rosak`, satu gambar wajib) disimpan dalam `Audits` seperti aset lain. Status barang dalam `Assets` tidak diubah oleh audit kenderaan.
+- `_SyncLama`: `no_lama`, `asset_no`, `data` (JSON salinan terakhir baris sistem lama), `synced_at`. Asas gabungan 3 hala untuk `syncLama`. Jangan ubah dengan tangan.
+- `SYNC_LAMA_LAPORAN`: laporan `semakSyncLama` / `syncLama`, ditulis semula setiap kali.
+
+`Settings` tambah `roadtax_notify_emails` (HR + Strategic Planning; kosong = `admin_notify_emails`). Role AMS baharu `roadtax` (HR): kenderaan + roadtax sahaja, tiada akses peralatan.
+
 ### 3.6 VP-ClaimPro (F-50 hingga F-53)
 
 #### `ClaimTypes`

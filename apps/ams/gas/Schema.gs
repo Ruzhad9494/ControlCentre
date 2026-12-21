@@ -11,6 +11,8 @@
  *   ID PASSWORD      -> TIDAK WUJUD (login Google SSO)
  * Tambahan atas BSD 3.5 (dicatat dalam BSD): lokasi_asal/lokasi_semasa, pemegang_*, status_pinjaman, audit terkini
  * dalam Assets; Movements.kumpulan, keadaan_akhir, lokasi_akhir; tab Settings.
+ * 21/12/2026: kenderaan dipindah dari Compliance ke AMS (jenis_aset = Kenderaan, no. plat dalam serial_no), Rak/Level,
+ * PIC kenderaan, roadtax, nama lokasi kenderaan, audit kandungan kenderaan, sync dari sistem AMS lama.
  */
 
 var AUDIT_FIELDS = ['created_at', 'created_by', 'updated_at', 'updated_by', 'deleted', 'deleted_reason'];
@@ -46,13 +48,29 @@ var RESERVATION_HEADERS = [
   'tarikh_mula', 'tarikh_akhir', 'status', 'movement_id', 'catatan', 'dibatal_oleh', 'sebab_batal'
 ];
 
+// 21/12/2026: lajur baharu DITAMBAH SELEPAS AUDIT_FIELDS. setupSystem tambah lajur yang tiada di HUJUNG baris header,
+// jadi Sheet sedia ada dan Sheet baharu dapat susunan yang sama.
+//   jenis_aset      '' / Peralatan = peralatan biasa; Kenderaan = kenderaan (serial_no = no. plat, tiada pinjaman/kalibrasi)
+//   rak, level      tempat simpan tetap peralatan (teks bebas, pilihan)
+//   pic_nama/email  PIC kenderaan (taip nama + emel; AMS tiada senarai staf)
+//   roadtax_*       tarikh tamat roadtax + dokumen terkini (sejarah dalam RoadtaxLog)
+//   nama_lokasi     nama lokasi yang dipadankan ke kenderaan ini, pisah " | " (contoh "HILUX VBA1234 | KERETA HQ")
+//   no_lama         "No" dalam sistem AMS lama (untuk sync); kosong = aset dicipta dalam sistem baharu / import pertama
+var ASSET_EXTRA = ['jenis_aset', 'rak', 'level', 'pic_nama', 'pic_email', 'roadtax_expiry', 'roadtax_file_id', 'nama_lokasi', 'no_lama'];
+
 var SCHEMA = {
-  Assets: ASSET_HEADERS.concat(AUDIT_FIELDS),
+  Assets: ASSET_HEADERS.concat(AUDIT_FIELDS, ASSET_EXTRA),
   CalibrationLog: ['log_id', 'asset_no', 'tarikh_kalibrasi', 'tarikh_luput', 'calib_by', 'cert_file_id', 'catatan'].concat(AUDIT_FIELDS),
   Audits: ['audit_id', 'asset_no', 'tarikh', 'keadaan', 'lokasi_ditemui', 'photo_file_id', 'catatan', 'auditor_email', 'auditor_nama'].concat(AUDIT_FIELDS),
   Movements: MOVEMENT_HEADERS.concat(AUDIT_FIELDS),
   Extensions: EXTENSION_HEADERS.concat(AUDIT_FIELDS),
   Reservations: RESERVATION_HEADERS.concat(AUDIT_FIELDS),
+  // 21/12/2026: sejarah roadtax (setiap kemas kini satu baris; dokumen lama kekal)
+  RoadtaxLog: ['log_id', 'asset_no', 'tarikh_tamat', 'file_id', 'catatan', 'oleh_nama'].concat(AUDIT_FIELDS),
+  // 21/12/2026: semakan kandungan setiap audit kenderaan (satu baris setiap barang; audit_id = baris Audits kenderaan)
+  AuditKandungan: ['audit_id', 'kenderaan_no', 'asset_no', 'status', 'catatan'].concat(AUDIT_FIELDS),
+  // 21/12/2026: salinan terakhir setiap baris sistem lama yang disync (asas perbandingan 3 hala). Jangan edit.
+  _SyncLama: ['no_lama', 'asset_no', 'data', 'synced_at'],
   Settings: ['key', 'value', 'nota'],
   AuditLog: ['ts', 'email', 'tindakan', 'sasaran', 'butiran'],
   _Counters: ['key', 'value']
@@ -67,19 +85,25 @@ var KEADAAN_AKHIR = ['Baik', 'Rosak', 'Hilang komponen'];                 // app
 var MOVEMENT_STATUS = ['Dipinjam', 'Menunggu pengesahan', 'Selesai'];
 var EXT_STATUS = ['Menunggu', 'Lulus', 'Ditolak', 'Dibatal'];
 var RES_STATUS = ['Aktif', 'Diambil', 'Dibatal', 'Luput'];
+var JENIS_ASET = ['Peralatan', 'Kenderaan'];
+var KEADAAN_KENDERAAN = ['Baik', 'Rosak'];
+var STATUS_KANDUNGAN = ['Ada', 'Tiada', 'Rosak'];
 
 var SETTINGS_SEED = [
   ['portal_url', '', 'Alamat portal untuk pautan dalam emel, contoh https://portal.voltake.com'],
   ['admin_notify_emails', '', 'Emel admin aset (pisah dengan koma): pemulangan menunggu pengesahan + laporan Isnin'],
   ['amaran_kalibrasi_hari', '30', 'Kalibrasi tamat dalam N hari dikira "hampir luput" (sistem lama: Lagi Sebulan = 30)'],
   ['sekat_pinjam_luput', 'TRUE', 'TRUE = aset yang kalibrasinya dah luput tak boleh dipinjam (PRD F-41)'],
-  ['ulang_peringatan_lewat_hari', '3', 'Pinjaman lewat: emel peringatan kepada peminjam DAN admin pada hari pertama lewat, kemudian setiap N hari']
+  ['ulang_peringatan_lewat_hari', '3', 'Pinjaman lewat: emel peringatan kepada peminjam DAN admin pada hari pertama lewat, kemudian setiap N hari'],
+  ['roadtax_notify_emails', '', 'Emel HR + Strategic Planning (pisah dengan koma): laporan roadtax kenderaan setiap Isnin. Kosong = guna admin_notify_emails']
 ];
 
 var VALIDATIONS = [
   ['Assets', 'status_pinjaman', STATUS_PINJAMAN],
   ['Assets', 'audit_status', [''].concat(AUDIT_KEADAAN)],
   ['Assets', 'deleted', ['TRUE', 'FALSE']],
+  ['Assets', 'jenis_aset', [''].concat(JENIS_ASET)],
+  ['AuditKandungan', 'status', STATUS_KANDUNGAN],
   ['Audits', 'keadaan', AUDIT_KEADAAN],
   ['Movements', 'status', MOVEMENT_STATUS],
   ['Extensions', 'status', EXT_STATUS],

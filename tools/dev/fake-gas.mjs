@@ -46,6 +46,8 @@ addStaff(gas, { staff_id: 'VE0600', email: 'aset.ujian@voltake.com', nama: 'Admi
 addAccess(gas, 'aset.ujian@voltake.com', 'ams', 'admin');
 addAccess(gas, 'pss.ujian@gmail.com', 'ams', 'auditor');
 addAccess(gas, 'tech.ujian@gmail.com', 'ams', 'staff');
+// AMS kenderaan (21/12/2026): HR urus roadtax sahaja
+addAccess(gas, 'hr.ujian@voltake.com', 'ams', 'roadtax');
 
 // Compliance (Fasa 2D): HR = hr_admin (di atas), PSS = pss + staff_self, staf lain = staff_self
 addAccess(gas, 'pss.ujian@gmail.com', 'compliance', 'pss,staff_self');

@@ -1,6 +1,8 @@
 /**
  * Setup.gs - setupSystem() untuk VP-AMS (BSD 6) + import data sistem lama (BSD 7).
  * Jalankan dari editor Apps Script. Semua fungsi idempotent.
+ * 21/12/2026: import kenderaan dari Compliance = importKenderaan (Kenderaan.gs); sync peralatan dari database AMS lama
+ * yang masih digunakan = semakSyncLama / syncLama (SyncLama.gs).
  */
 
 function setupSystem() {
@@ -29,7 +31,7 @@ function setupSystem() {
   var folders = ensureFolders_();
   ensureTriggers_();
   Logger.log('setupSystem selesai: ' + ss.getName() + ' | ' + report.join(' | ') + ' | folder: ' + folders.join(', '));
-  Logger.log('Seterusnya: isi tab Settings (portal_url, admin_notify_emails), kemudian import data lama (importMasterlist).');
+  Logger.log('Seterusnya: isi tab Settings (portal_url, admin_notify_emails, roadtax_notify_emails), kemudian importKenderaan dan semakSyncLama / syncLama.');
   return report;
 }
 
@@ -49,12 +51,16 @@ function ensureSettings_(ss) {
 /** No. aset, no. siri, ID fail dan tarikh disimpan sebagai teks (elak "1E+05" dan tukar tarikh automatik). */
 function formatTextColumns_(ss) {
   var cols = {
-    Assets: ['asset_no', 'serial_no', 'calib_date', 'calib_expiry', 'last_audit_date', 'cert_file_id', 'photo_file_id', 'audit_photo_file_id'],
+    Assets: ['asset_no', 'serial_no', 'calib_date', 'calib_expiry', 'last_audit_date', 'cert_file_id', 'photo_file_id', 'audit_photo_file_id',
+      'rak', 'level', 'pic_email', 'roadtax_expiry', 'roadtax_file_id', 'nama_lokasi', 'no_lama'],
     CalibrationLog: ['log_id', 'asset_no', 'tarikh_kalibrasi', 'tarikh_luput', 'cert_file_id'],
     Audits: ['audit_id', 'asset_no', 'tarikh', 'photo_file_id'],
     Movements: ['movement_id', 'kumpulan', 'asset_no', 'tarikh_pulang', 'return_photo_file_id', 'tarikh_mula', 'tarikh_jangka_pulang', 'tarikh_jangka_asal'],
     Extensions: ['ext_id', 'kumpulan', 'movement_id', 'asset_no', 'tarikh_asal', 'tarikh_mohon', 'tarikh_lulus'],
-    Reservations: ['res_id', 'kumpulan', 'asset_no', 'tarikh_mula', 'tarikh_akhir', 'movement_id']
+    Reservations: ['res_id', 'kumpulan', 'asset_no', 'tarikh_mula', 'tarikh_akhir', 'movement_id'],
+    RoadtaxLog: ['log_id', 'asset_no', 'tarikh_tamat', 'file_id'],
+    AuditKandungan: ['audit_id', 'kenderaan_no', 'asset_no'],
+    _SyncLama: ['no_lama', 'asset_no', 'data']
   };
   Object.keys(cols).forEach(function (tab) {
     var sh = ss.getSheetByName(tab);
@@ -78,7 +84,7 @@ function applyValidation_(ss) {
   });
 }
 
-/** Folder BSD 5: VP-Files/AMS/Photos, Certs, Audits, Returns. */
+/** Folder BSD 5: VP-Files/AMS/Photos, Certs, Audits, Returns, Roadtax (21/12/2026). */
 function ensureFolders_() {
   var root = DriveApp.getFolderById(prop_('ROOT_FOLDER_ID'));
   var base = childFolder_(root, 'AMS');

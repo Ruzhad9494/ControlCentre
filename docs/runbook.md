@@ -172,6 +172,8 @@ Bonus domain sendiri: cache Cloudflare (akses staf, sesi) **hanya berfungsi di d
 | Setiap 1hb (automatik) | Laporan staf aktif tak login > 60 hari ke HR. HR sahkan masih bekerja atau tukar ke Tamat |
 | Setiap 3 bulan | `semakPerkongsian`, `laporanSaizData`, semak senarai superadmin & role `admin` modul |
 | Setiap 12 bulan | Rotate secret (seksyen 7). Semak notis privasi masih tepat |
+| Setiap Isnin (automatik) | AMS: laporan roadtax (tamat / 30 / 60 / 90 hari / tiada tarikh) ke `roadtax_notify_emails`, emel kepada PIC yang roadtax ≤ 30 hari, senarai kenderaan belum diaudit bulan ini. HR kemas kini roadtax di portal > AMS > Kenderaan |
+| Harian 6 pagi (automatik, jika `pasangSyncHarian`) | AMS: sync peralatan dari database AMS lama. Emel kepada admin aset hanya bila ada `KONFLIK` / `SEMAK`, dibatalkan atau gagal: semak tab `SYNC_LAMA_LAPORAN` (`docs/setup-ams-kenderaan.md` Langkah 6). Hentikan dengan `hentikanSyncHarian` bila sistem lama tidak diguna lagi |
 | Harian 2 pagi (automatik) | ClaimPro pindah tuntutan Dibayar > 12 bulan ke tab `Archive_<tahun>` (BSD 8), maksimum 300 sekali jalan; baki diteruskan malam berikutnya. Tiada tindakan, cuma tahu di mana rekod lama berada |
 
 ## 13. Masalah biasa
@@ -186,3 +188,7 @@ Bonus domain sendiri: cache Cloudflare (akses staf, sesi) **hanya berfungsi di d
 | Favicon / logo lama dalam app terpasang | Cache PWA | Padam app, install semula |
 | GWR PDF kosong / susun atur lari | Penukar PDF Google | `VP-gwr` > `ujiPdf` > Run, buka PDF dalam Drive; hantar screenshot kepada dev |
 | Backup emel "tidak dijumpai" | Nama Sheet berubah | Namakan semula tepat `VP-<Modul>` |
+| AMS: "Ciri kenderaan aktif selepas Apps Script AMS dikemas kini" | Kod AMS lama, atau `setupSystem` belum dijalankan selepas paste | `docs/setup-ams-kenderaan.md` Langkah 2 |
+| AMS sync: `DIBATAL` dalam `SYNC_LAMA_LAPORAN` | Tab / lajur sumber salah (lebih 50% aset akan berubah) | Semak `AMS_LAMA_TAB` dan header. Jika perubahan memang betul: `syncLamaPaksa` |
+| AMS: barang dalam kenderaan tak muncul | Nama lokasi peralatan tak dipaut ke kenderaan | Kenderaan > Kemaskini > Nama lokasi peralatan: pilih nama lokasi itu |
+| AMS: "Senarai barang dalam kenderaan telah berubah" semasa simpan audit | Barang dipinjam / dipulang semasa audit dibuat | Tekan Muat semula senarai, tanda semula, simpan |

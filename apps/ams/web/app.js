@@ -9,6 +9,10 @@
 //   - Sijil PDF dipapar terus (pdf.js) dengan Muat turun; data disimpan sementara supaya tukar tab segera
 // Kemas kini 11/12/2026: mohon lanjut tarikh pulang (admin lulus / tolak, sebahagian aset, sejarah), admin lanjut bagi
 //   pihak peminjam, tempahan aset (tab Tempah) dengan semakan bertindih, tab admin "Lanjut & tempahan".
+// Kemas kini 21/12/2026: kenderaan dipindah dari Compliance (tab Kenderaan: senarai, butiran, daftar, roadtax untuk HR,
+//   audit kenderaan dengan semakan barang Ada / Tiada / Rosak), Rak / Level peralatan, peralatan dipadankan ke kenderaan.
+//   Ciri baharu ikut `ciri` dari listAssets: Apps Script lama / Sheet belum setupSystem -> paparan lama kekal.
+//   Menu: bila tab Kenderaan aktif, Kalibrasi dipindah ke butang dalam Aset (menu modul maksimum 5 item).
 import '/shared/lib/host.js';   // alamat pages.dev -> portal.voltake.com (mesti pertama)
 import { bootModule } from '/shared/lib/page.js';
 import { api } from '/shared/lib/api.js';
@@ -33,6 +37,12 @@ const has = (r) => ctx.roles.includes(r) || (r === 'admin' && ctx.superadmin);
 const isAdmin = () => has('admin');
 const canAudit = () => isAdmin() || has('auditor');
 const myName = () => ctx.me?.staff?.nama || '';
+const canRoadtax = () => isAdmin() || has('roadtax');
+/** Role roadtax sahaja (HR): kenderaan sahaja, tiada peralatan. Sama dengan vehiclesOnly_ di Apps Script. */
+const vehiclesOnly = () => has('roadtax') && !canAudit() && !has('staff');
+const isVeh = (a) => Boolean(a) && a.jenis_aset === 'Kenderaan';
+let CIRI = {};   // { kenderaan, rak, audit_kenderaan } dari listAssets; kosong = Apps Script AMS lama
+let KALIB_DALAM_ASET = false; // true bila tab Kenderaan ada (menu maks 5): Kalibrasi dibuka dari header Aset
 
 // Palet status (rujukan carta, disahkan): baik / amaran / serius / kritikal + neutral. Warna tak pernah berdiri
 // sendiri: setiap segmen ada label, bilangan dan peratus dalam legenda.
@@ -48,10 +58,19 @@ let assetCache = null;     // { at, data, p }
 const movCache = new Map(); // skop -> { at, data }
 const photos = new Map();   // asset_no|dikemas_kini -> Promise<url|null>
 
+/** Asingkan peralatan & kenderaan sekali sahaja. Skrin peralatan guna d.peralatan, skrin kenderaan d.kenderaan. */
+function prepAssets(data) {
+  CIRI = data.ciri || {};
+  data.peralatan = data.aset.filter((a) => !isVeh(a));
+  data.kenderaan = data.aset.filter(isVeh);
+  data.vByNo = new Map(data.kenderaan.map((k) => [k.asset_no, k]));
+  return data;
+}
+
 async function loadAssets(force = false) {
   if (!force && assetCache?.data && Date.now() - assetCache.at < TTL) return assetCache.data;
   if (!force && assetCache?.p) return assetCache.p;
-  const p = call('listAssets');
+  const p = call('listAssets').then(prepAssets);
   assetCache = { at: 0, data: assetCache?.data, p };
   try {
     const data = await p;
@@ -105,6 +124,15 @@ const daysBetween = (a, b) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.pa
 const dmy = (iso) => (iso ? formatDate(iso) : '-');
 const assetLabel = (m) => (m.aset ? `${m.aset.make} ${m.aset.model}`.trim() : 'Aset ' + m.asset_no);
 const stamp = () => todayIso().replace(/-/g, '');
+/** "Rak B · Level 3" (kosong bila tiada). */
+const rakText = (a) => [a?.rak ? 'Rak ' + a.rak : '', a?.level ? 'Level ' + a.level : ''].filter(Boolean).join(' · ');
+const rakChip = (a) => (rakText(a) ? el('span', { class: 'am-rak' }, icon('map-pin'), rakText(a)) : null);
+/** Peralatan yang lokasinya kenderaan: pautan ke kenderaan itu. */
+function vehLink(a) {
+  if (!a.kenderaan_no) return null;
+  const plat = a.kenderaan_plat || assetCache?.data?.vByNo?.get(a.kenderaan_no)?.serial_no;
+  return el('a', { href: '#/kenderaan/' + encodeURIComponent(a.kenderaan_no) }, plat || 'Kenderaan ' + a.kenderaan_no);
+}
 
 function calBadge(a) { return badge(a.calib_status === 'Tiada Data' ? 'Tiada kalibrasi' : a.calib_status, CAL_KIND[a.calib_status]); }
 function pinjamBadge(a) { return badge(a.status_pinjaman, PINJAM_KIND[a.status_pinjaman]); }
@@ -185,7 +213,7 @@ function segmented(options, value, onChange) {
 }
 
 // ------------------------------------------------------------------ fail (sijil / gambar)
-const FILE_TITLE = { sijil: 'Sijil kalibrasi', gambar: 'Gambar aset', audit: 'Gambar audit', pulang: 'Gambar semasa pulang', sijil_log: 'Sijil kalibrasi' };
+const FILE_TITLE = { sijil: 'Sijil kalibrasi', gambar: 'Gambar aset', audit: 'Gambar audit', pulang: 'Gambar semasa pulang', sijil_log: 'Sijil kalibrasi', roadtax: 'Dokumen roadtax', roadtax_log: 'Dokumen roadtax' };
 
 async function viewFile(payload, title) {
   try {
@@ -221,6 +249,7 @@ function openAssetModal(a, { extra } = {}) {
       kv('Status kalibrasi', calBadge(a)), kv('Status pinjaman', pinjamBadge(a)),
       kv('Tarikh luput', a.calib_expiry ? `${formatDate(a.calib_expiry)}${hariText(a) ? ' (' + hariText(a) + ')' : ''}` : '-'), kv('Dikalibrasi oleh', dash(a.calib_by)),
       kv('Lokasi asal', dash(a.lokasi_asal)), kv('Lokasi semasa', dash(a.lokasi_semasa || a.lokasi)),
+      CIRI.rak ? kv('Rak / Level', dash(rakText(a))) : null, a.kenderaan_no ? kv('Dalam kenderaan', vehLink(a)) : null,
       kv('Pemegang semasa', dash(a.pemegang_nama)), kv('Audit terakhir', a.last_audit_date ? formatDate(a.last_audit_date) : '-'),
       kv('Status audit', a.audit_status ? badge(a.audit_status, AUDIT_KIND[a.audit_status]) : '-'),
       kv('Catatan', dash(a.audit_remark || a.catatan), true),
@@ -242,7 +271,9 @@ async function route() {
   clear(root).append(v);
   window.scrollTo(0, 0);
   try {
-    if (h.startsWith('#/aset/baru')) await renderAssetForm(v, null);
+    if (h.startsWith('#/kenderaan')) await routeVehicles(v, h);
+    else if (vehiclesOnly()) await renderVehicles(v, new URLSearchParams(''));   // HR: kenderaan sahaja
+    else if (h.startsWith('#/aset/baru')) await renderAssetForm(v, null);
     else if (h.startsWith('#/ubah/')) await renderAssetForm(v, decodeURIComponent(h.slice(7)));
     else if (h.startsWith('#/aset/')) await renderAssetDetail(v, decodeURIComponent(h.slice(7)));
     else if (h.startsWith('#/aset')) await renderAssets(v, new URLSearchParams(h.split('?')[1] || ''));
@@ -258,7 +289,7 @@ async function route() {
 // ------------------------------------------------------------------ papan pemuka
 async function renderDashboard(v, force = false) {
   const d = await loadAssets(force);
-  const A = d.aset;
+  const A = d.peralatan;
   const n = (f) => A.filter(f).length;
   const cal = { aktif: n((a) => a.calib_status === 'Masih Aktif'), bulan: n((a) => a.calib_status === 'Lagi Sebulan'), minggu: n((a) => a.calib_status === 'Lagi Seminggu'), luput: n((a) => a.calib_status === 'Telah Luput'), tiada: n((a) => a.calib_status === 'Tiada Data') };
   const pin = { ada: n((a) => a.status_pinjaman === 'Tersedia'), pinjam: n((a) => a.status_pinjaman === 'Dipinjam'), tunggu: n((a) => a.status_pinjaman === 'Menunggu pengesahan') };
@@ -297,6 +328,7 @@ async function renderDashboard(v, force = false) {
     el('div', { class: 'row-between' },
       el('div', null, el('h2', { style: 'margin:0' }, 'Papan pemuka'), el('p', { class: 'caption', style: 'margin:2px 0 0' }, 'Analisis kalibrasi, audit & pinjaman aset')),
       el('div', { class: 'row' }, refresh, isAdmin() ? el('a', { class: 'btn btn-sm', href: '#/aset/baru' }, icon('plus'), 'Tambah aset') : null)),
+    myVehicles(d),
     kpiRow(
       kpi('Jumlah aset', A.length, { href: '#/aset' }),
       kpi('Aktif & sah', cal.aktif, { tone: 'good', href: '#/aset?cal=Masih%20Aktif' }),
@@ -331,7 +363,8 @@ async function renderDashboard(v, force = false) {
         isAdmin() && action.length ? el('a', { class: 'btn btn-secondary btn-sm', href: '#/kalibrasi', style: 'justify-self:start' }, icon('wrench'), 'Kalibrasi semula') : null)),
     rankBars({ title: 'Aset ikut lokasi', max: 12, empty: 'Tiada aset.',
       rows: locRows.map(([loc, c]) => ({ label: loc, n: c, href: '#/aset?lokasi=' + encodeURIComponent(loc) })),
-      more: locRows.length > 12 ? el('a', { href: '#/aset' }, `Lihat semua lokasi (${locRows.length})`) : null }));
+      more: locRows.length > 12 ? el('a', { href: '#/aset' }, `Lihat semua lokasi (${locRows.length})`) : null }),
+    vehicleSummary(d));
 }
 
 // ------------------------------------------------------------------ S-40 senarai aset
@@ -342,12 +375,14 @@ function matchCal(a, f) {
 }
 
 const EXPORT_COLS = [
-  ['No.', 6], ['Kategori', 22], ['Jenama (Make)', 16], ['Model', 18], ['Siri (S/N)', 18], ['Lokasi Asal', 16], ['Lokasi Semasa', 18], ['Pemegang Semasa', 20],
+  ['No.', 6], ['Kategori', 22], ['Jenama (Make)', 16], ['Model', 18], ['Siri (S/N)', 18], ['Lokasi Asal', 16], ['Lokasi Semasa', 18], ['Rak / Level', 12], ['Pemegang Semasa', 20],
   ['Status Pinjaman', 16], ['Tarikh Luput Sijil', 14], ['Status Luput', 14], ['Dikalibrasi Oleh', 18], ['Audit Terakhir', 13], ['Status Audit', 12], ['Catatan (Remark)', 36],
 ];
+const EXPORT_NOTE_COL = 15;   // indeks lajur Catatan (lebar tetap dalam PDF)
 function exportRow(a) {
   const no = /^\d+$/.test(a.asset_no) ? Number(a.asset_no) : a.asset_no;
-  return [no, dash(a.kategori), dash(a.make), dash(a.model), dash(a.serial_no), dash(a.lokasi_asal), dash(a.lokasi_semasa || a.lokasi), dash(a.pemegang_nama),
+  return [no, dash(a.kategori), dash(a.make), dash(a.model), dash(a.serial_no), dash(a.lokasi_asal), dash(a.lokasi_semasa || a.lokasi),
+    [a.rak, a.level].filter(Boolean).join(' / ') || '-', dash(a.pemegang_nama),
     a.status_pinjaman || 'Tersedia', a.calib_expiry ? formatDate(a.calib_expiry) : '-', a.calib_status === 'Tiada Data' ? 'Tiada kalibrasi' : dash(a.calib_status), dash(a.calib_by),
     a.last_audit_date ? formatDate(a.last_audit_date) : '-', dash(a.audit_status), dash(a.audit_remark || a.catatan)];
 }
@@ -364,7 +399,7 @@ async function downloadPdf(rows, tapis) {
   table(doc, {
     startY: y, head: [EXPORT_COLS.map(([h]) => h)], body: rows.map((a) => exportRow(a).map(String)),
     headStyles: { fontSize: 7, cellPadding: 1.6 }, styles: { fontSize: 6.8, cellPadding: 1.4, overflow: 'linebreak' },
-    columnStyles: { 0: { cellWidth: 8 }, 14: { cellWidth: 36 } }, margin: { left: 8, right: 8 },
+    columnStyles: { 0: { cellWidth: 8 }, [EXPORT_NOTE_COL]: { cellWidth: 36 } }, margin: { left: 8, right: 8 },
   });
   brandFooters(doc, 'Senarai Aset');
   doc.save(`Senarai_Aset_${stamp()}.pdf`);
@@ -379,6 +414,7 @@ function assetCard(a, { onOpen } = {}) {
     el('dl', { class: 'am-mini' },
       el('div', null, el('dt', null, 'Siri (S/N)'), el('dd', null, dash(a.serial_no))),
       el('div', null, el('dt', null, 'Lokasi semasa'), el('dd', null, dash(a.lokasi_semasa || a.lokasi)))),
+    rakChip(a),
     el('div', { class: 'am-acard-foot' }, calBadge(a),
       el('span', { class: 'caption num' }, a.calib_expiry ? formatDate(a.calib_expiry) : '', a.pemegang_nama ? ` · ${a.pemegang_nama}` : '')));
   const open = () => (onOpen ? onOpen(a) : openAssetModal(a));
@@ -389,8 +425,9 @@ function assetCard(a, { onOpen } = {}) {
 
 async function renderAssets(v, params) {
   const d = await loadAssets();
-  const locs = [...new Set(d.aset.map((a) => a.lokasi || 'TIDAK DINYATAKAN'))].sort();
-  const q = inp({ type: 'search', placeholder: 'Cari jenama, model, siri, kategori, lokasi', 'aria-label': 'Cari aset' });
+  const P = d.peralatan;
+  const locs = [...new Set(P.map((a) => a.lokasi || 'TIDAK DINYATAKAN'))].sort();
+  const q = inp({ type: 'search', placeholder: CIRI.rak ? 'Cari jenama, model, siri, kategori, lokasi, rak' : 'Cari jenama, model, siri, kategori, lokasi', 'aria-label': 'Cari aset' });
   const cal = sel(CAL_FILTERS, params.get('cal') || '');
   const lok = sel([['', 'Semua lokasi'], ...locs.map((l) => [l, l])], params.get('lokasi') || '');
   const pin = sel([['', 'Semua pinjaman'], ['Tersedia', 'Tersedia'], ['Dipinjam', 'Dipinjam'], ['Menunggu pengesahan', 'Menunggu pengesahan']], params.get('pinjam') || '');
@@ -410,11 +447,11 @@ async function renderAssets(v, params) {
   };
   const filter = () => {
     const term = q.value.trim().toLowerCase();
-    shown = d.aset.filter((a) => matchCal(a, cal.value)
+    shown = P.filter((a) => matchCal(a, cal.value)
       && (!lok.value || (a.lokasi || 'TIDAK DINYATAKAN') === lok.value)
       && (!pin.value || a.status_pinjaman === pin.value)
-      && (!term || `${a.asset_no} ${a.make} ${a.model} ${a.serial_no} ${a.kategori} ${a.lokasi} ${a.lokasi_asal}`.toLowerCase().includes(term)));
-    clear(count).append(`${shown.length} daripada ${d.aset.length} aset`);
+      && (!term || `${a.asset_no} ${a.make} ${a.model} ${a.serial_no} ${a.kategori} ${a.lokasi} ${a.lokasi_asal} ${rakText(a)}`.toLowerCase().includes(term)));
+    clear(count).append(`${shown.length} daripada ${P.length} aset`);
     page = 1;
     draw();
   };
@@ -427,7 +464,8 @@ async function renderAssets(v, params) {
   xls.addEventListener('click', () => (shown.length ? downloadXlsx(shown) : none()));
   append(clear(v),
     el('div', { class: 'row-between' }, el('h2', { style: 'margin:0' }, 'Senarai aset'),
-      el('div', { class: 'row' }, pdf, xls, isAdmin() ? el('a', { class: 'btn', href: '#/aset/baru' }, icon('plus'), 'Tambah aset') : null)),
+      el('div', { class: 'row' }, pdf, xls, isAdmin() && KALIB_DALAM_ASET ? el('a', { class: 'btn btn-secondary', href: '#/kalibrasi' }, icon('wrench'), 'Kalibrasi') : null,
+        isAdmin() ? el('a', { class: 'btn', href: '#/aset/baru' }, icon('plus'), 'Tambah aset') : null)),
     el('div', { class: 'am-filters' }, q, cal, lok, pin), count, host, pagerHost);
   filter();
 }
@@ -435,6 +473,7 @@ async function renderAssets(v, params) {
 // ------------------------------------------------------------------ S-41 butiran aset
 async function renderAssetDetail(v, no) {
   const a = await call('getAsset', { asset_no: no });
+  if (isVeh(a)) { location.replace('#/kenderaan/' + encodeURIComponent(no)); return; }
   const kv = (k, val) => [el('dt', null, k), el('dd', null, val === null || val === undefined || val === '' ? '-' : val)];
   const reload = () => { invalidate(); route(); };
   const btns = [
@@ -452,7 +491,9 @@ async function renderAssetDetail(v, no) {
       el('div', { class: 'am-detail-page' },
         el('dl', { class: 'kv' },
           kv('No. aset', a.asset_no), kv('Kategori', a.kategori), kv('No. siri', a.serial_no),
-          kv('Lokasi asal', a.lokasi_asal), kv('Lokasi semasa', a.lokasi_semasa), kv('Pemegang', a.pemegang_nama),
+          kv('Lokasi asal', a.lokasi_asal), kv('Lokasi semasa', a.lokasi_semasa),
+          ...(CIRI.rak ? kv('Rak / Level', rakText(a)) : []), ...(a.kenderaan_no ? kv('Dalam kenderaan', vehLink(a)) : []),
+          kv('Pemegang', a.pemegang_nama),
           kv('Tarikh kalibrasi', a.calib_date ? formatDate(a.calib_date) : null),
           kv('Tarikh luput', a.calib_expiry ? `${formatDate(a.calib_expiry)}${hariText(a) ? ` (${hariText(a)})` : ''}` : null),
           kv('Dikalibrasi oleh', a.calib_by),
@@ -510,15 +551,17 @@ function extHistText(e) {
 const resText = (t) => `${dmy(t.tarikh_mula)} - ${dmy(t.tarikh_akhir)} (${t.saya ? 'anda' : t.nama})`;
 
 function disposeModal(a) {
-  const why = el('textarea', { class: 'input', rows: 3, maxlength: 300, placeholder: 'Contoh: Rosak teruk, tidak ekonomik dibaiki' });
+  const veh = isVeh(a);
+  const why = el('textarea', { class: 'input', rows: 3, maxlength: 300, placeholder: veh ? 'Contoh: Dijual / tamat pajakan' : 'Contoh: Rosak teruk, tidak ekonomik dibaiki' });
   const err = errBox();
   openModal({
-    title: 'Lupus aset ' + a.asset_no,
-    body: el('div', { class: 'stack' }, err, el('p', null, `${assetName(a)} · SN ${a.serial_no}`), field('Sebab (wajib)', why, { required: true, hint: 'Aset hilang dari senarai. Rekod dan fail disimpan dalam Sheet/Drive.' })),
+    title: (veh ? 'Lupus kenderaan ' : 'Lupus aset ') + (veh ? a.serial_no : a.asset_no),
+    body: el('div', { class: 'stack' }, err, el('p', null, veh ? `${a.serial_no} · ${a.kategori}${assetName(a) ? ' · ' + assetName(a) : ''}` : `${assetName(a)} · SN ${a.serial_no}`),
+      field('Sebab (wajib)', why, { required: true, hint: (veh ? 'Kenderaan' : 'Aset') + ' hilang dari senarai. Rekod dan fail disimpan dalam Sheet/Drive.' })),
     actions: [
       { label: 'Batal', class: 'btn-secondary' },
-      { label: 'Lupus aset', class: 'btn-danger', onClick: ({ close, button }) => busy(button, async () => {
-        try { await call('disposeAsset', { asset_no: a.asset_no, sebab: why.value }); close(); invalidate(); toast(`Aset ${a.asset_no} dilupus.`, 'success'); location.hash = '#/aset'; } catch (e) { showErr(err, e); }
+      { label: veh ? 'Lupus kenderaan' : 'Lupus aset', class: 'btn-danger', onClick: ({ close, button }) => busy(button, async () => {
+        try { await call('disposeAsset', { asset_no: a.asset_no, sebab: why.value }); close(); invalidate(); toast(`${veh ? a.serial_no : 'Aset ' + a.asset_no} dilupus.`, 'success'); location.hash = veh ? '#/kenderaan' : '#/aset'; } catch (e) { showErr(err, e); }
       }) },
     ],
   });
@@ -528,9 +571,13 @@ function disposeModal(a) {
 async function renderAssetForm(v, no) {
   if (!isAdmin()) { append(clear(v), el('div', { class: 'alert alert-danger' }, 'Hanya admin aset boleh tambah atau ubah aset.')); return; }
   const [a, d] = await Promise.all([no ? call('getAsset', { asset_no: no }) : null, loadAssets()]);
-  const kategori = [...new Set(d.aset.map((x) => x.kategori).filter(Boolean))].sort();
+  if (isVeh(a)) { location.replace('#/kenderaan/ubah/' + encodeURIComponent(no)); return; }
+  const uniq = (key) => [...new Set(d.peralatan.map((x) => String(x[key] || '').trim()).filter(Boolean))].sort((x, y) => x.localeCompare(y, 'ms', { numeric: true }));
+  const kategori = uniq('kategori');
   const dl = el('datalist', { id: 'kat-list' }, kategori.map((k) => el('option', { value: k })));
   const dlLoc = el('datalist', { id: 'lok-list' }, (d.lokasi_list || []).map((k) => el('option', { value: k })));
+  const dlRak = CIRI.rak ? el('datalist', { id: 'rak-list' }, uniq('rak').map((k) => el('option', { value: k }))) : null;
+  const dlLevel = CIRI.rak ? el('datalist', { id: 'level-list' }, uniq('level').map((k) => el('option', { value: k }))) : null;
   const f = {
     kategori: inp({ value: a?.kategori || '', maxlength: 100, list: 'kat-list' }),
     make: inp({ value: a?.make || '', maxlength: 100 }),
@@ -541,6 +588,8 @@ async function renderAssetForm(v, no) {
     calib_expiry: inp({ type: 'date', value: a?.calib_expiry || '' }),
     calib_by: inp({ value: a?.calib_by || '', maxlength: 100, placeholder: 'Contoh: SIRIM Berhad' }),
     catatan: el('textarea', { class: 'input', rows: 2, maxlength: 500 }),
+    rak: inp({ value: a?.rak || '', maxlength: 20, list: 'rak-list', placeholder: 'Contoh: B' }),
+    level: inp({ value: a?.level || '', maxlength: 20, list: 'level-list', placeholder: 'Contoh: 3' }),
   };
   f.catatan.value = a?.catatan || '';
   const sijil = filePicker({ label: 'Sijil kalibrasi', hint: a?.ada_sijil ? 'Sijil sedia ada disimpan. Pilih fail untuk ganti.' : 'PDF atau gambar sijil (pilihan).' });
@@ -556,6 +605,8 @@ async function renderAssetForm(v, no) {
         asset_no: a?.asset_no, kategori: f.kategori.value, make: f.make.value, model: f.model.value, serial_no: f.serial_no.value, lokasi_asal: f.lokasi_asal.value,
         lokasi_semasa: a ? f.lokasi_semasa.value : undefined, calib_expiry: f.calib_expiry.value, calib_by: f.calib_by.value, catatan: f.catatan.value,
         sijil: upload(sijil), gambar: upload(gambar),
+        // Rak / Level dihantar hanya bila lajur wujud (Apps Script lama / Sheet belum setupSystem: tidak dihantar)
+        rak: CIRI.rak ? f.rak.value : undefined, level: CIRI.rak ? f.level.value : undefined,
       });
       invalidate();
       toast(a ? `Aset ${r.asset_no} dikemas kini.` : `Aset ${r.asset_no} ditambah.`, 'success');
@@ -564,12 +615,14 @@ async function renderAssetForm(v, no) {
   }));
   append(clear(v),
     el('h2', null, a ? `Ubah aset ${a.asset_no}` : 'Tambah aset'),
-    el('form', { class: 'am-form', onsubmit: (e) => e.preventDefault(), novalidate: true }, err, dl, dlLoc,
+    el('form', { class: 'am-form', onsubmit: (e) => e.preventDefault(), novalidate: true }, err, dl, dlLoc, dlRak, dlLevel,
       el('div', { class: 'am-grid' },
         field('Kategori', f.kategori, { required: true, cls: 'full' }),
         field('Make (jenama)', f.make, { required: true }), field('Model', f.model, { required: true }),
         field('No. siri', f.serial_no, { required: true }), field('Lokasi asal', f.lokasi_asal, { required: true }),
         a ? field('Lokasi semasa', f.lokasi_semasa, { cls: 'full', hint: a.status_pinjaman !== 'Tersedia' ? 'Aset sedang dipinjam: lokasi ditukar bila pemulangan disahkan.' : '' }) : null,
+        CIRI.rak ? field('Rak', f.rak, { hint: 'Tempat simpan di lokasi asal. Pilihan.' }) : null,
+        CIRI.rak ? field('Level', f.level, { hint: 'Tingkat rak. Pilihan.' }) : null,
         field('Tarikh luput kalibrasi', f.calib_expiry, { hint: 'Kosongkan jika aset tak perlu kalibrasi.' }), field('Dikalibrasi oleh', f.calib_by)),
       field('Catatan', f.catatan),
       el('div', { class: 'field' }, el('span', { class: 'label' }, 'Sijil kalibrasi'), sijil.node),
@@ -612,6 +665,7 @@ function recalibModal(a, done) {
 async function renderRecalib(v) {
   if (!isAdmin()) { append(clear(v), el('div', { class: 'alert alert-danger' }, 'Hanya admin aset boleh rekod kalibrasi.')); return; }
   const d = await loadAssets();
+  const P = d.peralatan;
   const order = { 'Telah Luput': 1, 'Lagi Seminggu': 2, 'Lagi Sebulan': 3, 'Masih Aktif': 4, 'Tiada Data': 5 };
   const q = inp({ type: 'search', placeholder: 'Cari jenama, model, siri', 'aria-label': 'Cari aset' });
   const host = el('div', { class: 'am-list' });
@@ -619,7 +673,7 @@ async function renderRecalib(v) {
   let page = 1;
   const draw = () => {
     const term = q.value.trim().toLowerCase();
-    const rows = d.aset.filter((a) => (term ? `${a.make} ${a.model} ${a.serial_no} ${a.kategori}`.toLowerCase().includes(term) : order[a.calib_status] <= 3))
+    const rows = P.filter((a) => (term ? `${a.make} ${a.model} ${a.serial_no} ${a.kategori}`.toLowerCase().includes(term) : order[a.calib_status] <= 3))
       .sort((x, y) => order[x.calib_status] - order[y.calib_status] || (x.calib_hari ?? 9e9) - (y.calib_hari ?? 9e9));
     clear(host); clear(pagerHost);
     if (!rows.length) { host.append(emptyState('circle-check', term ? 'Tiada aset sepadan.' : 'Tiada aset luput atau hampir luput. Cari aset untuk kalibrasi awal.')); return; }
@@ -641,7 +695,7 @@ function listCard(a, actions) {
     el('div', { class: 'top' },
       el('div', { style: 'min-width:0' }, name,
         el('div', { class: 'sn' }, `No. ${a.asset_no} · SN ${a.serial_no} · ${a.kategori}`),
-        el('div', { class: 'meta' }, icon('map-pin'), ' ', a.lokasi || '-', a.pemegang_nama ? ` · ${a.pemegang_nama}` : '')),
+        el('div', { class: 'meta' }, icon('map-pin'), ' ', a.lokasi || '-', rakText(a) ? ` · ${rakText(a)}` : '', a.pemegang_nama ? ` · ${a.pemegang_nama}` : '')),
       el('div', { class: 'chips', style: 'justify-content:flex-end' }, calBadge(a), pinjamBadge(a))),
     el('div', { class: 'meta' }, a.calib_expiry ? `Sijil luput ${formatDate(a.calib_expiry)}` : 'Tiada tarikh kalibrasi', a.last_audit_date ? ` · Audit ${formatDate(a.last_audit_date)} (${a.audit_status || '-'})` : ''),
     actions ? el('div', { class: 'row', style: 'margin-top:8px' }, actions) : null);
@@ -708,24 +762,30 @@ function quickBaik(a, button, done) {
 async function renderAudit(v, tab) {
   if (!canAudit()) { append(clear(v), el('div', { class: 'alert alert-danger' }, 'Hanya admin atau auditor boleh buka skrin audit.')); return; }
   const d = await loadAssets();
-  const A = d.aset;
-  const q = inp({ type: 'search', placeholder: 'Cari jenama, model, siri, lokasi', 'aria-label': 'Cari aset' });
+  const A = d.peralatan;
+  const K = CIRI.audit_kenderaan ? d.kenderaan : [];   // tab Kenderaan: audit semakan kandungan
+  if (tab === 'kenderaan' && !K.length) tab = 'belum';
+  const q = inp({ type: 'search', placeholder: tab === 'kenderaan' ? 'Cari no. plat, jenis, lokasi, PIC' : 'Cari jenama, model, siri, lokasi', 'aria-label': 'Cari' });
   const st = sel([['', 'Semua status'], ['Baik', 'Baik sahaja'], ['RosakHilang', 'Rosak / Hilang']]);
   st.setAttribute('aria-label', 'Status audit');
   const host = el('div', { class: 'am-list' });
   const pagerHost = el('div');
   const progLbl = el('span', { class: 'num' });
   const bar = el('span');
-  const tabBelum = el('a', { href: '#/audit/belum', 'aria-selected': String(tab !== 'selesai') });
+  const tabBelum = el('a', { href: '#/audit/belum', 'aria-selected': String(tab === 'belum') });
   const tabSelesai = el('a', { href: '#/audit/selesai', 'aria-selected': String(tab === 'selesai') });
+  const tabKend = K.length ? el('a', { href: '#/audit/kenderaan', 'aria-selected': String(tab === 'kenderaan') }) : null;
   let page = 1;
   const counts = () => {
     const done = A.filter((a) => a.diaudit_bulan_ini).length;
-    const pct = A.length ? Math.round((done / A.length) * 100) : 0;
-    clear(progLbl).append(`${done} / ${A.length} (${pct}%)`);
+    const vDone = K.filter((k) => k.diaudit_bulan_ini).length;
+    const [x, n] = tab === 'kenderaan' ? [vDone, K.length] : [done, A.length];
+    const pct = n ? Math.round((x / n) * 100) : 0;
+    clear(progLbl).append(`${x} / ${n} (${pct}%)`);
     bar.style.width = pct + '%';
     clear(tabBelum).append(`Belum diaudit (${A.length - done})`);
     clear(tabSelesai).append(`Selesai (${done})`);
+    if (tabKend) clear(tabKend).append(`Kenderaan (${K.length - vDone} belum)`);
   };
   // Selepas audit: kemas kini data tempatan & buang kad sahaja (tiada lukis semula: kedudukan skrol kekal)
   const applied = (a, card) => (r) => {
@@ -735,6 +795,18 @@ async function renderAudit(v, tab) {
   };
   const draw = () => {
     const term = q.value.trim().toLowerCase();
+    if (tab === 'kenderaan') {
+      let vs = [...K].sort((x, y) => Number(x.diaudit_bulan_ini) - Number(y.diaudit_bulan_ini) || x.serial_no.localeCompare(y.serial_no));
+      if (term) vs = vs.filter((k) => `${k.serial_no} ${k.kategori} ${k.make} ${k.model} ${k.lokasi} ${k.pic_nama}`.toLowerCase().includes(term));
+      clear(host); clear(pagerHost);
+      if (!vs.length) { host.append(emptyState('car', 'Tiada kenderaan sepadan.')); return; }
+      const pages = Math.max(1, Math.ceil(vs.length / PAGE_SIZE));
+      if (page > pages) page = pages;
+      host.append(...vs.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map(vehicleAuditCard));
+      const pg = pager(vs.length, page, (p) => { page = p; draw(); host.scrollIntoView({ block: 'start', behavior: 'smooth' }); });
+      if (pg) pagerHost.append(pg);
+      return;
+    }
     let rows = tab === 'selesai' ? A.filter((a) => a.diaudit_bulan_ini) : A.filter((a) => !a.diaudit_bulan_ini);
     if (tab === 'selesai' && st.value) rows = rows.filter((a) => (st.value === 'Baik' ? a.audit_status === 'Baik' : a.audit_status === 'Rosak' || a.audit_status === 'Hilang'));
     if (term) rows = rows.filter((a) => `${a.make} ${a.model} ${a.serial_no} ${a.lokasi}`.toLowerCase().includes(term));
@@ -769,8 +841,10 @@ async function renderAudit(v, tab) {
     el('section', { class: 'card stack' },
       el('div', { class: 'row-between' }, el('strong', null, 'Kemajuan bulan ini'), progLbl),
       el('div', { class: 'am-progress', role: 'progressbar', 'aria-label': 'Kemajuan audit' }, bar),
-      el('p', { class: 'caption', style: 'margin:0' }, 'Baik: tekan dan tangkap gambar, terus disimpan. Rosak: catatan + gambar. Hilang: catatan sahaja. Gambar terbaru jadi gambar aset.')),
-    el('nav', { class: 'tabs', 'aria-label': 'Bahagian audit' }, tabBelum, tabSelesai),
+      el('p', { class: 'caption', style: 'margin:0' }, tab === 'kenderaan'
+        ? 'Kenderaan: semak setiap barang dalam kenderaan (Ada / Tiada / Rosak), pilih keadaan kenderaan dan tangkap satu gambar. Barang Tiada / Rosak dimaklumkan kepada admin aset.'
+        : 'Baik: tekan dan tangkap gambar, terus disimpan. Rosak: catatan + gambar. Hilang: catatan sahaja. Gambar terbaru jadi gambar aset.')),
+    el('nav', { class: 'tabs', 'aria-label': 'Bahagian audit' }, tabBelum, tabSelesai, tabKend),
     el('div', { class: 'am-filters', style: 'margin-top:12px' }, q, tab === 'selesai' ? st : null), host, pagerHost);
   counts();
   draw();
@@ -795,7 +869,7 @@ async function renderBorrow(host, mode = 'pinjam') {
   const bag = T ? resCart : cart;
   const today = todayIso();
   const [d, mine] = await Promise.all([loadAssets(), T ? call('listReservations', { skop: 'saya' }) : null]);
-  const byNo = new Map(d.aset.map((a) => [a.asset_no, a]));
+  const byNo = new Map(d.peralatan.map((a) => [a.asset_no, a]));
   const resToday = (a) => (a.tempahan || []).find((t) => !t.saya && t.tarikh_mula <= today);
   // Sebab aset tak boleh dipilih. Tempah: semua aset boleh kecuali yang anda sendiri sedang pinjam (guna Mohon lanjut).
   const why = T
@@ -854,6 +928,7 @@ async function renderBorrow(host, mode = 'pinjam') {
       el('dl', { class: 'am-mini' },
         el('div', null, el('dt', null, 'Siri (S/N)'), el('dd', null, dash(a.serial_no))),
         el('div', null, el('dt', null, 'Lokasi semasa'), el('dd', null, dash(a.lokasi_semasa || a.lokasi)))),
+      rakChip(a),
       a.tempahan?.length ? el('div', { class: 'am-resinfo' }, icon('calendar'), el('span', null, 'Ditempah: ' + a.tempahan.map(resText).join('; '))) : null,
       T && a.status_pinjaman !== 'Tersedia' && !reason ? el('div', { class: 'caption' }, `${a.status_pinjaman}${a.pemegang_nama ? ' oleh ' + a.pemegang_nama : ''}`) : null,
       el('div', { class: 'am-pcard-foot' }, reason ? el('span', { class: 'caption' }, reason) : calBadge(a), info));
@@ -873,7 +948,7 @@ async function renderBorrow(host, mode = 'pinjam') {
   };
   const filter = () => {
     const term = q.value.trim().toLowerCase();
-    rows = d.aset.filter((a) => (which.value === 'semua' || (T ? !why(a) && !(a.tempahan || []).some((t) => !t.saya) : !why(a))) && (!term || `${a.make} ${a.model} ${a.serial_no} ${a.kategori} ${a.lokasi}`.toLowerCase().includes(term)));
+    rows = d.peralatan.filter((a) => (which.value === 'semua' || (T ? !why(a) && !(a.tempahan || []).some((t) => !t.saya) : !why(a))) && (!term || `${a.make} ${a.model} ${a.serial_no} ${a.kategori} ${a.lokasi} ${rakText(a)}`.toLowerCase().includes(term)));
     page = 1;
     draw();
   };
@@ -1314,6 +1389,8 @@ function returnModal(loans, done) {
     const seg = segmented([['Baik', 'Baik'], ['Rosak', 'Rosak / hilang komponen']], 'Baik', (k) => { extra.hidden = k === 'Baik'; });
     const node = el('div', { class: 'am-item' },
       el('div', { class: 'am-item-h' }, el('div', { class: 'grow' }, el('strong', null, m.aset ? `${m.aset.make} ${m.aset.model}` : 'Aset ' + m.asset_no), el('div', { class: 'caption' }, `No. ${m.asset_no}${m.aset ? ' · SN ' + m.aset.serial_no : ''}`)), seg.node),
+      // Tempat asal supaya staf simpan semula di tempat yang betul
+      m.aset?.lokasi_asal ? el('div', { class: 'am-home' }, icon('map-pin'), 'Simpan semula di ' + [m.aset.lokasi_asal, rakText(m.aset)].filter(Boolean).join(' · ')) : null,
       extra);
     return { m, seg, note, pic, extra, node };
   });
@@ -1350,6 +1427,8 @@ function approveModal(target, lokasiList, done) {
   const keadaan = sel([['Baik', 'Baik (sempurna / tiada kerosakan)'], ['Rosak', 'Rosak'], ['Hilang komponen', 'Hilang komponen']], target.keadaan_pulang === 'Rosak' ? 'Rosak' : 'Baik');
   const lokasi = locationPicker(lokasiList, asset.lokasi_asal || 'HQ');
   const note = inp({ maxlength: 500 });
+  const rak = inp({ maxlength: 20, value: asset.rak || '', placeholder: 'Contoh: B' });
+  const level = inp({ maxlength: 20, value: asset.level || '', placeholder: 'Contoh: 3' });
   const err = errBox();
   openModal({
     title: 'Sahkan pemulangan',
@@ -1359,14 +1438,18 @@ function approveModal(target, lokasiList, done) {
       target.ada_gambar_pulang ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: (e) => busy(e.currentTarget, () => viewFile({ jenis: 'pulang', movement_id: target.movement_id })) }, 'Lihat gambar dari peminjam') : null,
       field('Keadaan akhir (semakan fizikal)', keadaan, { required: true }),
       el('div', { class: 'field' }, el('span', { class: 'label' }, 'Lokasi simpanan', el('span', { class: 'req' }, ' *')), lokasi.node),
+      CIRI.rak ? el('div', { class: 'am-grid' }, field('Rak', rak, { hint: 'Betulkan jika disimpan di rak lain.' }), field('Level', level)) : null,
       field('Catatan', note)),
     actions: [
       { label: 'Batal', class: 'btn-secondary' },
       { label: 'Sahkan', onClick: ({ close, button }) => busy(button, async () => {
         err.hidden = true;
         if (!lokasi.get()) { showErr(err, new Error('Pilih atau taip lokasi simpanan.')); return; }
+        // Rak / Level dihantar bila diubah sahaja (undefined = kekal)
+        const changed = (input, old) => (CIRI.rak && input.value.trim() !== String(old || '').trim() ? input.value : undefined);
         try {
-          await call('approveReturn', { movement_id: target.movement_id, asset_no: target.movement_id ? undefined : target.asset_no, keadaan_akhir: keadaan.value, lokasi_akhir: lokasi.get(), catatan: note.value });
+          await call('approveReturn', { movement_id: target.movement_id, asset_no: target.movement_id ? undefined : target.asset_no, keadaan_akhir: keadaan.value, lokasi_akhir: lokasi.get(), catatan: note.value,
+            rak: changed(rak, asset.rak), level: changed(level, asset.level) });
           close(); invalidate(); toast(`Aset kini Tersedia di ${lokasi.get()}.`, 'success'); done && done();
         } catch (e) { showErr(err, e); }
       }) },
@@ -1402,6 +1485,503 @@ async function renderApprovals(host) {
       out.length ? el('div', { class: 'am-list' }, out.map(card)) : el('p', { class: 'muted' }, 'Tiada aset sedang dipinjam.')));
 }
 
+// ------------------------------------------------------------------ kenderaan (21/12/2026, dipindah dari Compliance)
+// Peraturan & role di Apps Script (Kenderaan.gs). Butiran penuh (roadtax, audit, kandungan) hanya dihantar kepada
+// admin, auditor, roadtax dan PIC kenderaan itu; emel PIC & dokumen roadtax untuk admin + roadtax sahaja.
+const KAT_KENDERAAN = ['Kereta', 'Motosikal', 'Van', 'Pikap', 'Lori'];
+const RT_KIND = { Tamat: 'danger', 'Hampir tamat': 'warning', Aktif: 'success', 'Tiada tarikh': '' };
+const fullV = (k) => k.roadtax_status !== undefined;
+const vName = (k) => [k.make, k.model].filter(Boolean).join(' ');
+const hrefV = (no, sub = '') => '#/kenderaan/' + (sub ? sub + '/' : '') + encodeURIComponent(no);
+/** Kunci padanan lokasi: sama dengan compactLoc_ di Apps Script. */
+const compactLoc = (s) => String(s ?? '').toUpperCase().replace(/\s*-\s*\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\s*$/, '').replace(/[^A-Z0-9]/g, '');
+/** No. plat muncul sebagai perkataan dalam teks lokasi: sama dengan plateInText_ di Apps Script. */
+function plateInText(plate, text) {
+  const c = String(plate || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (c.length < 2) return false;
+  return new RegExp('(^|[^A-Z0-9])' + c.split('').join('[\\s.\\-]*') + '($|[^A-Z0-9])').test(String(text || '').toUpperCase());
+}
+function rtText(k) {
+  if (k.roadtax_hari === null || k.roadtax_hari === undefined) return '';
+  return k.roadtax_hari < 0 ? `tamat ${Math.abs(k.roadtax_hari)} hari lalu` : k.roadtax_hari === 0 ? 'tamat hari ini' : `${k.roadtax_hari} hari lagi`;
+}
+function rtBadge(k) {
+  if (!k.roadtax_status) return null;
+  return badge(k.roadtax_status === 'Tiada tarikh' ? 'Tiada tarikh roadtax' : 'Roadtax ' + k.roadtax_status.toLowerCase(), RT_KIND[k.roadtax_status]);
+}
+function vAuditBadge(k) {
+  if (!fullV(k)) return null;
+  return k.diaudit_bulan_ini ? badge(`Diaudit: ${k.audit_status || '-'}`, k.audit_status === 'Rosak' ? 'danger' : 'success') : badge('Belum audit bulan ini', 'warning');
+}
+const notActive = () => el('div', { class: 'alert alert-info' }, el('span', null, 'Ciri kenderaan aktif selepas Apps Script AMS dikemas kini.',
+  isAdmin() ? ' Admin: tampal kod AMS terkini, kemudian jalankan setupSystem() dalam editor Apps Script AMS.' : ''));
+
+async function routeVehicles(v, h) {
+  const rest = h.split('?')[0].slice('#/kenderaan'.length).replace(/^\//, '');
+  if (!rest) return renderVehicles(v, new URLSearchParams(h.split('?')[1] || ''));
+  if (rest === 'baru') return renderVehicleForm(v, null);
+  if (rest.startsWith('ubah/')) return renderVehicleForm(v, decodeURIComponent(rest.slice(5)));
+  if (rest.startsWith('audit/')) return renderVehicleAudit(v, decodeURIComponent(rest.slice(6)));
+  return renderVehicleDetail(v, decodeURIComponent(rest));
+}
+
+/** Papan pemuka: kenderaan jagaan pengguna (PIC) dengan butang audit bulan ini. */
+function myVehicles(d) {
+  const mine = CIRI.kenderaan ? (d.kenderaan || []).filter((k) => k.pic_saya) : [];
+  if (!mine.length) return null;
+  return el('section', { class: 'card stack' },
+    el('div', { class: 'row-between' }, el('h3', { style: 'margin:0' }, `Kenderaan jagaan anda (${mine.length})`),
+      el('a', { class: 'btn btn-ghost btn-sm', href: '#/kenderaan?f=saya' }, 'Lihat', icon('chevron-right'))),
+    el('ul', { class: 'am-act-list' }, mine.map((k) => el('li', null,
+      el('div', { class: 'am-act am-act-static' },
+        el('div', { class: 'grow' }, el('a', { href: hrefV(k.asset_no) }, el('strong', { class: 'am-plate' }, k.serial_no)),
+          el('div', { class: 'caption' }, [k.kategori, vName(k), k.lokasi].filter(Boolean).join(' · '))),
+        el('div', { class: 'end' }, el('div', { class: 'chips' }, rtBadge(k), vAuditBadge(k)),
+          !k.diaudit_bulan_ini && CIRI.audit_kenderaan ? el('a', { class: 'btn btn-sm', href: hrefV(k.asset_no, 'audit') }, icon('clipboard-check'), 'Audit sekarang') : null))))));
+}
+
+/** Papan pemuka: ringkasan kenderaan untuk admin, auditor dan roadtax. */
+function vehicleSummary(d) {
+  const K = d.kenderaan || [];
+  if (!CIRI.kenderaan || !K.length || !(canRoadtax() || canAudit())) return null;
+  const n = (f) => K.filter(f).length;
+  return el('section', { class: 'stack' },
+    el('div', { class: 'row-between' }, el('h3', { style: 'margin:0' }, 'Kenderaan'), el('a', { class: 'btn btn-ghost btn-sm', href: '#/kenderaan' }, 'Buka kenderaan', icon('chevron-right'))),
+    vehicleKpis(K, n));
+}
+function vehicleKpis(K, n) {
+  return kpiRow(
+    kpi('Jumlah kenderaan', K.length, { href: '#/kenderaan' }),
+    kpi('Roadtax tamat', n((k) => k.roadtax_status === 'Tamat'), { tone: 'bad', href: '#/kenderaan?f=tamat' }),
+    kpi('Roadtax ≤ 30 hari', n((k) => k.roadtax_status === 'Hampir tamat'), { tone: 'warn', href: '#/kenderaan?f=hampir' }),
+    kpi('Belum audit bulan ini', n((k) => !k.diaudit_bulan_ini), { tone: 'warn', href: '#/kenderaan?f=belum_audit' }));
+}
+
+const V_FILTERS = [['', 'Semua kenderaan'], ['saya', 'Jagaan saya'], ['tamat', 'Roadtax tamat'], ['hampir', 'Roadtax tamat ≤ 30 hari'], ['rt90', 'Roadtax tamat ≤ 90 hari'],
+  ['tiada_rt', 'Tiada tarikh roadtax'], ['belum_audit', 'Belum audit bulan ini'], ['tiada_pic', 'Tiada PIC']];
+function matchV(k, f) {
+  switch (f) {
+    case 'saya': return k.pic_saya;
+    case 'tamat': return k.roadtax_status === 'Tamat';
+    case 'hampir': return k.roadtax_status === 'Hampir tamat';
+    case 'rt90': return typeof k.roadtax_hari === 'number' && k.roadtax_hari <= 90;
+    case 'tiada_rt': return k.roadtax_status === 'Tiada tarikh';
+    case 'belum_audit': return fullV(k) && !k.diaudit_bulan_ini;
+    case 'tiada_pic': return !k.pic_nama;
+    case 'tanpa_emel': return Boolean(k.pic_nama) && !k.pic_email;
+    default: return true;
+  }
+}
+
+function vehicleCard(k) {
+  const card = el('article', { class: 'am-acard', tabindex: '0', role: 'button', 'aria-label': `${k.serial_no}, buka butiran` },
+    el('div', { class: 'am-acard-top' }, el('span', { class: 'am-cat' }, k.kategori || 'Kenderaan'), k.pic_saya ? badge('Jagaan anda', 'info') : null),
+    el('h4', { class: 'am-plate' }, k.serial_no),
+    vName(k) ? el('div', { class: 'caption', style: 'margin-top:-4px' }, vName(k)) : null,
+    el('dl', { class: 'am-mini' },
+      el('div', null, el('dt', null, 'Lokasi'), el('dd', null, dash(k.lokasi))),
+      el('div', null, el('dt', null, 'PIC'), el('dd', null, k.pic_nama || el('span', { class: 'am-warn' }, 'Tiada PIC')))),
+    fullV(k) ? el('div', { class: 'am-acard-foot' }, el('div', { class: 'chips' }, rtBadge(k), vAuditBadge(k)),
+      typeof k.bil_kandungan === 'number' ? el('span', { class: 'caption num' }, `${k.bil_kandungan} barang`) : null) : null);
+  const open = () => { location.hash = hrefV(k.asset_no); };
+  card.addEventListener('click', open);
+  card.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+  return card;
+}
+
+const V_COLS = [['No.', 6], ['No. Plat', 14], ['Jenis', 12], ['Jenama', 14], ['Model', 16], ['Lokasi', 18], ['PIC', 22], ['Emel PIC', 26], ['Roadtax Tamat', 14],
+  ['Status Roadtax', 14], ['Audit Terakhir', 13], ['Status Audit', 12], ['Bil. Barang', 10], ['Nama Lokasi Dalam AMS', 30], ['Catatan', 36]];
+function vehicleXlsx(rows) {
+  const bytes = buildXlsx([{ name: 'Kenderaan', columns: V_COLS.map(([header, width]) => ({ header, width })), rows: rows.map((k) => [
+    k.asset_no, k.serial_no, dash(k.kategori), dash(k.make), dash(k.model), dash(k.lokasi), dash(k.pic_nama), dash(k.pic_email),
+    k.roadtax_expiry ? formatDate(k.roadtax_expiry) : '-', dash(k.roadtax_status), k.last_audit_date ? formatDate(k.last_audit_date) : '-', dash(k.audit_status),
+    typeof k.bil_kandungan === 'number' ? k.bil_kandungan : '-', (k.nama_lokasi || []).join(' | ') || '-', dash(k.catatan)]) }]);
+  downloadBytes(bytes, XLSX_MIME, `Senarai_Kenderaan_${stamp()}.xlsx`);
+  toast(`${rows.length} kenderaan dimuat turun sebagai Excel.`, 'success');
+}
+
+async function renderVehicles(v, params) {
+  const d = await loadAssets();
+  if (!CIRI.kenderaan) { append(clear(v), el('h2', null, 'Kenderaan'), notActive()); return; }
+  const K = d.kenderaan;
+  const full = canRoadtax() || canAudit();
+  const n = (f) => K.filter(f).length;
+  const filters = full ? [...V_FILTERS, ...(canRoadtax() ? [['tanpa_emel', 'PIC tanpa emel']] : [])] : [['', 'Semua kenderaan'], ['saya', 'Jagaan saya'], ['tiada_pic', 'Tiada PIC']];
+  const kats = [...new Set(K.map((k) => k.kategori).filter(Boolean))].sort();
+  const q = inp({ type: 'search', placeholder: 'Cari no. plat, jenama, model, lokasi, PIC', 'aria-label': 'Cari kenderaan' });
+  const kat = sel([['', 'Semua jenis'], ...kats.map((x) => [x, x])], params.get('jenis') || '');
+  const st = sel(filters, params.get('f') || '');
+  kat.setAttribute('aria-label', 'Jenis kenderaan');
+  st.setAttribute('aria-label', 'Tapis kenderaan');
+  const count = el('span', { class: 'caption' });
+  const host = el('div', { class: 'am-cards' });
+  const pagerHost = el('div');
+  let shown = [];
+  let page = 1;
+  const draw = () => {
+    clear(host); clear(pagerHost);
+    if (!shown.length) { host.append(emptyState('car', K.length ? 'Tiada kenderaan sepadan.' : 'Belum ada kenderaan didaftar.')); return; }
+    host.append(...shown.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map(vehicleCard));
+    const pg = pager(shown.length, page, (p) => { page = p; draw(); host.scrollIntoView({ block: 'start', behavior: 'smooth' }); });
+    if (pg) pagerHost.append(pg);
+  };
+  const filter = () => {
+    const term = q.value.trim().toLowerCase();
+    const termC = compactLoc(term);
+    shown = K.filter((k) => matchV(k, st.value) && (!kat.value || k.kategori === kat.value)
+      && (!term || `${k.asset_no} ${k.serial_no} ${k.kategori} ${k.make} ${k.model} ${k.lokasi} ${k.pic_nama} ${(k.nama_lokasi || []).join(' ')}`.toLowerCase().includes(term)
+        || (termC && compactLoc(k.serial_no).includes(termC))));
+    clear(count).append(`${shown.length} daripada ${K.length} kenderaan`);
+    page = 1;
+    draw();
+  };
+  q.addEventListener('input', filter);
+  [kat, st].forEach((s) => s.addEventListener('change', filter));
+  const xls = canRoadtax() ? el('button', { class: 'btn btn-secondary', type: 'button' }, icon('file-spreadsheet'), 'Excel') : null;
+  xls?.addEventListener('click', () => (shown.length ? vehicleXlsx(shown) : toast('Tiada kenderaan untuk dimuat turun.', 'info')));
+  const noPic = n((k) => !k.pic_nama);
+  append(clear(v),
+    el('div', { class: 'row-between' },
+      el('div', null, el('h2', { style: 'margin:0' }, 'Kenderaan'), el('p', { class: 'caption', style: 'margin:2px 0 0' }, full ? 'Roadtax, PIC dan audit kenderaan' : 'Kenderaan syarikat, lokasi dan PIC')),
+      el('div', { class: 'row' }, xls, isAdmin() ? el('a', { class: 'btn', href: '#/kenderaan/baru' }, icon('plus'), 'Tambah kenderaan') : null)),
+    full && K.length ? vehicleKpis(K, n) : null,
+    // .alert ialah flex: bungkus dalam satu span supaya teks + pautan mengalir sebagai satu ayat
+    full && noPic ? el('div', { class: 'alert alert-warning' }, el('span', null, `${noPic} kenderaan belum ada PIC. `,
+      isAdmin() ? 'Isi PIC melalui Kemaskini kenderaan supaya PIC boleh audit dan terima peringatan roadtax. ' : '',
+      el('a', { href: '#/kenderaan?f=tiada_pic' }, 'Lihat senarai'))) : null,
+    el('div', { class: 'am-filters' }, q, kat, st), count, host, pagerHost);
+  filter();
+}
+
+/** Satu baris peralatan dalam / berkaitan kenderaan. */
+function itemLine(x, out = false) {
+  const label = [x.make, x.model].filter(Boolean).join(' ') || x.kategori || 'Aset ' + x.asset_no;
+  const where = x.status_pinjaman && x.status_pinjaman !== 'Tersedia' ? `${x.status_pinjaman}${x.pemegang_nama ? ' oleh ' + x.pemegang_nama : ''}` : `kini di ${x.lokasi_semasa || x.lokasi_asal || '-'}`;
+  return el('li', null, el('a', { href: '#/aset/' + encodeURIComponent(x.asset_no) }, label), ` · No. ${x.asset_no}${x.serial_no ? ' · SN ' + x.serial_no : ''}`,
+    el('span', { class: 'caption' }, out ? ' · ' + where : rakText(x) ? ' · ' + rakText(x) : ''));
+}
+
+async function renderVehicleDetail(v, no) {
+  const k = await call('getAsset', { asset_no: no });
+  if (!isVeh(k)) { location.replace('#/aset/' + encodeURIComponent(no)); return; }
+  const reload = () => { invalidate(); route(); };
+  const kv = (label, val) => [el('dt', null, label), el('dd', null, val === null || val === undefined || val === '' ? '-' : val)];
+  const full = fullV(k);
+  const kand = k.kandungan;
+  const fileBtn = (label, payload, title) => el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: (e) => busy(e.currentTarget, () => viewFile(payload, title)) }, label);
+  const btns = [
+    canRoadtax() ? el('button', { class: 'btn', type: 'button', onclick: () => roadtaxModal(k, reload) }, icon('calendar'), 'Kemas kini roadtax') : null,
+    canRoadtax() && k.ada_roadtax ? el('button', { class: 'btn btn-secondary', type: 'button', onclick: (e) => busy(e.currentTarget, () => viewFile({ asset_no: no, jenis: 'roadtax' }, 'Roadtax · ' + k.serial_no)) }, icon('file-text'), 'Lihat roadtax') : null,
+    k.boleh_audit && CIRI.audit_kenderaan ? el('a', { class: canRoadtax() ? 'btn btn-secondary' : 'btn', href: hrefV(no, 'audit') }, icon('clipboard-check'), 'Audit kenderaan') : null,
+    isAdmin() ? el('a', { class: 'btn btn-secondary', href: hrefV(no, 'ubah') }, icon('pencil'), 'Kemaskini') : null,
+    isAdmin() ? el('button', { class: 'btn btn-ghost', type: 'button', onclick: () => disposeModal(k) }, icon('x'), 'Lupus') : null,
+  ];
+  append(clear(v),
+    el('div', { class: 'row' }, el('a', { class: 'btn btn-ghost btn-sm', href: '#/kenderaan' }, icon('arrow-left'), 'Senarai kenderaan')),
+    el('div', { class: 'row-between' },
+      el('div', null, el('h2', { class: 'am-plate', style: 'margin:0' }, k.serial_no), el('p', { class: 'caption', style: 'margin:2px 0 0' }, [k.kategori, vName(k)].filter(Boolean).join(' · '))),
+      el('div', { class: 'chips' }, rtBadge(k), vAuditBadge(k), k.pic_saya ? badge('Jagaan anda', 'info') : null)),
+    el('section', { class: 'card stack' },
+      el('div', { class: 'am-detail-page' },
+        el('dl', { class: 'kv' },
+          kv('No. aset', k.asset_no), kv('Jenis', k.kategori), kv('Jenama / model', vName(k)), kv('Lokasi', k.lokasi_asal),
+          kv('PIC', k.pic_nama ? `${k.pic_nama}${k.pic_email ? ' · ' + k.pic_email : ''}` : el('span', { class: 'am-warn' }, 'Tiada PIC')),
+          ...(full ? [
+            kv('Roadtax tamat', k.roadtax_expiry ? `${formatDate(k.roadtax_expiry)}${rtText(k) ? ' (' + rtText(k) + ')' : ''}` : null),
+            kv('Audit terakhir', k.last_audit_date ? `${formatDate(k.last_audit_date)} · ${k.audit_status}${k.audit_remark ? ' · ' + k.audit_remark : ''}` : null),
+            kv('Nama lokasi peralatan', (k.nama_lokasi || []).length ? k.nama_lokasi.join(' · ') : null),
+            kv('Catatan', k.catatan)] : [])),
+        photoBox(k, 'side')),
+      btns.some(Boolean) ? el('div', { class: 'row' }, btns) : null),
+    k.roadtax_log ? el('section', { class: 'card stack' }, el('h3', null, 'Sejarah roadtax'),
+      k.roadtax_log.length ? el('ol', { class: 'timeline' }, k.roadtax_log.map((l) => el('li', null,
+        el('div', null, el('strong', null, l.tarikh_tamat ? 'Tamat ' + formatDate(l.tarikh_tamat) : 'Tiada tarikh'), ` · ${l.oleh_nama || '-'}`),
+        el('div', { class: 't' }, `Direkod ${formatDateTime(l.dikemas_kini)}`, l.catatan ? ' · ' + l.catatan : ''),
+        l.ada_dokumen ? fileBtn('Lihat dokumen', { asset_no: no, jenis: 'roadtax_log', log_id: l.log_id }, 'Roadtax · ' + k.serial_no) : null)))
+        : el('p', { class: 'muted' }, 'Belum ada rekod roadtax.')) : null,
+    kand ? el('section', { class: 'card stack' }, el('h3', null, `Barang dalam kenderaan (${kand.dijangka.length})`),
+      el('p', { class: 'caption', style: 'margin:0' }, 'Peralatan yang lokasinya kenderaan ini dan tidak dipinjam. Disemak dalam audit kenderaan.'),
+      kand.dijangka.length ? el('ul', { class: 'am-plain' }, kand.dijangka.map((x) => itemLine(x))) : el('p', { class: 'muted' }, 'Tiada peralatan direkod dalam kenderaan ini.'),
+      kand.di_luar.length ? el('details', null, el('summary', { class: 'caption' }, `Barang kenderaan ini yang sedang di luar / dipinjam (${kand.di_luar.length})`),
+        el('ul', { class: 'am-plain', style: 'margin-top:8px' }, kand.di_luar.map((x) => itemLine(x, true)))) : null) : null,
+    k.audit ? el('section', { class: 'card stack' }, el('h3', null, 'Sejarah audit kenderaan'),
+      k.audit.length ? el('ol', { class: 'timeline' }, k.audit.map((x) => el('li', null,
+        el('div', null, el('strong', null, formatDate(x.tarikh)), ' ', badge(x.keadaan, x.keadaan === 'Rosak' ? 'danger' : 'success'), ` oleh ${x.auditor_nama || '-'}`),
+        el('div', { class: 't' }, `Barang: ${x.kandungan.ada} Ada · ${x.kandungan.tiada} Tiada · ${x.kandungan.rosak} Rosak`),
+        x.catatan ? el('div', null, x.catatan) : null,
+        x.masalah.length ? el('ul', { class: 'am-plain am-bad' }, x.masalah.map((m) => el('li', null, `${m.status}: ${m.label || 'Aset ' + m.asset_no} (No. ${m.asset_no})${m.catatan ? ' · ' + m.catatan : ''}`))) : null,
+        x.ada_gambar ? fileBtn('Lihat gambar', { asset_no: no, jenis: 'audit', audit_id: x.audit_id }, 'Audit ' + k.serial_no + ' · ' + formatDate(x.tarikh)) : null)))
+        : el('p', { class: 'muted' }, 'Belum ada audit kenderaan.')) : null);
+}
+
+/** HR / admin: tarikh tamat baharu (wajib) + dokumen (pilihan). Sejarah disimpan; dokumen lama tidak dipadam. */
+function roadtaxModal(k, done) {
+  const tarikh = inp({ type: 'date' });
+  const dok = filePicker({ label: 'Dokumen roadtax', hint: 'Pilihan: PDF atau gambar roadtax baharu. Dokumen lama tetap disimpan.' });
+  const note = inp({ maxlength: 500, placeholder: 'Contoh: Diperbaharui 12 bulan' });
+  const err = errBox();
+  openModal({
+    title: 'Kemas kini roadtax ' + k.serial_no,
+    body: el('div', { class: 'stack' }, err,
+      el('p', { class: 'caption', style: 'margin:0' }, `Tarikh tamat sekarang: ${k.roadtax_expiry ? formatDate(k.roadtax_expiry) + (rtText(k) ? ' (' + rtText(k) + ')' : '') : 'tiada'}`),
+      field('Tarikh tamat baharu', tarikh, { required: true, hint: 'Ikut tarikh pada roadtax. Tarikh lebih awal dibenarkan untuk pembetulan.' }),
+      el('div', { class: 'field' }, el('span', { class: 'label' }, 'Dokumen roadtax'), dok.node),
+      field('Catatan', note)),
+    actions: [
+      { label: 'Batal', class: 'btn-secondary' },
+      { label: 'Simpan roadtax', onClick: ({ close, button }) => busy(button, async () => {
+        err.hidden = true;
+        if (!tarikh.value) { showErr(err, new Error('Pilih tarikh tamat roadtax.')); return; }
+        try {
+          await call('updateRoadtax', { asset_no: k.asset_no, tarikh_tamat: tarikh.value, dokumen: upload(dok), catatan: note.value });
+          close(); invalidate(); toast(`Roadtax ${k.serial_no} dikemas kini: tamat ${formatDate(tarikh.value)}.`, 'success'); done && done();
+        } catch (e) { showErr(err, e); }
+      }) },
+    ],
+  });
+}
+
+/**
+ * Nama lokasi peralatan yang bermaksud kenderaan ini (contoh "Hilux (VBA 1234)"). No. plat sentiasa dipadankan.
+ * Pilihan dari lokasi peralatan sedia ada (dengan bilangan barang), cadangan yang mengandungi no. plat, atau nama ditaip.
+ */
+function aliasPicker(d, others, initial, getPlate) {
+  const groups = new Map();   // kunci -> { label, n }
+  d.peralatan.forEach((a) => {
+    const seen = new Set();
+    [String(a.lokasi_semasa || '').trim() || a.lokasi_asal, a.lokasi_asal].forEach((raw) => {
+      const key = compactLoc(raw);
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      const g = groups.get(key) || { label: String(raw).trim(), n: 0 };
+      g.n += 1;
+      groups.set(key, g);
+    });
+  });
+  const owner = new Map();    // kunci milik kenderaan lain -> no. plat (tak boleh dipilih)
+  others.forEach((x) => [x.serial_no, ...(x.nama_lokasi || [])].forEach((s) => { const c = compactLoc(s); if (c && !owner.has(c)) owner.set(c, x.serial_no); }));
+  const picked = new Map();   // kunci -> label
+  initial.forEach((s) => { const c = compactLoc(s); if (c) picked.set(c, s); });
+  const info = el('div', { class: 'caption' });
+  const list = el('div', { class: 'am-alias' });
+  const q = inp({ type: 'search', placeholder: 'Cari nama lokasi peralatan', 'aria-label': 'Cari nama lokasi peralatan' });
+  const custom = inp({ maxlength: 100, placeholder: 'Atau taip nama lain', 'aria-label': 'Nama lokasi lain' });
+  const add = el('button', { class: 'btn btn-secondary', type: 'button' }, icon('plus'), 'Tambah');
+  const row = (key, label, n, suggest) => {
+    const own = owner.get(key);
+    const box = el('input', { type: 'checkbox', checked: picked.has(key), disabled: Boolean(own) });
+    box.addEventListener('change', () => {
+      if (!box.checked) { picked.delete(key); return; }
+      if (picked.size >= 10) { box.checked = false; toast('Maksimum 10 nama lokasi setiap kenderaan.', 'warning'); return; }
+      picked.set(key, label);
+    });
+    return el('label', { class: own ? 'off' : null }, box, el('span', { class: 'grow' }, label,
+      el('span', { class: 'caption' }, ` · ${n ? n + ' barang' : 'tiada barang'}`, own ? ` · sudah dipadankan ke ${own}` : '', suggest ? ' · cadangan' : '')));
+  };
+  function draw() {
+    const plate = getPlate();
+    const pk = compactLoc(plate);
+    const auto = pk && groups.get(pk);
+    clear(info).append(pk
+      ? `No. plat sentiasa dipadankan${auto ? ` (${auto.n} barang di "${auto.label}")` : ''}. Tanda nama lokasi lain yang juga bermaksud kenderaan ini.`
+      : 'Isi no. plat dahulu. Kemudian tanda nama lokasi lain yang bermaksud kenderaan ini.');
+    const term = compactLoc(q.value);
+    const rows = [];
+    const done = new Set();
+    picked.forEach((label, key) => { done.add(key); rows.push(row(key, label, groups.get(key)?.n || 0, false)); });
+    groups.forEach((g, key) => { if (!done.has(key) && key !== pk && plateInText(plate, g.label)) { done.add(key); rows.push(row(key, g.label, g.n, true)); } });
+    if (term) {
+      let c = 0;
+      groups.forEach((g, key) => { if (c < 30 && !done.has(key) && key !== pk && key.includes(term)) { done.add(key); c += 1; rows.push(row(key, g.label, g.n, false)); } });
+    }
+    clear(list).append(...(rows.length ? rows : [el('p', { class: 'caption', style: 'margin:4px' }, term ? 'Tiada nama lokasi sepadan.' : 'Tiada cadangan. Cari nama lokasi peralatan di atas, atau taip nama lain.')]));
+  }
+  q.addEventListener('input', draw);
+  const addCustom = () => {
+    const s = custom.value.trim();
+    const key = compactLoc(s);
+    if (!key) return;
+    if (key === compactLoc(getPlate())) { toast('Itu no. plat kenderaan ini: sudah dipadankan.', 'info'); return; }
+    if (owner.has(key)) { toast(`Nama itu sudah dipadankan ke ${owner.get(key)}.`, 'warning'); return; }
+    if (!picked.has(key) && picked.size >= 10) { toast('Maksimum 10 nama lokasi setiap kenderaan.', 'warning'); return; }
+    picked.set(key, s);
+    custom.value = '';
+    draw();
+  };
+  add.addEventListener('click', addCustom);
+  custom.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addCustom(); } });
+  draw();
+  return { node: el('div', { class: 'stack' }, info, q, list, el('div', { class: 'row am-alias-add' }, custom, add)), get: () => [...picked.values()], refresh: draw };
+}
+
+async function renderVehicleForm(v, no) {
+  if (!isAdmin()) { append(clear(v), el('div', { class: 'alert alert-danger' }, 'Hanya admin aset boleh tambah atau ubah kenderaan.')); return; }
+  const [k, d] = await Promise.all([no ? call('getAsset', { asset_no: no }) : null, loadAssets()]);
+  if (!CIRI.kenderaan) { append(clear(v), el('h2', null, 'Kenderaan'), notActive()); return; }
+  if (k && !isVeh(k)) { location.replace('#/ubah/' + encodeURIComponent(no)); return; }
+  const kats = [...new Set([...KAT_KENDERAAN, ...d.kenderaan.map((x) => x.kategori).filter(Boolean)])];
+  const pics = new Map();   // NAMA -> { nama, email } dari kenderaan lain (autolengkap)
+  d.kenderaan.forEach((x) => {
+    const key = String(x.pic_nama || '').trim().toUpperCase();
+    if (key && (!pics.has(key) || (!pics.get(key).email && x.pic_email))) pics.set(key, { nama: x.pic_nama.trim(), email: x.pic_email || '' });
+  });
+  const lists = el('div', { hidden: true },
+    el('datalist', { id: 'vkat-list' }, kats.map((x) => el('option', { value: x }))),
+    el('datalist', { id: 'vlok-list' }, (d.lokasi_list || []).map((x) => el('option', { value: x }))),
+    el('datalist', { id: 'vpic-list' }, [...pics.values()].map((p) => el('option', { value: p.nama }))),
+    el('datalist', { id: 'vpicmail-list' }, [...new Set([...pics.values()].map((p) => p.email).filter(Boolean))].map((x) => el('option', { value: x }))));
+  const f = {
+    plat: inp({ value: k?.serial_no || '', maxlength: 15, autocapitalize: 'characters', placeholder: 'Contoh: VBA 1234', class: 'input am-upper' }),
+    kategori: inp({ value: k?.kategori || '', maxlength: 100, list: 'vkat-list', placeholder: 'Kereta, Motosikal, Van, Pikap, Lori' }),
+    make: inp({ value: k?.make || '', maxlength: 100, placeholder: 'Contoh: Toyota' }),
+    model: inp({ value: k?.model || '', maxlength: 100, placeholder: 'Contoh: Hilux' }),
+    lokasi: inp({ value: k?.lokasi_asal || 'HQ', maxlength: 100, list: 'vlok-list' }),
+    pic_nama: inp({ value: k?.pic_nama || '', maxlength: 100, list: 'vpic-list', placeholder: 'Nama PIC' }),
+    pic_email: inp({ type: 'email', value: k?.pic_email || '', maxlength: 100, list: 'vpicmail-list', inputmode: 'email', placeholder: 'emel PIC' }),
+    roadtax: inp({ type: 'date' }),
+    catatan: el('textarea', { class: 'input', rows: 2, maxlength: 500 }),
+  };
+  f.catatan.value = k?.catatan || '';
+  f.pic_nama.addEventListener('change', () => {
+    const p = pics.get(f.pic_nama.value.trim().toUpperCase());
+    if (p?.email && !f.pic_email.value.trim()) f.pic_email.value = p.email;
+  });
+  const dok = k ? null : filePicker({ label: 'Dokumen roadtax', hint: 'Pilihan: PDF atau gambar roadtax.' });
+  const gambar = filePicker({ label: 'Gambar kenderaan', accept: 'image/*', pdf: false, hint: k?.ada_gambar ? 'Gambar sedia ada disimpan. Pilih untuk ganti.' : 'Pilihan.' });
+  const alias = aliasPicker(d, d.kenderaan.filter((x) => x.asset_no !== k?.asset_no), k?.nama_lokasi || [], () => f.plat.value);
+  f.plat.addEventListener('input', () => alias.refresh());
+  const err = errBox();
+  const save = el('button', { class: 'btn', type: 'button' }, icon('check'), k ? 'Simpan perubahan' : 'Tambah kenderaan');
+  save.addEventListener('click', () => busy(save, async () => {
+    err.hidden = true;
+    const miss = [['plat', 'No. plat'], ['kategori', 'Jenis kenderaan'], ['lokasi', 'Lokasi']].find(([x]) => !f[x].value.trim());
+    if (miss) { showErr(err, new Error(`Isi ${miss[1]}.`)); return; }
+    if (f.pic_email.value.trim() && !f.pic_nama.value.trim()) { showErr(err, new Error('Isi nama PIC bagi emel PIC itu.')); return; }
+    try {
+      const r = await call('saveAsset', {
+        asset_no: k?.asset_no, jenis_aset: 'Kenderaan', serial_no: f.plat.value, kategori: f.kategori.value, make: f.make.value, model: f.model.value,
+        lokasi_asal: f.lokasi.value, pic_nama: f.pic_nama.value, pic_email: f.pic_email.value, nama_lokasi: alias.get(), catatan: f.catatan.value,
+        gambar: upload(gambar), roadtax_expiry: k ? undefined : f.roadtax.value, dokumen_roadtax: dok ? upload(dok) : undefined,
+      });
+      invalidate();
+      toast(k ? `${r.serial_no} dikemas kini.` : `${r.serial_no} didaftar (No. ${r.asset_no}).`, 'success');
+      location.hash = hrefV(r.asset_no);
+    } catch (e) { showErr(err, e); }
+  }));
+  append(clear(v),
+    el('h2', null, k ? `Ubah kenderaan ${k.serial_no}` : 'Tambah kenderaan'),
+    el('form', { class: 'am-form', onsubmit: (e) => e.preventDefault(), novalidate: true }, err, lists,
+      el('div', { class: 'am-grid' },
+        field('No. plat', f.plat, { required: true }), field('Jenis kenderaan', f.kategori, { required: true }),
+        field('Jenama', f.make), field('Model', f.model),
+        field('Lokasi', f.lokasi, { required: true, cls: 'full', hint: 'Tempat kenderaan biasanya diletakkan, contoh HQ atau Plant Gemas.' }),
+        field('Nama PIC', f.pic_nama, { hint: 'Pilih PIC sedia ada atau taip baharu.' }),
+        field('Emel PIC', f.pic_email, { hint: 'PIC boleh audit kenderaan ini dan terima peringatan roadtax.' }),
+        k ? null : field('Tarikh tamat roadtax', f.roadtax, { cls: 'full', hint: 'Pilihan. Selepas daftar, guna butang "Kemas kini roadtax" (sejarah disimpan).' })),
+      k ? el('p', { class: 'caption', style: 'margin:0' }, 'Tarikh dan dokumen roadtax dikemas kini melalui butang "Kemas kini roadtax" di halaman kenderaan.')
+        : el('div', { class: 'field' }, el('span', { class: 'label' }, 'Dokumen roadtax'), dok.node),
+      el('div', { class: 'field' }, el('span', { class: 'label' }, 'Nama lokasi peralatan untuk kenderaan ini'), alias.node),
+      field('Catatan', f.catatan),
+      el('div', { class: 'field' }, el('span', { class: 'label' }, 'Gambar kenderaan'), gambar.node),
+      el('div', { class: 'row' }, save, el('a', { class: 'btn btn-ghost', href: k ? hrefV(k.asset_no) : '#/kenderaan' }, 'Batal'))));
+}
+
+/** Audit tab Audit: kad kenderaan dengan butang audit. */
+function vehicleAuditCard(k) {
+  return el('article', { class: 'am-card' },
+    el('div', { class: 'top' },
+      el('div', { style: 'min-width:0' }, el('a', { class: 'am-link', href: hrefV(k.asset_no) }, el('strong', { class: 'am-plate' }, k.serial_no)),
+        el('div', { class: 'sn' }, `No. ${k.asset_no} · ${[k.kategori, vName(k)].filter(Boolean).join(' · ')}`),
+        el('div', { class: 'meta' }, icon('map-pin'), ' ', k.lokasi || '-', ` · PIC ${k.pic_nama || 'tiada'}`, typeof k.bil_kandungan === 'number' ? ` · ${k.bil_kandungan} barang` : '')),
+      el('div', { class: 'chips' }, vAuditBadge(k))),
+    k.last_audit_date ? el('div', { class: 'meta' }, `Audit terakhir ${formatDate(k.last_audit_date)} (${k.audit_status || '-'})`) : null,
+    el('div', { class: 'row', style: 'margin-top:8px' },
+      el('a', { class: 'btn btn-sm' + (k.diaudit_bulan_ini ? ' btn-secondary' : ''), href: hrefV(k.asset_no, 'audit') }, icon('clipboard-check'), k.diaudit_bulan_ini ? 'Audit semula' : 'Audit kenderaan')));
+}
+
+/**
+ * Audit kenderaan (PIC / auditor / admin): keadaan Baik / Rosak, setiap barang Ada / Tiada / Rosak (tiada pilihan
+ * lalai: mesti ditanda), satu gambar kenderaan (wajib). Status barang dalam sistem tidak diubah; admin dimaklumkan.
+ */
+async function renderVehicleAudit(v, no) {
+  const c = await call('vehicleChecklist', { asset_no: no });
+  const k = c.kenderaan;
+  const state = new Map(c.dijangka.map((x) => [x.asset_no, { status: '', catatan: '' }]));
+  const err = errBox();
+  const prog = el('strong', { class: 'num' });
+  const syncProg = () => {
+    const done = [...state.values()].filter((s) => s.status).length;
+    clear(prog).append(`${done} / ${state.size} barang ditanda`);
+  };
+  const vNote = el('textarea', { class: 'input', rows: 3, maxlength: 500, placeholder: 'Contoh: tayar belakang botak, lampu brek kiri tak menyala' });
+  const vHint = el('span', { class: 'hint' }, 'Pilihan bila Baik.');
+  const keadaan = segmented([['Baik', 'Baik'], ['Rosak', 'Rosak']], '', (x) => { clear(vHint).append(x === 'Rosak' ? 'Wajib: nyatakan kerosakan.' : 'Pilihan bila Baik.'); });
+  const pic = filePicker({ label: 'Gambar kenderaan', accept: 'image/*', pdf: false, camera: true, hint: 'Wajib: tangkap gambar kenderaan sekarang.' });
+  const rows = c.dijangka.map((x) => {
+    const s = state.get(x.asset_no);
+    const note = el('textarea', { class: 'input', rows: 2, maxlength: 500, placeholder: 'Catatan, contoh: tak jumpa dalam kenderaan / kabel putus', hidden: true });
+    note.addEventListener('input', () => { s.catatan = note.value; });
+    const node = el('div', { class: 'am-item' });
+    const seg = segmented([['Ada', 'Ada'], ['Tiada', 'Tiada'], ['Rosak', 'Rosak']], '', (st) => {
+      s.status = st; note.hidden = st === 'Ada'; node.classList.toggle('bad', st !== 'Ada'); syncProg();
+    });
+    Object.assign(s, { seg, note, node });
+    append(node,
+      el('div', { class: 'am-item-h' },
+        el('div', { class: 'grow' }, el('strong', null, [x.make, x.model].filter(Boolean).join(' ') || x.kategori || 'Aset ' + x.asset_no),
+          el('div', { class: 'caption' }, `No. ${x.asset_no}${x.serial_no ? ' · SN ' + x.serial_no : ''}${x.kategori ? ' · ' + x.kategori : ''}`),
+          x.status_lepas && x.status_lepas !== 'Ada' ? el('div', { class: 'caption am-warn' }, `Audit lepas: ${x.status_lepas}`) : null),
+        seg.node),
+      note);
+    return node;
+  });
+  const allAda = el('button', { class: 'btn btn-secondary btn-sm', type: 'button' }, icon('circle-check'), 'Tanda semua Ada');
+  allAda.addEventListener('click', () => { state.forEach((s) => { s.status = 'Ada'; s.seg.set('Ada'); s.note.hidden = true; s.node.classList.remove('bad'); }); syncProg(); });
+  const submit = el('button', { class: 'btn', type: 'button' }, icon('check'), 'Simpan audit');
+  submit.addEventListener('click', () => busy(submit, async () => {
+    err.hidden = true;
+    const kd = keadaan.get();
+    if (!kd) { showErr(err, new Error('Pilih keadaan kenderaan: Baik atau Rosak.')); return; }
+    if (kd === 'Rosak' && vNote.value.trim().length < 3) { showErr(err, new Error('Nyatakan kerosakan kenderaan.')); return; }
+    const left = c.dijangka.filter((x) => !state.get(x.asset_no).status).length;
+    if (left) { showErr(err, new Error(`${left} barang belum ditanda. Tandakan setiap barang Ada, Tiada atau Rosak.`)); return; }
+    if (!pic.get()) { showErr(err, new Error('Tangkap gambar kenderaan (wajib).')); return; }
+    try {
+      const r = await call('recordVehicleAudit', {
+        asset_no: no, keadaan: kd, catatan: vNote.value, gambar: upload(pic),
+        items: c.dijangka.map((x) => { const s = state.get(x.asset_no); return { asset_no: x.asset_no, status: s.status, catatan: s.status === 'Ada' ? '' : s.catatan }; }),
+      });
+      invalidate();
+      const b = r.ringkasan;
+      toast(`Audit ${k.serial_no} disimpan: ${b.ada} Ada, ${b.tiada} Tiada, ${b.rosak} Rosak.${r.emel_admin ? ' Admin aset dimaklumkan melalui emel.' : ''}`, 'success', 6000);
+      location.hash = hrefV(no);
+    } catch (e) {
+      showErr(err, e);
+      if (e.status === 409) err.append(' ', el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => route() }, icon('refresh-cw'), 'Muat semula senarai'));
+    }
+  }));
+  syncProg();
+  append(clear(v),
+    el('div', { class: 'row' }, el('a', { class: 'btn btn-ghost btn-sm', href: hrefV(no) }, icon('arrow-left'), k.serial_no)),
+    el('div', null, el('h2', { style: 'margin:0' }, 'Audit kenderaan ', el('span', { class: 'am-plate' }, k.serial_no)),
+      el('p', { class: 'caption', style: 'margin:2px 0 0' }, [k.kategori, vName(k), k.lokasi].filter(Boolean).join(' · '), c.audit_lepas ? ` · audit lepas ${formatDate(c.audit_lepas)}` : ' · belum pernah diaudit dalam sistem')),
+    err,
+    el('section', { class: 'card stack' },
+      el('h3', { style: 'margin:0' }, '1. Keadaan kenderaan'),
+      keadaan.node,
+      el('div', { class: 'field' }, el('label', null, 'Catatan kenderaan'), vNote, vHint)),
+    el('section', { class: 'card stack' },
+      el('div', { class: 'row-between' }, el('h3', { style: 'margin:0' }, `2. Barang dalam kenderaan (${rows.length})`), rows.length ? allAda : null),
+      rows.length ? el('div', { class: 'caption' }, prog, '. Tiada / Rosak: tambah catatan. Status barang dalam sistem tidak berubah; admin aset akan semak.') : null,
+      rows.length ? el('div', { class: 'am-items' }, rows) : el('p', { class: 'muted', style: 'margin:0' }, 'Tiada peralatan direkod dalam kenderaan ini. Audit keadaan kenderaan sahaja.'),
+      c.di_luar.length ? el('details', null, el('summary', { class: 'caption' }, `Tidak perlu disemak: ${c.di_luar.length} barang kenderaan ini sedang di luar / dipinjam`),
+        el('ul', { class: 'am-plain', style: 'margin-top:8px' }, c.di_luar.map((x) => itemLine(x, true)))) : null),
+    el('section', { class: 'card stack' },
+      el('h3', { style: 'margin:0' }, '3. Gambar kenderaan', el('span', { class: 'req' }, ' *')),
+      pic.node),
+    el('div', { class: 'row' }, submit, el('a', { class: 'btn btn-ghost', href: hrefV(no) }, 'Batal')));
+}
+
 // ------------------------------------------------------------------ mula
 async function start() {
   try {
@@ -1410,19 +1990,27 @@ async function start() {
     return;
   }
   const main = document.getElementById('main');
-  root = el('div', { id: 'view' });
-  const items = [
-    { href: '#/', label: 'Papan pemuka', ikon: 'house', match: (h) => h === '#/' || h === '' },
-    { href: '#/aset', label: 'Aset', ikon: 'package', match: (h) => h.startsWith('#/aset') || h.startsWith('#/ubah') },
-    { href: '#/mobiliti', label: 'Mobiliti', ikon: 'undo-2', match: (h) => h.startsWith('#/mobiliti') },
-  ];
-  if (canAudit()) items.push({ href: '#/audit', label: 'Audit', ikon: 'clipboard-check', match: (h) => h.startsWith('#/audit') });
-  if (isAdmin()) items.push({ href: '#/kalibrasi', label: 'Kalibrasi', ikon: 'wrench', match: (h) => h.startsWith('#/kalibrasi') });
+  root = el('div', { id: 'view' }, el('div', { class: 'skeleton', style: 'height:120px' }));
   append(clear(main), root);
-  renderModuleNav(main, items);
   main.removeAttribute('aria-busy');
+  // Muat awal (tab pertama & seterusnya segera) dan tentukan menu ikut `ciri` Apps Script.
+  // Apps Script lama (tiada `ciri`): menu lama. Sheet belum setupSystem: tab Kenderaan untuk admin sahaja (notis).
+  const first = await loadAssets().catch(() => null);
+  const vehTab = Boolean(first?.ciri) && (Boolean(first.ciri.kenderaan) || isAdmin());
+  KALIB_DALAM_ASET = vehTab;
+  if (!vehiclesOnly()) {   // role roadtax sahaja: satu skrin (kenderaan), tiada menu
+    const items = [
+      { href: '#/', label: 'Papan pemuka', ikon: 'house', match: (h) => h === '#/' || h === '' },
+      { href: '#/aset', label: 'Aset', ikon: 'package', match: (h) => h.startsWith('#/aset') || h.startsWith('#/ubah') || (vehTab && h.startsWith('#/kalibrasi')) },
+    ];
+    if (vehTab) items.push({ href: '#/kenderaan', label: 'Kenderaan', ikon: 'car', match: (h) => h.startsWith('#/kenderaan') });
+    items.push({ href: '#/mobiliti', label: 'Mobiliti', ikon: 'undo-2', match: (h) => h.startsWith('#/mobiliti') });
+    if (canAudit()) items.push({ href: '#/audit', label: 'Audit', ikon: 'clipboard-check', match: (h) => h.startsWith('#/audit') });
+    // Menu maksimum 5 item: bila tab Kenderaan ada, Kalibrasi dibuka dari butang dalam Aset & papan pemuka
+    if (isAdmin() && !vehTab) items.push({ href: '#/kalibrasi', label: 'Kalibrasi', ikon: 'wrench', match: (h) => h.startsWith('#/kalibrasi') });
+    renderModuleNav(main, items);
+  }
   window.addEventListener('hashchange', route);
-  loadAssets().catch(() => {});   // muat awal: tab pertama & seterusnya segera
   await route();
 }
 

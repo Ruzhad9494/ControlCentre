@@ -1,6 +1,6 @@
 /**
  * Files.gs - fail aset di Drive (BSD 5; TRD 6 "Drive"). Corak sama dengan ClaimPro.
- * - Folder VP-Files/AMS/{Photos,Certs,Audits,Returns} dimiliki akaun sistem sahaja. TIADA "anyone with link".
+ * - Folder VP-Files/AMS/{Photos,Certs,Audits,Returns,Roadtax} dimiliki akaun sistem sahaja. TIADA "anyone with link".
  *   (Sistem lama: fail dalam folder Drive dan URL disimpan dalam Sheet yang diterbitkan sebagai CSV awam.)
  * - Fail dihidang melalui action getFile dengan semakan role. ID fail tak pernah diterima dari browser.
  * - Jenis fail disahkan dari ISI fail (magic bytes). Sijil kalibrasi: PDF atau gambar.
@@ -14,7 +14,7 @@ var FILE_TYPES = {
   'image/webp': 'webp',
   'application/pdf': 'pdf'
 };
-var FOLDERS = { gambar: 'Photos', sijil: 'Certs', audit: 'Audits', pulang: 'Returns' };
+var FOLDERS = { gambar: 'Photos', sijil: 'Certs', audit: 'Audits', pulang: 'Returns', roadtax: 'Roadtax' };
 
 function childFolder_(parent, name) {
   var it = parent.getFoldersByName(name);
@@ -53,7 +53,7 @@ function parseUpload_(up, label) {
   return { bytes: bytes, mime: mime, ext: FILE_TYPES[mime] };
 }
 
-/** Simpan ke VP-Files/AMS/<folder ikut kind>. kind: gambar | sijil | audit | pulang. Pulang fileId. */
+/** Simpan ke VP-Files/AMS/<folder ikut kind>. kind: gambar | sijil | audit | pulang | roadtax. Pulang fileId. */
 function storeFile_(parsed, ref, kind) {
   var root = DriveApp.getFolderById(prop_('ROOT_FOLDER_ID'));
   var folder = childFolder_(childFolder_(root, 'AMS'), FOLDERS[kind]);
@@ -74,6 +74,19 @@ function driveIdFromUrl_(v) {
   var m = /\/d\/([A-Za-z0-9_-]{20,})/.exec(s) || /[?&]id=([A-Za-z0-9_-]{20,})/.exec(s);
   if (m) return m[1];
   return /^[A-Za-z0-9_-]{20,}$/.test(s) ? s : '';
+}
+
+/**
+ * Gambar aset yang diganti: buang HANYA fail gambar yang dicipta AMS baharu (nama AST-..._gambar_...).
+ * Gambar audit (gambar aset terkini selepas audit) ialah bukti audit, dan fail sistem lama mungkin masih dipapar
+ * oleh sistem AMS lama yang masih digunakan: kedua-duanya TIDAK dibuang.
+ */
+function trashReplacedPhoto_(fileId) {
+  if (!fileId) return;
+  try {
+    var f = DriveApp.getFileById(String(fileId));
+    if (/^AST-[A-Za-z0-9-]*_gambar_/.test(f.getName())) f.setTrashed(true);
+  } catch (e) { /* sudah tiada / tiada akses */ }
 }
 
 function trashFile_(fileId) {

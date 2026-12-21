@@ -99,6 +99,7 @@ class MockSheet {
   insertRowsAfter(row, n) { const before = this.getMaxRows(); this.data.splice(row, 0, ...Array.from({ length: n }, () => [])); this.maxRows = before + n; }
   copyTo(ss) { const c = new MockSheet('Copy of ' + this.name); c.data = this.data.map((l) => (l ? l.slice() : [])); ss.sheets.set(c.name, c); return c; }
   deleteRow(n) { this.data.splice(n - 1, 1); }
+  clearContents() { this.data = []; return this; }
   appendRow(line) { this.data[this.getLastRow()] = Array.from(line); return this; }
   header() { return (this.data[0] || []).slice(0, this.getLastColumn()); }
   rows() {
@@ -256,7 +257,8 @@ function createGas({ props = {}, spreadsheetName = 'VP-STG-Access', userEmail = 
     },
     ScriptApp: {
       getOAuthToken: () => 'token-ujian',
-      getProjectTriggers: () => triggers.map((t) => ({ getHandlerFunction: () => t.handler })),
+      getProjectTriggers: () => triggers.map((t) => ({ getHandlerFunction: () => t.handler, _t: t })),
+      deleteTrigger: (ref) => { const i = triggers.indexOf(ref && ref._t); if (i >= 0) triggers.splice(i, 1); },
       WeekDay: { MONDAY: 'MONDAY', TUESDAY: 'TUESDAY', WEDNESDAY: 'WEDNESDAY', THURSDAY: 'THURSDAY', FRIDAY: 'FRIDAY', SATURDAY: 'SATURDAY', SUNDAY: 'SUNDAY' },
       newTrigger: (handler) => {
         const t = { handler };

@@ -45,6 +45,8 @@ function notifyAdminsReturn_(ss, list) {
 /**
  * Isnin 8:00 (BSD 6): kepada admin aset: kalibrasi luput / hampir luput, pemulangan menunggu, pinjaman lewat,
  * permohonan lanjut menunggu, tempahan minggu ini. Peringatan lewat kepada peminjam + admin: lateReminders_ (juga harian).
+ * 21/12/2026: + kenderaan belum diaudit bulan ini, kenderaan tanpa emel PIC (admin); laporan roadtax kepada HR +
+ * Strategic dan emel PIC (roadtaxReport_). Kenderaan tidak masuk bahagian kalibrasi. Tiada trigger baharu.
  */
 function weeklyReport() {
   var ss = SpreadsheetApp.openById(prop_('SPREADSHEET_ID'));
@@ -54,6 +56,7 @@ function weeklyReport() {
   assets.forEach(function (r) { byNo[String(r.asset_no)] = r; });
   var expired = [], soon = [];
   assets.forEach(function (r) {
+    if (isVehicle_(r)) return;   // kenderaan: roadtax, bukan kalibrasi
     var st = calibStatus_(r.calib_expiry, c.today, c.warn);
     var line = '- ' + r.asset_no + ' ' + assetLabel_(r) + ': ' + dateStr_(r.calib_expiry);
     if (st.status === 'Telah Luput') expired.push(line);
@@ -73,7 +76,11 @@ function weeklyReport() {
   var weekEnd = addDaysIso_(c.today, 7);
   var resWeek = resSheetRows_(ss).filter(function (x) { return resLive_(x, c.today) && dateStr_(x.tarikh_mula) <= weekEnd; })
     .map(function (x) { return '- ' + x.asset_no + ' ' + assetLabel_(byNo[String(x.asset_no)]) + ': ' + textVal_(x.pemohon_nama) + ', ' + dmy_(x.tarikh_mula) + ' hingga ' + dmy_(x.tarikh_akhir); });
-  var n = expired.length + soon.length + pending.length + late.length + extWait.length + resWeek.length;
+  var veh = assets.filter(isVehicle_);
+  var vline = function (v) { return '- ' + v.asset_no + ' ' + vehicleLabel_(v) + (textVal_(v.pic_nama) ? ', PIC ' + textVal_(v.pic_nama) : ''); };
+  var belumAudit = veh.filter(function (v) { return !auditedThisMonth_(v, c.today); }).map(vline);
+  var tiadaPic = veh.filter(function (v) { return !normEmail_(v.pic_email); }).map(vline);
+  var n = expired.length + soon.length + pending.length + late.length + extWait.length + resWeek.length + belumAudit.length + tiadaPic.length;
   if (n) {
     var parts = [];
     if (expired.length) parts.push('Kalibrasi TELAH LUPUT (' + expired.length + '):\n' + expired.join('\n'));
@@ -82,10 +89,65 @@ function weeklyReport() {
     if (late.length) parts.push('Pinjaman melebihi tempoh (' + late.length + '):\n' + late.join('\n'));
     if (extWait.length) parts.push('Permohonan lanjut menunggu kelulusan (' + extWait.length + '):\n' + extWait.join('\n'));
     if (resWeek.length) parts.push('Tempahan bermula dalam 7 hari (' + resWeek.length + '):\n' + resWeek.join('\n'));
+    if (belumAudit.length) parts.push('Kenderaan belum diaudit bulan ini (' + belumAudit.length + '):\n' + belumAudit.join('\n'));
+    if (tiadaPic.length) parts.push('Kenderaan tanpa emel PIC (' + tiadaPic.length + '): PIC tak dapat audit atau terima peringatan roadtax\n' + tiadaPic.join('\n'));
     mail_(c.settings.admin_notify_emails, '[Voltake AMS] Laporan mingguan aset ' + c.today, parts.join('\n\n') + '\n\nPortal: ' + portalLink_(c.settings, '#/') + MAIL_FOOT);
   }
+  if (veh.length) roadtaxReport_(c, veh);
   lateReminders_(ss, c);
   return n;
+}
+
+/**
+ * Isnin (21/12/2026): roadtax kenderaan -> roadtax_notify_emails (HR + Strategic Planning; kosong = admin_notify_emails):
+ * TELAH TAMAT, tamat dalam 30 / 31-60 / 61-90 hari, tiada tarikh. PIC: satu emel untuk kenderaan jagaannya yang
+ * sudah tamat atau tamat dalam 30 hari (setiap Isnin sehingga dikemas kini). Pulang bilangan emel dihantar.
+ */
+function roadtaxReport_(c, veh) {
+  var b = { tamat: [], d30: [], d60: [], d90: [], tiada: [] };
+  var byPic = {};
+  veh.forEach(function (v) {
+    var st = roadtaxStatus_(v.roadtax_expiry, c.today);
+    var line = '- ' + vehicleLabel_(v) + (textVal_(v.pic_nama) ? ', PIC ' + textVal_(v.pic_nama) : '');
+    if (st.hari === null) { b.tiada.push(line); return; }
+    var when = dmy_(v.roadtax_expiry);
+    if (st.hari < 0) b.tamat.push(line + ': tamat ' + when + ' (' + (-st.hari) + ' hari lalu)');
+    else if (st.hari <= 30) b.d30.push(line + ': ' + when + ' (' + st.hari + ' hari lagi)');
+    else if (st.hari <= 60) b.d60.push(line + ': ' + when);
+    else if (st.hari <= 90) b.d90.push(line + ': ' + when);
+    var pic = normEmail_(v.pic_email);
+    if (pic && st.hari <= 30) {
+      (byPic[pic] = byPic[pic] || []).push('- ' + vehicleLabel_(v) + ': ' + (st.hari < 0 ? 'TELAH TAMAT ' + when : 'tamat ' + when + ' (' + st.hari + ' hari lagi)'));
+    }
+  });
+  var parts = [];
+  if (b.tamat.length) parts.push('Roadtax TELAH TAMAT (' + b.tamat.length + '):\n' + b.tamat.join('\n'));
+  if (b.d30.length) parts.push('Tamat dalam 30 hari (' + b.d30.length + '):\n' + b.d30.join('\n'));
+  if (b.d60.length) parts.push('Tamat dalam 31 hingga 60 hari (' + b.d60.length + '):\n' + b.d60.join('\n'));
+  if (b.d90.length) parts.push('Tamat dalam 61 hingga 90 hari (' + b.d90.length + '):\n' + b.d90.join('\n'));
+  if (b.tiada.length) parts.push('Tiada tarikh roadtax dalam sistem (' + b.tiada.length + '):\n' + b.tiada.join('\n'));
+  var sent = 0;
+  var to = String(c.settings.roadtax_notify_emails || '').trim() || c.settings.admin_notify_emails;
+  if (parts.length && mail_(to, '[Voltake AMS] Roadtax kenderaan ' + dmy_(c.today), parts.join('\n\n') +
+    '\n\nKemas kini tarikh / dokumen roadtax di: ' + portalLink_(c.settings, '#/kenderaan') + MAIL_FOOT)) sent++;
+  Object.keys(byPic).forEach(function (email) {
+    if (mail_(email, '[Voltake AMS] Roadtax kenderaan jagaan anda',
+      'Anda PIC kenderaan berikut. Roadtax telah tamat atau akan tamat dalam 30 hari:\n' + byPic[email].join('\n') +
+      '\n\nSila maklumkan HR / Strategic Planning untuk pembaharuan. Butiran: ' + portalLink_(c.settings, '#/kenderaan') + MAIL_FOOT)) sent++;
+  });
+  return sent;
+}
+
+/** Audit kenderaan: barang Tiada / Rosak atau kenderaan Rosak -> admin aset (Strategic Planning). */
+function notifyVehicleAudit_(ss, v, keadaan, catatan, masalah, user, auditId) {
+  var s = settingsMap_(ss);
+  var lines = masalah.map(function (x) { return '- ' + x.r.asset_no + ' ' + itemLabel_(x.r) + ': ' + x.status.toUpperCase() + (x.catatan ? ' (' + x.catatan + ')' : ''); });
+  var what = [keadaan === 'Rosak' ? 'kenderaan rosak' : '', masalah.length ? masalah.length + ' barang Tiada / Rosak' : ''].filter(String).join(', ');
+  return mail_(s.admin_notify_emails, '[Voltake AMS] Audit kenderaan ' + textVal_(v.serial_no) + ': ' + what,
+    'Audit kenderaan ' + vehicleLabel_(v) + ' oleh ' + String(user.nama || '-') + ' pada ' + dmy_(todayIso_()) + ' (' + auditId + ').\n' +
+    'Keadaan kenderaan: ' + keadaan + (catatan ? ' - ' + catatan : '') + '\n' +
+    (lines.length ? '\nBarang Tiada / Rosak (' + lines.length + '):\n' + lines.join('\n') + '\n' : '') +
+    '\nStatus aset dalam sistem TIDAK diubah automatik. Semak dan ambil tindakan di: ' + portalLink_(s, '#/kenderaan/' + v.asset_no) + MAIL_FOOT);
 }
 
 /** Selang peringatan lewat (hari). Settings ulang_peringatan_lewat_hari, lalai 3, 1 hingga 30. */

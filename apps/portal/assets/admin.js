@@ -251,7 +251,7 @@ const ROLE_INFO = {
   hr: { hr_admin: 'Urus jawatan kosong & semua pemohon', interviewer: 'Temu duga pemohon department dalam skop' },
   costcalc: { user: 'Buat anggaran kos', admin: 'Urus kadar + semua anggaran' },
   gwr: { manager: 'Lihat & padam semua report department dalam skop', supervisor: 'Supervisor / Lead Supervisor (OMP). Buat report sendiri', engineer: 'Buat report sendiri', chargeman: 'Buat report sendiri', technician: 'Buat report sendiri' },
-  ams: { admin: 'Urus aset, sahkan pulang, lulus lanjutan', auditor: 'Audit aset bulanan', staff: 'Pinjam & tempah aset' },
+  ams: { admin: 'Urus aset, sahkan pulang, lulus lanjutan', auditor: 'Audit aset bulanan', staff: 'Pinjam & tempah aset', roadtax: 'HR: kenderaan & roadtax sahaja (tiada peralatan)' },
   claimpro: { staff: 'Buat tuntutan sendiri', admin: 'Admin HR: lulus / tolak (bukan tuntutan sendiri & staf HR)', ketua: 'Head of HR: lulus semua, termasuk sendiri & staf HR' },
   compliance: { hr_admin: 'Urus semua rekod pematuhan', pss: 'Urus rekod pematuhan (PSS)', staff_self: 'Sijil & rekod sendiri sahaja' },
   claimreport: { user: 'Rekod DO sendiri', admin: 'Urus semua rekod' },

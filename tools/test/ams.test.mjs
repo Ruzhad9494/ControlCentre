@@ -32,13 +32,13 @@ function setCell(gas, tab, keyCol, key, col, value) {
 
 test('setupSystem: tab, Settings, folder AMS, trigger Isnin + harian tanpa pendua; tiada tab password', () => {
   const gas = setupAmsGas();
-  assert.deepEqual([...gas.spreadsheet.sheets.keys()].sort(), ['Assets', 'AuditLog', 'Audits', 'CalibrationLog', 'Extensions', 'Movements', 'Reservations', 'Settings', '_Counters']);
+  assert.deepEqual([...gas.spreadsheet.sheets.keys()].sort(), ['Assets', 'AuditKandungan', 'AuditLog', 'Audits', 'CalibrationLog', 'Extensions', 'Movements', 'Reservations', 'RoadtaxLog', 'Settings', '_Counters', '_SyncLama']);
   gas.ctx.setupSystem();
   assert.deepEqual(gas.triggers.map((t) => [t.handler, t.weekDay, t.everyDays, t.hour]), [['weeklyReport', 'MONDAY', undefined, 8], ['dailyReminders', undefined, 1, 7]]);
   const base = gas.ctx.DriveApp.getFolderById('ams-root').folders.find((f) => f.name === 'AMS');
-  assert.deepEqual(base.folders.map((f) => f.name).sort(), ['Audits', 'Certs', 'Photos', 'Returns']);
+  assert.deepEqual(base.folders.map((f) => f.name).sort(), ['Audits', 'Certs', 'Photos', 'Returns', 'Roadtax']);
   assert.ok(!gas.spreadsheet.getSheetByName('ID PASSWORD'));
-  assert.deepEqual(gas.spreadsheet.getSheetByName('Settings').rows().map((r) => r.key), ['portal_url', 'admin_notify_emails', 'amaran_kalibrasi_hari', 'sekat_pinjam_luput', 'ulang_peringatan_lewat_hari']);
+  assert.deepEqual(gas.spreadsheet.getSheetByName('Settings').rows().map((r) => r.key), ['portal_url', 'admin_notify_emails', 'amaran_kalibrasi_hari', 'sekat_pinjam_luput', 'ulang_peringatan_lewat_hari', 'roadtax_notify_emails']);
 });
 
 test('Role ikut sistem lama: staf tak boleh tambah/kalibrasi/audit/sahkan; auditor audit sahaja; viewer 403; superadmin = admin', async () => {

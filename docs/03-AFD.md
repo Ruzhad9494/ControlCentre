@@ -192,7 +192,7 @@ flowchart TD
 | hr | `hr_admin`: Pemohon, Jawatan · `interviewer`: Papan interview |
 | costcalc | `user`: Kalkulator, Simpanan · `admin`: + Kadar |
 | gwr | semua: Borang, Outbox, Dashboard (skop ikut tahap) |
-| ams | `admin`: Aset, Kalibrasi, Mobiliti · `auditor`: + Audit · `staff`: Mobiliti (pinjaman sendiri) |
+| ams | `admin`: Aset (+ Kalibrasi), Kenderaan, Mobiliti, Audit · `auditor`: + Audit (termasuk tab Kenderaan) · `staff`: Aset, Kenderaan (paparan minimum; PIC: audit kenderaan jagaan), Mobiliti (pinjaman sendiri) · `roadtax` (HR): skrin Kenderaan sahaja, kemas kini roadtax, tiada menu |
 | claimpro | `staff`: Tuntutan saya, Sahkan terima bayaran · `admin` (HR, Head of Strategic Planner): + Kelulusan, Laporan, senarai untuk bayaran |
 | compliance | `hr_admin`, `pss`: Dashboard, Kenderaan, Chargeman, Sijil, Job log (pss) · `staff_self`: Sijil saya |
 | claimreport | `user`: Borang, Dashboard · `admin`: + edit/padam |

@@ -143,3 +143,21 @@ a.am-stat:hover, button.am-stat:hover { border-color: var(--solar-blue); }
 .am-warn { color: #8C4D00; }
 .am-bad { color: #B42318; }
 .am-plain { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+/* 21/12/2026: kenderaan, Rak / Level, audit kenderaan */
+.am-rak { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; font-size: 12.5px; font-weight: 700; color: var(--primary); background: var(--info-soft); border-radius: 8px; padding: 3px 8px; }
+.am-rak .icon { width: 13px; height: 13px; }
+.am-home { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--primary); }
+.am-home .icon { width: 14px; height: 14px; flex: none; }
+.am-plate { letter-spacing: .04em; font-variant-numeric: tabular-nums; }
+.am-upper { text-transform: uppercase; }
+.am-act-static { cursor: default; flex-wrap: wrap; }
+.am-act-static:hover { border-color: var(--border); background: var(--mist); }
+.am-act .chips { justify-content: flex-end; }
+.am-item.bad { border-color: rgba(180, 35, 24, .45); background: #FFF8F7; }
+.am-alias { display: grid; gap: 2px; max-height: 300px; overflow: auto; border: 1px solid var(--border); border-radius: 12px; padding: 6px 8px; background: var(--surface); }
+.am-alias label { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; cursor: pointer; padding: 6px 2px; min-height: 36px; }
+.am-alias label .grow { min-width: 0; overflow-wrap: anywhere; }
+.am-alias input { width: 18px; height: 18px; accent-color: var(--primary); flex: none; margin-top: 1px; }
+.am-alias label.off { opacity: .55; cursor: default; }
+.am-alias-add { flex-wrap: nowrap; }
+.am-alias-add .input { flex: 1; min-width: 0; }
