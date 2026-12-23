@@ -4,10 +4,11 @@
 // "FOR OFFICIAL SITE WORK ONLY" yang boleh digerak, diputar, disalin. Laras diingat dalam pelayar ini sahaja (nombor sahaja,
 // tiada gambar). Palang dibakar ke dalam gambar IC (kanvas), jadi ia tak boleh dibuang dari PDF.
 import { el, clear, append } from '/shared/lib/escape.js';
-import { icon, toast } from '/shared/ui/components.js';
+import { icon, toast, confirmDialog } from '/shared/ui/components.js';
+import { toBase64 } from '/shared/lib/fileprep.js';
 import { blobToImage, canvasBlob } from '/compliance-track/gambar.js';
 import { openCutter, cutCanvas, autoQuad, sudahBersih } from '/compliance-track/potong.js';
-import { isFull } from '/compliance-track/kad.js';
+import { PENUH, isFull } from '/compliance-track/kad.js';
 import {
   FR_W_MM, FR_SISI_MM, FR_H_MIN, FR_H_MAX, Z_MIN, Z_MAX, WM_MAX,
   clamp, getParams, layoutFrame, defaultBars, duplicateBar, pan, zoomTo, remember,
@@ -95,6 +96,8 @@ function render(fr) {
 // ------------------------------------------------------------------ pratonton
 /**
  * Buka pratonton. pages: nod dokumen (#sk-print); frames: senarai frame() dalam dokumen; docName: nama fail PDF.
+ * fr.rekod { nama, hantar(fail) } + fr.medan: potongan boleh disimpan ke rekod staf (fail asal diganti). fr.kongsi: fail ini mengandungi
+ * dua sisi IC, jadi kedua-dua sisi mesti disimpan serentak.
  * urls: blob URL untuk dibebaskan oleh pemanggil. Pulang { setImage(fr, img), setSatu(fr, img), status(teks), ready(), closed(), close() }.
  */
 export function openPreview({ pages, frames, docName, urls, onClose }) {
@@ -114,6 +117,8 @@ export function openPreview({ pages, frames, docName, urls, onClose }) {
   const print = el('button', { class: 'sk-btn go', type: 'button', disabled: true }, icon('printer'), 'Cetak / Simpan PDF');
   const semua = el('button', { class: 'sk-btn', type: 'button', disabled: true }, icon('image'), 'Buang latar semua IC');
   semua.addEventListener('click', buangSemua);
+  const simpanSemua = el('button', { class: 'sk-btn', type: 'button', hidden: true }, icon('upload'), 'Simpan potongan');
+  simpanSemua.addEventListener('click', () => simpan(belumSimpan()));
   back.addEventListener('click', close);
   print.addEventListener('click', () => window.print());
 
@@ -139,17 +144,18 @@ export function openPreview({ pages, frames, docName, urls, onClose }) {
   }));
   const del = btn('Padam palang', () => edit((p) => { p.wm.bars.splice(bar, 1); }));
   const buang = btn('Buang latar', async () => { const fr = sel; if (fr && !(await buangLatar(fr))) toast('Tepi kad tidak jelas dalam gambar ini. Guna Potong (crop) dan seret 4 bucu.', 'warning'); });
+  const simpanSatu = btn('Simpan ke rekod', () => simpan([sel]));
   const pisah = btn('Pisah 2 sisi', () => { const fr = sel; const dua = fr.pair.node.hidden; pisahkan(fr, dua); });
   const lab = (text, ...x) => el('label', null, text, ...x);
   const panel = el('div', { class: 'sk-panel', hidden: true, role: 'region', 'aria-label': 'Laras gambar' }, el('div', { class: 'in' },
     el('div', { class: 'rw' }, title, hint, btn('Tutup', () => select(null))),
-    el('div', { class: 'rw' }, lab('Zum', r.zoom), lab('Tinggi kotak', r.h, hVal), buang, btn('Potong (crop)', potong), pisah, btn('Reset', reset)),
+    el('div', { class: 'rw' }, lab('Zum', r.zoom), lab('Tinggi kotak', r.h, hVal), buang, btn('Potong (crop)', potong), simpanSatu, pisah, btn('Reset', reset)),
     el('div', { class: 'rw ic' }, el('span', { class: 'sk-seg' }, modeImg, modeWm), lab('', wmOn, 'Palang aktif'), bars, dup, del),
     el('div', { class: 'rw ic' }, lab('Saiz', r.s), lab('Putar', r.rot), lab('Kelegapan', r.o), btn('Samakan gaya palang pada semua IC', samakan))));
 
   const scroll = el('div', { class: 'sk-scroll' }, pages);
   const root = el('div', { id: 'sk-view', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Pratonton Senarai Kerja' },
-    el('div', { class: 'sk-bar' }, back, status, semua, print), scroll, panel);
+    el('div', { class: 'sk-bar' }, back, status, semua, simpanSemua, print), scroll, panel);
 
   // ---- simpan & lukis
   let timer = null;
@@ -158,6 +164,7 @@ export function openPreview({ pages, frames, docName, urls, onClose }) {
     render(fr);
     remember(adj, fr.key, fr.p);
     persist();
+    kira();
     if (fr === sel) sync();
   }
   function edit(fn) { if (sel && sel.p) { fn(sel.p, sel); changed(sel); } }
@@ -214,6 +221,82 @@ export function openPreview({ pages, frames, docName, urls, onClose }) {
     if (!list.length) toast('Semua gambar IC sudah dipotong.', 'info');
     else toast(`${list.length - gagal} gambar IC dipotong${gagal ? `, ${gagal} perlu dipotong sendiri (tepi kad tidak jelas)` : ''}. Semak sebelum cetak.`, gagal ? 'warning' : 'success');
   }
+  // ---- simpan potongan ke rekod staf (fail asal dalam Drive diganti, jadi semua orang dapat gambar bersih)
+  let menyimpan = false;
+  const bolehSimpan = (f) => Boolean(f && f.rekod && f.p && f.p.q && !f.node.hidden);
+  const belumSimpan = () => frames.filter(bolehSimpan);
+  function kira() {
+    const n = belumSimpan().length;
+    simpanSemua.hidden = !n && !menyimpan;
+    if (!menyimpan) simpanSemua.lastChild.textContent = `Simpan potongan ke rekod (${n})`;
+  }
+  /** Kumpulan mengikut rekod: dua sisi IC staf yang sama dihantar dalam satu permintaan. */
+  function kumpul(list) {
+    const out = new Map();
+    for (const f of list) {
+      const g = out.get(f.rekod) || new Set();
+      g.add(f);
+      const a = f.kongsi || f;
+      if (f.kongsi && !a.pair.node.hidden) { g.add(a); g.add(a.pair); }
+      out.set(f.rekod, g);
+    }
+    return [...out].map(([rekod, g]) => ({ rekod, fr: [...g] }));
+  }
+  async function simpan(list) {
+    if (menyimpan || !list.length) return;
+    const kerja = kumpul(list);
+    // Gambar dua sisi yang dipisah: sisi yang belum dipotong masih mengandungi kedua-dua sisi
+    const separuh = kerja.find((k) => k.fr.some((f) => f.kongsi && f.kongsi.satu && !f.kongsi.pair.node.hidden && !f.p.q));
+    if (separuh) { toast(`${separuh.rekod.nama}: potong depan dan belakang dahulu, kemudian simpan.`, 'warning'); return; }
+    const tunggal = kerja.filter((k) => k.fr.some((f) => f.satu && f.pair.node.hidden)).map((k) => k.rekod.nama);
+    const n = kerja.reduce((x, k) => x + k.fr.length, 0);
+    const teks = `${n} gambar (${kerja.map((k) => k.rekod.nama).join(', ')}) akan menggantikan fail asal dalam rekod. Fail asal masuk trash Drive dan boleh dipulihkan dalam 30 hari.`
+      + (tunggal.length ? ` Perhatian: ${tunggal.join(', ')} ada satu gambar IC sahaja. Jika gambar itu mengandungi dua sisi, batal dan tekan "Pisah 2 sisi" dahulu supaya sisi belakang tidak hilang.` : '');
+    if (!(await confirmDialog('Simpan potongan ke rekod?', teks, { okLabel: 'Simpan' })) || shut) return;
+    menyimpan = true;
+    [simpanSemua, simpanSatu, semua].forEach((b) => { b.disabled = true; });
+    const gagal = [];
+    let siap = 0;
+    for (const { rekod, fr } of kerja) {
+      if (shut) break;
+      siap++;
+      simpanSemua.lastChild.textContent = `Menyimpan ${siap}/${kerja.length}...`;
+      try {
+        const q0 = fr.map((f) => f.p.q);
+        const blobs = [];
+        for (const f of fr) blobs.push(await canvasBlob(cutCanvas(f.img, f.p.q || PENUH, { max: 1600, kad: f.ic })));
+        const fail = {};
+        for (let i = 0; i < fr.length; i++) fail[fr[i].medan] = { data: await toBase64(blobs[i]) };
+        await rekod.hantar(fail);
+        for (let i = 0; i < fr.length && !shut; i++) await selepasSimpan(fr[i], blobs[i], q0[i]);
+      } catch (e) {
+        if (e.status === 401) break;
+        gagal.push(`${rekod.nama}: ${e.message}`);
+      }
+    }
+    menyimpan = false;
+    if (shut) return;
+    [simpanSemua, semua].forEach((b) => { b.disabled = false; });
+    kira();
+    sync();
+    if (gagal.length) toast('Tidak disimpan: ' + gagal.join('; '), 'danger'); else toast('Potongan disimpan ke rekod staf.', 'success');
+  }
+  /** Gambar bersih jadi gambar asal bingkai; zum, kedudukan dan palang kekal. */
+  async function selepasSimpan(fr, blob, q) {
+    if (fr.kongsi) {
+      const a = fr.kongsi;
+      delete adj[a.key + ':2'];
+      a.satu = false;
+      fr.kongsi = null;
+    }
+    if (fr.p.q !== q) return;                             // dipotong semula semasa menyimpan: kekalkan yang baharu
+    fr.img = await blobToImage(blob, urls);
+    if (shut) return;
+    fr.p.n = [fr.img.naturalWidth, fr.img.naturalHeight];
+    fr.p.q = null;
+    await siapkan(fr);
+    if (!shut) changed(fr);
+  }
   async function potong() {
     if (!sel || !sel.p) return;
     const fr = sel;
@@ -239,6 +322,7 @@ export function openPreview({ pages, frames, docName, urls, onClose }) {
     render(fr);
     delete adj[fr.key];
     persist();
+    kira();
     sync();
   }
   /** Samakan GAYA (saiz, putaran, kelegapan, aktif). Kedudukan dan bilangan palang setiap IC tak diubah. */
@@ -272,6 +356,8 @@ export function openPreview({ pages, frames, docName, urls, onClose }) {
     const { p, ic } = sel;
     panel.classList.toggle('no-ic', !ic);
     title.textContent = sel.title;
+    simpanSatu.hidden = !sel.rekod;
+    simpanSatu.disabled = menyimpan || !bolehSimpan(sel);
     pisah.hidden = !(sel.pair && sel.satu);
     if (sel.pair) pisah.textContent = sel.pair.node.hidden ? 'Pisah 2 sisi' : 'Gabung semula';
     r.zoom.value = Math.round(p.z * 100);
@@ -367,7 +453,7 @@ export function openPreview({ pages, frames, docName, urls, onClose }) {
 
   // ---- buka / tutup
   function onKey(e) {
-    if (e.key !== 'Escape') return;
+    if (e.key !== 'Escape' || e.defaultPrevented) return;   // dialog pengesahan di atas dah kendalikan Esc
     e.preventDefault();
     if (sel) select(null); else close();
   }
@@ -398,6 +484,7 @@ export function openPreview({ pages, frames, docName, urls, onClose }) {
     fr.node.setAttribute('aria-label', 'Laras ' + fr.title);
     append(clear(fr.node), fr.canvas || fr.win);
     render(fr);
+    kira();
   }
   document.addEventListener('keydown', onKey);
   window.addEventListener('hashchange', close);

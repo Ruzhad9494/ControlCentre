@@ -90,6 +90,7 @@ ol.file-list li { flex-wrap: nowrap; }
 /* ---------------- Senarai Kerja: tiru senarai/index.html sistem lama (.pg, .hdr, .tbl, .ptitle, .pbox, print-frame) */
 /* Pratonton skrin penuh: bar atas, dokumen boleh skrol, panel laras di bawah */
 body.sk-open { overflow: hidden; }
+body.sk-open .modal-backdrop { z-index: 57; }
 #sk-view { position: fixed; inset: 0; z-index: 55; display: flex; flex-direction: column; background: #94A3B8; }
 .sk-bar, .sk-panel { background: #0F172A; color: #E2E8F0; }
 .sk-bar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; padding: 10px 14px; padding-top: calc(10px + env(safe-area-inset-top)); }

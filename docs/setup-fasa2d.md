@@ -124,5 +124,6 @@ Admin > Akses modul > **Compliance Track**:
 | Senarai Kerja: gambar tidak dapat dipaparkan (kotak merah) | Fail rosak, PDF berkunci atau format HEIC; muat naik semula sebagai JPG, PNG atau PDF biasa. PDF sijil: hanya muka pertama dipapar |
 | Senarai Kerja: laras gambar hilang | Laras diingat dalam pelayar itu sahaja; komputer lain, pelayar lain atau fail yang diganti bermula semula |
 | "Tepi kad tidak jelas" | Warna kad dan latar terlalu hampir, atau tepi kad terlindung. Seret 4 bucu sendiri, atau ambil gambar semula atas permukaan yang berlainan warna |
+| Tersalah simpan potongan ke rekod | Dalam 30 hari: pulihkan fail lama dari trash Drive akaun sistem (nama fail bermula dengan Staff ID), muat turun, kemudian muat naik semula melalui Sijil staf |
 | Alamat kosong di kepala Senarai Kerja | `company_address` belum diisi dalam Settings |
 | "Konfigurasi modul tidak sepadan (secret)" | `MODULE_SECRET_COMPLIANCE` tak sama dengan `MODULE_SECRET` |
