@@ -2,13 +2,14 @@
  * Actions.gs - web app Compliance Track (F-60 hingga F-64; BSD 3.7, 4.1, 4.2, 4.3; IPD 2D).
  *
  * Role (BSD 4.1; sistem lama: satu PIN admin dikongsi HR & PSS, staf kemas kini sijil dengan Staff ID sahaja):
- *   `hr_admin`    HR: semua rekod (kenderaan, chargeman, sijil & profil staf, IC), Senarai Kerja
+ *   `hr_admin`    HR: semua rekod (chargeman, sijil & profil staf, IC), Senarai Kerja
  *   `pss`         PSS: sama dengan hr_admin (sistem lama guna PIN yang sama)
  *   `staff_self`  semua staf: lihat & kemas kini sijil SENDIRI, hantar IC sendiri sekali sahaja (dengan persetujuan)
  * Identiti staf = staff_id dari sesi (VP-Access), BUKAN dari input. Ini menutup lubang sistem lama di mana sesiapa
  * boleh ubah sijil orang lain dengan menaip Staff ID orang itu.
  * IC (no. dan gambar) hanya untuk hr_admin/pss; setiap bacaan direkod (VIEW_IC). Staf tak boleh baca semula IC sendiri
  * (sama dengan sistem lama: "selepas dihantar, hubungi admin").
+ * Kenderaan (roadtax) dibuang 23/12/2026: diurus dalam AMS. Tab `Vehicles` lama tidak dibaca atau diubah lagi.
  */
 
 var ADMIN_ROLES = ['hr_admin', 'pss'];
@@ -16,7 +17,6 @@ var ALL_ROLES = ['hr_admin', 'pss', 'staff_self'];
 var ACTION_ROLES = {
   dashboard:     ADMIN_ROLES,
   getStaff:      ADMIN_ROLES,
-  saveVehicle:   ADMIN_ROLES,
   saveChargeman: ADMIN_ROLES,
   saveStaff:     ADMIN_ROLES,
   saveStaffCert: ADMIN_ROLES,
@@ -30,7 +30,7 @@ var ACTION_ROLES = {
   getFile:       ALL_ROLES
 };
 
-var LIMITS = { teks: 100, keadaan: 60, catatan: 500, sebab: 300, senarai: 60 };
+var LIMITS = { teks: 100, catatan: 500, sebab: 300, senarai: 60 };
 var IC_CONSENT_VERSION = 'v1-2026-11';   // sama dengan sistem lama
 var MIN_DATE = '1990-01-01';
 
@@ -50,7 +50,6 @@ function routeCompliance_(req) {
   switch (req.action) {
     case 'dashboard':     return dashboard_(ss, user);
     case 'getStaff':      return getStaff_(ss, user, p);
-    case 'saveVehicle':   return saveVehicle_(ss, user, p);
     case 'saveChargeman': return saveChargeman_(ss, user, p);
     case 'saveStaff':     return saveStaff_(ss, user, p);
     case 'saveStaffCert': return saveStaffCert_(ss, user, p);
@@ -115,10 +114,6 @@ function maskIc_(ic) {
   return s ? s.replace(/[0-9A-Z]/gi, '*').slice(0, Math.max(0, s.length - 4)) + s.slice(-4) : '';
 }
 
-function normPlate_(v) {
-  return String(v === null || v === undefined ? '' : v).trim().toUpperCase().replace(/\s+/g, ' ');
-}
-
 function settingsMap_(ss) {
   var out = {};
   var sh = ss.getSheetByName('Settings');
@@ -159,14 +154,6 @@ function staffById_(rows, id) {
 function auditRow_(by) {
   var now = nowIso_();
   return { created_at: now, created_by: by, updated_at: now, updated_by: by, deleted: 'FALSE', deleted_reason: '' };
-}
-
-function vehiclePublic_(r, c) {
-  var st = statusOf_(r.roadtax_expiry, c);
-  return {
-    vehicle_id: String(r.vehicle_id), jenis: String(r.jenis), plate_no: textVal_(r.plate_no), lokasi: textVal_(r.lokasi), keadaan: textVal_(r.keadaan),
-    expiry: dateStr_(r.roadtax_expiry), status: st.status, hari: st.hari, ada_fail: String(r.doc_file_id || '') !== '', catatan: textVal_(r.catatan)
-  };
 }
 
 function chargemanPublic_(r, c) {
@@ -216,8 +203,6 @@ function dashboard_(ss, user) {
     .sort(function (a, b) { return a.staff_id.localeCompare(b.staff_id, undefined, { numeric: true }); });
   return {
     hari_ini: c.today, amaran_hari: c.warn,
-    kenderaan: rows_(ss, 'Vehicles').filter(function (r) { return String(r.vehicle_id); }).map(function (r) { return vehiclePublic_(r, c); })
-      .sort(function (a, b) { return a.jenis.localeCompare(b.jenis) || a.plate_no.localeCompare(b.plate_no); }),
     chargeman: rows_(ss, 'Chargeman').filter(function (r) { return String(r.chargeman_id); }).map(function (r) { return chargemanPublic_(r, c); })
       .sort(function (a, b) { return a.solar_farm.localeCompare(b.solar_farm) || a.nama.localeCompare(b.nama); }),
     staf: staff,
@@ -236,26 +221,6 @@ function getStaff_(ss, user, p) {
   out.chargeman = rows_(ss, 'Chargeman').filter(function (r) { return String(r.staff_id).toUpperCase() === out.staff_id; }).map(function (r) { return chargemanPublic_(r, c); });
   if (out.ic_no) audit_(user.email, 'VIEW_IC', out.staff_id, 'no. IC (borang staf)');
   return out;
-}
-
-/** payload: { vehicle_id?, jenis, plate_no, lokasi, keadaan, roadtax_expiry, catatan?, dokumen?: {data} }. Plat unik. */
-function saveVehicle_(ss, user, p) {
-  var jenis = String(p.jenis || '');
-  if (VEHICLE_TYPES.indexOf(jenis) < 0) throw httpError_(400, 'Jenis mesti Kereta atau Motosikal');
-  var plate = normPlate_(p.plate_no);
-  if (!/^[A-Z0-9 -]{2,15}$/.test(plate)) throw httpError_(400, 'No. plat tak sah');
-  var f = {
-    jenis: jenis, plate_no: plate,
-    lokasi: cleanText_(p.lokasi, 'Lokasi', LIMITS.teks, true),
-    keadaan: cleanText_(p.keadaan, 'Keadaan', LIMITS.keadaan, true),
-    roadtax_expiry: cleanDate_(p.roadtax_expiry, 'Tarikh tamat roadtax', true),
-    catatan: cleanText_(p.catatan, 'Catatan', LIMITS.catatan, false)
-  };
-  return saveRecord_(ss, user, {
-    tab: 'Vehicles', idField: 'vehicle_id', prefix: 'VEH', id: p.vehicle_id, fields: f, upload: p.dokumen, label: 'Dokumen', kind: 'kenderaan',
-    unique: function (r) { return normPlate_(r.plate_no) === plate ? 'No. plat ' + plate + ' sudah didaftar' : ''; },
-    audit: 'VEHICLE', pub: function (r) { return vehiclePublic_(r, ctx_(ss)); }
-  });
 }
 
 /** payload: { chargeman_id?, staff_id?, nama, solar_farm, competency_no?, expiry_date, catatan?, dokumen? } */
@@ -414,9 +379,9 @@ function saveStaffCert_(ss, user, p) {
   return getStaff_(ss, user, { staff_id: sid });
 }
 
-/** payload: { jenis: 'kenderaan'|'chargeman'|'staf', id, sebab }. Padam lembut (sistem lama: arkib Deleted_Rows). */
+/** payload: { jenis: 'chargeman'|'staf', id, sebab }. Padam lembut (sistem lama: arkib Deleted_Rows). */
 function deleteRecord_(ss, user, p) {
-  var map = { kenderaan: ['Vehicles', 'vehicle_id'], chargeman: ['Chargeman', 'chargeman_id'], staf: ['Staff', 'staff_id'] };
+  var map = { chargeman: ['Chargeman', 'chargeman_id'], staf: ['Staff', 'staff_id'] };
   var m = map[String(p.jenis || '')];
   if (!m) throw httpError_(400, 'Jenis rekod tak sah');
   var sebab = cleanText_(p.sebab, 'Sebab', LIMITS.sebab, true);
@@ -582,8 +547,8 @@ function submitMyIc_(ss, user, p) {
 // ---------------------------------------------------------------- fail
 
 /**
- * payload: { jenis: 'kenderaan'|'chargeman'|'sijil'|'ic_depan'|'ic_belakang', id?, staff_id?, sijil?, pratonton? }
- * kenderaan: admin. chargeman: admin atau chargeman itu sendiri. sijil: admin atau pemilik. IC: admin sahaja (VIEW_IC).
+ * payload: { jenis: 'chargeman'|'sijil'|'ic_depan'|'ic_belakang', id?, staff_id?, sijil?, pratonton? }
+ * chargeman: admin atau chargeman itu sendiri. sijil: admin atau pemilik. IC: admin sahaja (VIEW_IC).
  */
 function getFile_(ss, user, p) {
   var jenis = String(p.jenis || '');
@@ -592,11 +557,10 @@ function getFile_(ss, user, p) {
   var deny = function (what) { audit_(user.email, 'FORBIDDEN', 'getFile', what); return httpError_(403, 'Tiada kebenaran'); };
   var fileId = '';
   var ref = '';
-  if (jenis === 'kenderaan' || jenis === 'chargeman') {
-    var m = jenis === 'kenderaan' ? ['Vehicles', 'vehicle_id'] : ['Chargeman', 'chargeman_id'];
-    var r = rows_(ss, m[0]).filter(function (x) { return String(x[m[1]]) === String(p.id || ''); })[0];
+  if (jenis === 'chargeman') {
+    var r = rows_(ss, 'Chargeman').filter(function (x) { return String(x.chargeman_id) === String(p.id || ''); })[0];
     if (!r) throw httpError_(404, 'Rekod tidak dijumpai');
-    if (!admin && !(jenis === 'chargeman' && mine && String(r.staff_id).toUpperCase() === mine)) throw deny(jenis + ' ' + p.id);
+    if (!admin && !(mine && String(r.staff_id).toUpperCase() === mine)) throw deny(jenis + ' ' + p.id);
     fileId = String(r.doc_file_id || '');
     ref = String(p.id);
   } else if (jenis === 'sijil') {

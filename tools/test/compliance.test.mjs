@@ -23,17 +23,17 @@ const IC = { setuju: true, versi: 'v1-2026-11', ic_no: '900101075123', depan: { 
 
 test('setupSystem: tab, Settings, folder Compliance (termasuk IC), trigger Isnin', () => {
   const gas = setupComplianceGas();
-  assert.deepEqual([...gas.spreadsheet.sheets.keys()].sort(), ['AuditLog', 'Chargeman', 'JobLog', 'Settings', 'Staff', 'StaffCerts', 'Vehicles', '_Counters']);
+  assert.deepEqual([...gas.spreadsheet.sheets.keys()].sort(), ['AuditLog', 'Chargeman', 'JobLog', 'Settings', 'Staff', 'StaffCerts', '_Counters']);
   gas.ctx.setupSystem();
   assert.deepEqual(gas.triggers.map((t) => [t.handler, t.weekDay, t.hour]), [['weeklyReport', 'MONDAY', 8]]);
   const base = gas.ctx.DriveApp.getFolderById('comp-root').folders.find((f) => f.name === 'Compliance');
-  assert.deepEqual(base.folders.map((f) => f.name).sort(), ['Chargeman', 'IC', 'StaffCerts', 'Vehicles']);
+  assert.deepEqual(base.folders.map((f) => f.name).sort(), ['Chargeman', 'IC', 'StaffCerts']);
   assert.equal(gas.spreadsheet.getSheetByName('Settings').rows().find((r) => r.key === 'amaran_hari').value, '60', 'lalai sistem lama 60 hari');
 });
 
 test('Role: staff_self tak boleh buka dashboard / ubah rekod / Senarai Kerja; hr_admin & pss boleh', async () => {
   const gas = setupComplianceGas();
-  for (const a of ['dashboard', 'saveVehicle', 'saveChargeman', 'saveStaff', 'saveStaffCert', 'deleteRecord', 'senaraiData', 'logJob', 'listJobs', 'getStaff']) {
+  for (const a of ['dashboard', 'saveChargeman', 'saveStaff', 'saveStaffCert', 'deleteRecord', 'senaraiData', 'logJob', 'listJobs', 'getStaff']) {
     assert.equal((await call(gas, U.ali, a, {})).status, 403, a);
   }
   assert.equal((await call(gas, U.view, 'mySummary', {})).status, 403);
@@ -41,27 +41,18 @@ test('Role: staff_self tak boleh buka dashboard / ubah rekod / Senarai Kerja; hr
   assert.equal(ok(await call(gas, U.pss, 'dashboard', {})).staf.length, 0);
 });
 
-test('Kenderaan: kereta & motosikal, plat unik (dinormalkan), tarikh wajib, status tamat / hampir tamat / sah', async () => {
+test('Kenderaan dibuang (diurus dalam AMS): tiada action / data; tab Vehicles lama tidak disentuh', async () => {
   const gas = setupComplianceGas();
-  const V = { jenis: 'Kereta', plate_no: 'vaa 1234', lokasi: 'HQ', keadaan: 'Baik', roadtax_expiry: myt(-1) };
-  const v = ok(await call(gas, U.hr, 'saveVehicle', V));
-  assert.equal(v.plate_no, 'VAA 1234');
-  assert.equal(v.status, 'expired');
-  assert.equal((await call(gas, U.pss, 'saveVehicle', { ...V, plate_no: 'VAA  1234' })).status, 409);
-  assert.equal((await call(gas, U.hr, 'saveVehicle', { ...V, plate_no: 'X1', roadtax_expiry: '' })).status, 400);
-  assert.equal((await call(gas, U.hr, 'saveVehicle', { ...V, plate_no: 'X1', jenis: 'Lori' })).status, 400);
-  ok(await call(gas, U.hr, 'saveVehicle', { ...V, jenis: 'Motosikal', plate_no: 'PKA 77', roadtax_expiry: myt(60), dokumen: { data: PDF_B64 } }));
-  ok(await call(gas, U.hr, 'saveVehicle', { ...V, plate_no: 'WXY 9', roadtax_expiry: myt(61) }));
-  const d = ok(await call(gas, U.hr, 'dashboard', {}));
-  assert.deepEqual(d.kenderaan.map((x) => [x.plate_no, x.status]), [['VAA 1234', 'expired'], ['WXY 9', 'active'], ['PKA 77', 'expiring']]);
-  const e = ok(await call(gas, U.hr, 'saveVehicle', { ...V, vehicle_id: v.vehicle_id, keadaan: 'Servis', roadtax_expiry: myt(300) }));
-  assert.equal(e.keadaan, 'Servis');
-  assert.equal(e.status, 'active');
-  assert.equal(ok(await call(gas, U.hr, 'getFile', { jenis: 'kenderaan', id: d.kenderaan[2].vehicle_id })).mime, 'application/pdf');
-  assert.equal((await call(gas, U.ali, 'getFile', { jenis: 'kenderaan', id: d.kenderaan[2].vehicle_id })).status, 403);
-  assert.equal((await call(gas, U.hr, 'deleteRecord', { jenis: 'kenderaan', id: v.vehicle_id })).status, 400, 'sebab wajib');
-  ok(await call(gas, U.hr, 'deleteRecord', { jenis: 'kenderaan', id: v.vehicle_id, sebab: 'Kereta dijual' }));
-  assert.equal(ok(await call(gas, U.hr, 'dashboard', {})).kenderaan.length, 2);
+  const lama = [['vehicle_id', 'plate_no', 'roadtax_expiry', 'doc_file_id', 'deleted'], ['VEH-00001', 'VAA 1234', myt(-3), 'fail-lama', 'FALSE']];
+  const sh = gas.spreadsheet.insertSheet('Vehicles');
+  sh.data = lama.map((x) => [...x]);
+  gas.ctx.setupSystem();
+  assert.deepEqual(JSON.parse(JSON.stringify(sh.data.filter((x) => x[0]).map((x) => x.slice(0, 5)))), lama);
+  assert.equal('kenderaan' in ok(await call(gas, U.hr, 'dashboard', {})), false);
+  assert.ok((await call(gas, U.hr, 'saveVehicle', { jenis: 'Kereta', plate_no: 'A1' })).status >= 400);
+  assert.equal((await call(gas, U.hr, 'getFile', { jenis: 'kenderaan', id: 'VEH-00001' })).status, 400);
+  assert.equal((await call(gas, U.hr, 'deleteRecord', { jenis: 'kenderaan', id: 'VEH-00001', sebab: 'ujian' })).status, 400);
+  assert.equal(gas.ctx.weeklyReport(), 0, 'roadtax tidak lagi dalam laporan Isnin Compliance');
 });
 
 test('Staf kemas kini sijil SENDIRI sahaja: identiti dari sesi, bukan Staff ID dalam input (lubang sistem lama ditutup)', async () => {
@@ -168,46 +159,41 @@ test('Senarai Kerja: data staf + IC untuk admin sahaja, dilog (Job_Log), tajuk i
   assert.deepEqual([jobs[0].bil_orang, jobs[0].staff_ids, jobs[0].sijil, jobs[0].dibuat_oleh_nama], [2, 'VES007, VES010', 'CIDB,NIOSH,CM', 'Chong PSS']);
 });
 
-test('Import sistem lama: Kereta/Motosikal/Chargeman/Cert (lebar -> panjang), header bukan baris 1, ulang = dilangkau', () => {
+test('Import sistem lama: Chargeman/Cert (lebar -> panjang), header bukan baris 1, ulang = dilangkau', () => {
   const gas = setupComplianceGas();
   const id = '1AbCdEfGhIjKlMnOpQrStUvWxYz012345';
   const put = (name, data) => { gas.spreadsheet.insertSheet(name).data = data; };
-  put('IMPORT_KERETA', [['ROADTAX KERETA'], ['No', 'Plate No.', 'Location', 'Condition', 'Expired Date', 'Document'], [1, 'vaa 1234', 'HQ', 'Baik', '25/12/2026', `https://drive.google.com/file/d/${id}/view`], [2, 'WXY 9', 'Site', 'Servis', 'tiada', '']]);
-  put('IMPORT_MOTOSIKAL', [['No', 'Plate No.', 'Location', 'Condition', 'Expired Date', 'Document'], [1, 'PKA 77', 'HQ', 'Baik', '01/02/2027', '']]);
-  put('IMPORT_CHARGEMAN', [['No', 'Solar Farm', 'Chargeman Name', 'Competency No.', 'Expiry Date', 'Document', 'ID'], [1, 'LSS4', 'Ali', 'CM-1', '10/10/2027', '', 'ves007']]);
+  put('IMPORT_CHARGEMAN', [['SENARAI KOMPETENSI'], ['No', 'Solar Farm', 'Chargeman Name', 'Competency No.', 'Expiry Date', 'Document', 'ID'], [1, 'LSS4', 'Ali', 'CM-1', '10/10/2027', '', 'ves007']]);
   put('IMPORT_CERT', [['ID', 'NAME', 'CIDB', 'CIDB Cert', 'NIOSH', 'Niosh Cert', 'Working at Height', 'WaH Cert', 'First Aid', 'First Aid Cert', 'IC', 'IC Attachment', 'Designation'],
     ['VES007', 'Ali', '15/03/2027', `https://drive.google.com/open?id=${id}`, '', '', '01/01/2026', '', '', '', '900101075123', `https://drive.google.com/file/d/${id}/view`, 'Technician'],
     ['VES008', 'Abu', '', '', 'salah', '', '', '', '', '', '12', '', '']]);
   const r = gas.ctx.importOldData();
-  assert.deepEqual([...r.ditambah], ['Kereta: 2', 'Motosikal: 1', 'Chargeman: 1', 'Staf: 2, sijil: 3']);
-  assert.ok(r.amaran.some((w) => /WXY 9/.test(w)));
+  assert.deepEqual([...r.ditambah], ['Chargeman: 1', 'Staf: 2, sijil: 3']);
   assert.ok(r.amaran.some((w) => /VES008: no. IC/.test(w)));
-  const v = gas.spreadsheet.getSheetByName('Vehicles').rows();
-  assert.deepEqual([v[0].plate_no, v[0].roadtax_expiry, v[0].doc_file_id, v[2].jenis], ['VAA 1234', '2026-12-25', id, 'Motosikal']);
   assert.equal(gas.spreadsheet.getSheetByName('Chargeman').rows()[0].staff_id, 'VES007');
   const st = gas.spreadsheet.getSheetByName('Staff').rows();
   assert.deepEqual([st[0].ic_no, st[0].ic_front_file_id, st[0].designation, st[1].ic_no], ['900101-07-5123', id, 'Technician', '']);
   const certs = gas.spreadsheet.getSheetByName('StaffCerts').rows();
   assert.deepEqual(certs.map((c) => [c.staff_id, c.jenis, c.expiry_date, c.cert_file_id]), [['VES007', 'CIDB', '2027-03-15', id], ['VES007', 'WAH', '2026-01-01', ''], ['VES008', 'NIOSH', '', '']]);
-  assert.deepEqual([...gas.ctx.importOldData().ditambah], ['Kereta: 0', 'Motosikal: 0', 'Chargeman: 0', 'Staf: 0, sijil: 0']);
+  assert.deepEqual([...gas.ctx.importOldData().ditambah], ['Chargeman: 0', 'Staf: 0, sijil: 0']);
 });
 
 test('Laporan Isnin: dikumpul 30/60/90 hari; staf diemel untuk sijil sendiri; tiada no. IC', async () => {
   const gas = setupComplianceGas();
-  ok(await call(gas, U.hr, 'saveVehicle', { jenis: 'Kereta', plate_no: 'A1', lokasi: 'HQ', keadaan: 'Baik', roadtax_expiry: myt(-3) }));
-  ok(await call(gas, U.hr, 'saveVehicle', { jenis: 'Kereta', plate_no: 'A2', lokasi: 'HQ', keadaan: 'Baik', roadtax_expiry: myt(45) }));
-  ok(await call(gas, U.hr, 'saveVehicle', { jenis: 'Kereta', plate_no: 'A3', lokasi: 'HQ', keadaan: 'Baik', roadtax_expiry: myt(200) }));
+  ok(await call(gas, U.hr, 'saveChargeman', { nama: 'Chong', solar_farm: 'S1', expiry_date: myt(-3) }));
+  ok(await call(gas, U.hr, 'saveChargeman', { nama: 'Chong', solar_farm: 'S2', expiry_date: myt(45) }));
+  ok(await call(gas, U.hr, 'saveChargeman', { nama: 'Chong', solar_farm: 'S3', expiry_date: myt(200) }));
   ok(await call(gas, U.ali, 'saveMyCert', { jenis: 'NIOSH', expiry_date: myt(10) }));
   ok(await call(gas, U.ali, 'submitMyIc', IC));
   ok(await call(gas, U.hr, 'saveChargeman', { nama: 'Abu', solar_farm: 'LSS', expiry_date: myt(80) }));
   gas.mails.length = 0;
   assert.equal(gas.ctx.weeklyReport(), 4);
   const rep = gas.mails.find((m) => m.to === 'hr-pss@example.test');
-  assert.match(rep.body, /TELAH TAMAT \(1\):\n- Roadtax Kereta A1/);
+  assert.match(rep.body, /TELAH TAMAT \(1\):\n- Chargeman Chong @ S1/);
   assert.match(rep.body, /Tamat dalam 30 hari \(1\):\n- NIOSH \(NTSP\) Ali Technician/);
   assert.match(rep.body, /31-60 hari \(1\)/);
   assert.match(rep.body, /61-90 hari \(1\):\n- Chargeman Abu/);
-  assert.ok(!rep.body.includes('A3'));
+  assert.ok(!rep.body.includes('S3'));
   assert.ok(!rep.body.includes('900101'));
   const ali = gas.mails.find((m) => m.to === 'ali@gmail.com');
   assert.match(ali.body, /NIOSH/);

@@ -7,7 +7,7 @@ Dibina ikut sistem lama "UniTrack" (`voltake-energy/Compliance-Track`). Perbandi
 | Role Compliance | Untuk siapa | Boleh |
 |---|---|---|
 | `staff_self` | Semua staf | "Sijil saya": kemas kini tarikh & muat naik sijil **sendiri**; hantar IC sendiri sekali (dengan persetujuan) |
-| `pss` | Pasukan PSS | Semua: kenderaan, chargeman, sijil semua staf, IC, Senarai Kerja |
+| `pss` | Pasukan PSS | Semua: chargeman, sijil semua staf, IC, Senarai Kerja |
 | `hr_admin` | HR | Sama dengan `pss` (sistem lama: satu PIN admin dikongsi HR & PSS) |
 
 Staf yang juga admin (HR / PSS) perlu `staff_self` juga untuk kemas kini sijil sendiri. Superadmin portal dikira admin Compliance.
@@ -33,7 +33,7 @@ Drive `systems@voltake.com` > **sheets.new** > namakan tepat **`VP-Compliance`**
 | Property | Nilai |
 |---|---|
 | `SPREADSHEET_ID` | ID Sheet `VP-Compliance` |
-| `ROOT_FOLDER_ID` | ID folder `VP-Files` (sama dengan modul lain; cipta `Compliance/Vehicles`, `Chargeman`, `StaffCerts`, `IC`) |
+| `ROOT_FOLDER_ID` | ID folder `VP-Files` (sama dengan modul lain; cipta `Compliance/Chargeman`, `StaffCerts`, `IC`) |
 | `MODULE_SECRET` | Rentetan rawak baharu, minimum 32 aksara (jangan guna semula secret modul lain) |
 | `ENV` | `prod` |
 
@@ -42,7 +42,7 @@ $b = New-Object byte[] 48; [Security.Cryptography.RandomNumberGenerator]::Create
 ```
 
 1. Run **`checkConfig`** → `checkConfig OK (ENV=prod)`.
-2. Run **`setupSystem`** (benarkan Drive + emel). Log: `setupSystem selesai: VP-Compliance | Vehicles (baru) | Chargeman (baru) | Staff (baru) | StaffCerts (baru) | JobLog (baru) | Settings (baru) | ...`
+2. Run **`setupSystem`** (benarkan Drive + emel). Log: `setupSystem selesai: VP-Compliance | Chargeman (baru) | Staff (baru) | StaffCerts (baru) | JobLog (baru) | Settings (baru) | ...`
 3. Tab **Settings**, isi `value`:
    - `portal_url`: `https://portal.voltake.com`
    - `notify_emails`: emel HR dan PSS untuk laporan Isnin (pisah koma)
@@ -57,16 +57,16 @@ Dalam Sheet UniTrack **lama**, untuk setiap tab di bawah: klik A1 > **Ctrl+A**, 
 
 | Tab lama | Tab baharu dalam VP-Compliance |
 |---|---|
-| Kereta | `IMPORT_KERETA` |
-| Motosikal | `IMPORT_MOTOSIKAL` |
 | Chargeman | `IMPORT_CHARGEMAN` |
 | Cert | `IMPORT_CERT` |
 
-Kemudian Apps Script > Run **`importOldData`**. Log contoh: `importOldData: Kereta: 12, Motosikal: 5, Chargeman: 18, Staf: 64, sijil: 190 | Amaran: ...`. Tab yang tiada dilangkau. Selamat dijalankan semula (rekod yang dah ada dilangkau).
+Kemudian Apps Script > Run **`importOldData`**. Log contoh: `importOldData: Chargeman: 18, Staf: 64, sijil: 190 | Amaran: ...`. Tab yang tiada dilangkau. Selamat dijalankan semula (rekod yang dah ada dilangkau).
 
-Yang dibawa: semua kenderaan, chargeman (dengan lajur ID untuk padanan staf), dan dari tab Cert: Staff ID, nama, designation, no. IC, IC Attachment (sebagai IC depan), 4 jenis sijil + pautan fail. Pautan Drive lama disimpan sebagai ID fail; fail kekal di folder lama.
+Kenderaan diimport dalam AMS, bukan di sini (`docs/setup-ams-kenderaan.md`).
 
-Selepas semak, padam keempat-empat tab `IMPORT_*` (ia mengandungi no. IC).
+Yang dibawa: chargeman (dengan lajur ID untuk padanan staf), dan dari tab Cert: Staff ID, nama, designation, no. IC, IC Attachment (sebagai IC depan), 4 jenis sijil + pautan fail. Pautan Drive lama disimpan sebagai ID fail; fail kekal di folder lama.
+
+Selepas semak, padam tab `IMPORT_*` (ia mengandungi no. IC).
 
 > **Penting: Staff ID mesti sama dengan portal.** Staf dikenal pasti melalui Staff ID dalam Admin > Staf portal. Jika ID dalam tab Cert lama (contoh `VES007`) berbeza dengan portal (contoh `VE0007`), staf itu akan nampak "Sijil saya" kosong. Betulkan sama ada dalam portal atau dalam tab `Staff` / `StaffCerts` / `Chargeman` sebelum go-live.
 
@@ -97,8 +97,8 @@ Admin > Akses modul > **Compliance Track**:
 | # | Ujian | Lulus bila |
 |---|---|---|
 | 1 | HR buka Dashboard | Jumlah sama dengan sistem lama; tukar ambang 30 / 60 / 90 mengubah kiraan "Hampir tamat" |
-| 2 | Kenderaan > Tambah dengan no. plat yang sudah ada | Ditolak: "sudah didaftar" |
-| 3 | Kenderaan > CSV, dan WhatsApp | CSV dibuka dalam Excel; WhatsApp terbuka dengan teks peringatan |
+| 2 | Chargeman > Tambah dengan no. kompetensi dan solar farm yang sudah ada | Ditolak: "sudah wujud" |
+| 3 | Chargeman > CSV, dan WhatsApp | CSV dibuka dalam Excel; WhatsApp terbuka dengan teks peringatan |
 | 4 | Staf biasa (telefon) buka Compliance Track | Terus ke "Sijil saya"; tiada menu lain |
 | 5 | Staf kemas kini tarikh CIDB + muat naik gambar sijil | Status dikemas kini; HR nampak dalam Sijil staf |
 | 6 | Staf cuba ubah sijil staf lain (curl ke `/api/compliance/saveMyCert` dengan `staff_id` lain) | Sijil sendiri yang berubah, bukan orang lain |
@@ -106,7 +106,7 @@ Admin > Akses modul > **Compliance Track**:
 | 8 | Staf hantar IC kali kedua | Ditolak: "hubungi HR" |
 | 9 | Staf cuba buka `/api/compliance/getFile` jenis `ic_depan` | 403 |
 | 10 | PSS: Senarai Kerja > isi kerja, tempat > pilih 2 staf (satu tiada IC) | Amaran merah untuk staf tiada IC |
-| 11 | Jana > Cetak / simpan PDF | PDF A4: muka jadual + satu muka setiap staf; IC bertanda "FOR OFFICIAL SITE WORK ONLY" |
+| 11 | Jana > klik gambar > gerak, zum, Potong (crop), Gerak palang > Cetak / Simpan PDF | PDF A4 sama dengan pratonton: muka jadual + satu muka setiap staf; IC bertanda "FOR OFFICIAL SITE WORK ONLY" |
 | 12 | Senarai Kerja > Log senarai | Rekod baharu dengan bilangan staf |
 | 13 | Sheet `VP-Compliance` > AuditLog | Ada `VIEW_IC` untuk setiap kali IC dibaca |
 | 14 | Folder `VP-Files/Compliance/IC` | Tiada "anyone with link" |
@@ -121,6 +121,7 @@ Admin > Akses modul > **Compliance Track**:
 | Staf nampak "Staff ID anda belum didaftar" | Staff ID kosong dalam Admin > Staf portal |
 | Staf nampak sijil kosong walaupun ada dalam sistem lama | Staff ID portal berbeza dengan ID dalam tab Cert lama (lihat Langkah 5) |
 | Senarai Kerja: "Fail tidak dapat dibuka" untuk IC / sijil lama | `systems@voltake.com` tiada akses ke folder Drive lama |
-| Senarai Kerja: "lampiran PDF tidak dapat dipapar" | Sijil dalam PDF tanpa pratonton; sertakan fail asal secara berasingan, atau muat naik gambar sijil |
+| Senarai Kerja: gambar tidak dapat dipaparkan (kotak merah) | Fail rosak, PDF berkunci atau format HEIC; muat naik semula sebagai JPG, PNG atau PDF biasa. PDF sijil: hanya muka pertama dipapar |
+| Senarai Kerja: laras gambar hilang | Laras diingat dalam pelayar itu sahaja; komputer lain, pelayar lain atau fail yang diganti bermula semula |
 | Alamat kosong di kepala Senarai Kerja | `company_address` belum diisi dalam Settings |
 | "Konfigurasi modul tidak sepadan (secret)" | `MODULE_SECRET_COMPLIANCE` tak sama dengan `MODULE_SECRET` |

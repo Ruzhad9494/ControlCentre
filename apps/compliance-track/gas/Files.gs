@@ -1,6 +1,7 @@
 /**
  * Files.gs - dokumen Compliance di Drive (BSD 5; TRD 6 "Drive"). Corak sama dengan ClaimPro/AMS.
- * - Folder VP-Files/Compliance/{Vehicles,Chargeman,StaffCerts,IC} dimiliki akaun sistem sahaja.
+ * - Folder VP-Files/Compliance/{Chargeman,StaffCerts,IC} dimiliki akaun sistem sahaja.
+ *   Folder Vehicles lama JANGAN dipadam: dokumen roadtax dalam AMS masih menunjuk ke fail di situ.
  *   Sistem lama: setiap fail dikongsi "ANYONE_WITH_LINK" (setSharing) -> TIDAK lagi.
  * - Salinan IC dalam folder IC, hanya dibaca hr_admin/pss melalui getFile (direkod VIEW_IC).
  * - Jenis fail disahkan dari ISI fail (magic bytes).
@@ -14,7 +15,7 @@ var FILE_TYPES = {
   'image/webp': 'webp',
   'application/pdf': 'pdf'
 };
-var FOLDERS = { kenderaan: 'Vehicles', chargeman: 'Chargeman', sijil: 'StaffCerts', ic: 'IC' };
+var FOLDERS = { chargeman: 'Chargeman', sijil: 'StaffCerts', ic: 'IC' };
 
 function childFolder_(parent, name) {
   var it = parent.getFoldersByName(name);
@@ -53,7 +54,7 @@ function parseUpload_(up, label) {
   return { bytes: bytes, mime: mime, ext: FILE_TYPES[mime] };
 }
 
-/** Simpan ke VP-Files/Compliance/<folder ikut kind>. kind: kenderaan | chargeman | sijil | ic. Pulang fileId. */
+/** Simpan ke VP-Files/Compliance/<folder ikut kind>. kind: chargeman | sijil | ic. Pulang fileId. */
 function storeFile_(parsed, ref, kind) {
   var root = DriveApp.getFolderById(prop_('ROOT_FOLDER_ID'));
   var folder = childFolder_(childFolder_(root, 'Compliance'), FOLDERS[kind]);
@@ -81,11 +82,10 @@ function trashFile_(fileId) {
   try { DriveApp.getFileById(String(fileId)).setTrashed(true); } catch (e) { /* sudah tiada */ }
 }
 
-/** Baca fail untuk dihidang kepada pemilik/admin: { mime, nama, data(base64) }. */
-/** pratonton: PDF ditukar ke gambar kecil (Senarai Kerja). Gagal -> fail asal. */
+/** pratonton: PDF / HEIC ditukar ke gambar kecil Drive (Senarai Kerja, bila pelayar gagal melukis fail asal). Gagal -> fail asal. */
 function readPreview_(fileId) {
   var file = DriveApp.getFileById(String(fileId));
-  if (file.getMimeType() === 'application/pdf') {
+  if (['application/pdf', 'image/heic', 'image/heif'].indexOf(file.getMimeType()) >= 0) {
     try {
       var thumb = file.getThumbnail();
       if (thumb) return { mime: thumb.getContentType() || 'image/png', nama: file.getName(), data: Utilities.base64Encode(thumb.getBytes()), pratonton: true };
@@ -94,6 +94,7 @@ function readPreview_(fileId) {
   return readFile_(fileId);
 }
 
+/** Baca fail untuk dihidang kepada pemilik/admin: { mime, nama, data(base64) }. */
 function readFile_(fileId) {
   var file = DriveApp.getFileById(String(fileId));
   var blob = file.getBlob();

@@ -2,7 +2,7 @@
  * Schema.gs - struktur tab VP-Compliance (BSD 3.7) + seed (BSD 6).
  *
  * Dibina ikut sistem lama voltake-energy/Compliance-Track ("UniTrack"), dibaca 20/11/2026:
- *   Kereta + Motosikal (No, Plate No., Location, Condition, Expired Date, Document) -> Vehicles (jenis Kereta/Motosikal)
+ *   Kereta + Motosikal -> AMS tab Kenderaan (dibuang dari sini 23/12/2026; tab `Vehicles` lama dibiarkan, tidak digunakan)
  *   Chargeman (No, Solar Farm, Chargeman Name, Competency No., Expiry Date, Document, ID) -> Chargeman
  *   Cert (format lebar: ID, NAME, CIDB, CIDB Cert, NIOSH, Niosh Cert, Working at Height, WaH Cert, First Aid,
  *         First Aid Cert, IC, IC Attachment, Designation) -> Staff (profil + IC) + StaffCerts (format panjang)
@@ -22,10 +22,8 @@ var CERT_TYPES = [
   { key: 'FA',    label: 'First Aid',         dateCol: 'first aid',         fileCol: 'first aid cert', def: false }
 ];
 var CERT_KEYS = CERT_TYPES.map(function (c) { return c.key; });
-var VEHICLE_TYPES = ['Kereta', 'Motosikal'];
 
 var SCHEMA = {
-  Vehicles: ['vehicle_id', 'jenis', 'plate_no', 'lokasi', 'keadaan', 'roadtax_expiry', 'doc_file_id', 'catatan'].concat(AUDIT_FIELDS),
   Chargeman: ['chargeman_id', 'staff_id', 'nama', 'solar_farm', 'competency_no', 'expiry_date', 'doc_file_id', 'catatan'].concat(AUDIT_FIELDS),
   Staff: ['staff_id', 'staff_email', 'nama', 'designation', 'ic_no', 'ic_front_file_id', 'ic_back_file_id', 'ic_consent_version', 'ic_consent_at', 'ic_oleh'].concat(AUDIT_FIELDS),
   StaffCerts: ['cert_id', 'staff_id', 'jenis', 'no_sijil', 'expiry_date', 'cert_file_id'].concat(AUDIT_FIELDS),
@@ -45,9 +43,7 @@ var SETTINGS_SEED = [
 ];
 
 var VALIDATIONS = [
-  ['Vehicles', 'jenis', VEHICLE_TYPES],
   ['StaffCerts', 'jenis', CERT_KEYS],
-  ['Vehicles', 'deleted', ['TRUE', 'FALSE']],
   ['Chargeman', 'deleted', ['TRUE', 'FALSE']],
   ['Staff', 'deleted', ['TRUE', 'FALSE']],
   ['StaffCerts', 'deleted', ['TRUE', 'FALSE']]

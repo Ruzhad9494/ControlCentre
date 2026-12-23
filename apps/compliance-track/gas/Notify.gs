@@ -40,7 +40,6 @@ function weeklyReport() {
     var b = bucket_(st.hari);
     if (b) items.push({ b: b, hari: st.hari, line: line + ': ' + dateStr_(date) + (st.hari < 0 ? ' (tamat ' + Math.abs(st.hari) + ' hari lalu)' : ' (' + st.hari + ' hari lagi)') });
   };
-  rows_(ss, 'Vehicles').forEach(function (r) { add(r.roadtax_expiry, '- Roadtax ' + r.jenis + ' ' + textVal_(r.plate_no) + ' (' + textVal_(r.lokasi) + ')'); });
   rows_(ss, 'Chargeman').forEach(function (r) { add(r.expiry_date, '- Chargeman ' + textVal_(r.nama) + ' @ ' + textVal_(r.solar_farm)); });
   var staff = rows_(ss, 'Staff');
   var label = {};

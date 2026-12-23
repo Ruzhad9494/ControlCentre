@@ -46,10 +46,9 @@ function ensureSettings_(ss) {
   return added;
 }
 
-/** ID, no. plat, tarikh dan ID fail sebagai teks. No. IC sebagai teks (kekalkan sifar di depan; sistem lama sama). */
+/** ID, tarikh dan ID fail sebagai teks. No. IC sebagai teks (kekalkan sifar di depan; sistem lama sama). */
 function formatTextColumns_(ss) {
   var cols = {
-    Vehicles: ['vehicle_id', 'plate_no', 'roadtax_expiry', 'doc_file_id'],
     Chargeman: ['chargeman_id', 'staff_id', 'competency_no', 'expiry_date', 'doc_file_id'],
     Staff: ['staff_id', 'ic_no', 'ic_front_file_id', 'ic_back_file_id'],
     StaffCerts: ['cert_id', 'staff_id', 'no_sijil', 'expiry_date', 'cert_file_id'],
@@ -77,7 +76,7 @@ function applyValidation_(ss) {
   });
 }
 
-/** Folder BSD 5: VP-Files/Compliance/Vehicles, Chargeman, StaffCerts, IC. */
+/** Folder BSD 5: VP-Files/Compliance/Chargeman, StaffCerts, IC. */
 function ensureFolders_() {
   var root = DriveApp.getFolderById(prop_('ROOT_FOLDER_ID'));
   var base = childFolder_(root, 'Compliance');
@@ -100,7 +99,7 @@ function readImportTab_(ss, name) {
   var sh = ss.getSheetByName(name);
   if (!sh || sh.getLastRow() < 2) return null;
   var values = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getValues();
-  var kata = ['plate', 'expired', 'expiry', 'chargeman', 'cidb', 'name'];
+  var kata = ['expired', 'expiry', 'chargeman', 'cidb', 'name'];
   var hr = 0;
   for (var r = 0; r < Math.min(5, values.length); r++) {
     var joined = values[r].join(' ').toLowerCase();
@@ -141,9 +140,8 @@ function pad_(y, mo, d) {
 
 /**
  * importOldData: salin tab sistem lama (Ctrl+A, Ctrl+C, Paste special > Values only) ke tab dalam VP-Compliance:
- *   IMPORT_KERETA, IMPORT_MOTOSIKAL, IMPORT_CHARGEMAN, IMPORT_CERT (tab yang tiada dilangkau), kemudian Run.
- * - Kenderaan dilangkau jika no. plat sudah wujud; chargeman jika (nama + solar farm + no. kompetensi) sudah wujud;
- *   staf jika Staff ID sudah wujud. Selamat dijalankan semula.
+ *   IMPORT_CHARGEMAN, IMPORT_CERT (tab yang tiada dilangkau), kemudian Run.
+ * - Chargeman dilangkau jika (nama + solar farm + no. kompetensi) sudah wujud; staf jika Staff ID sudah wujud. Selamat dijalankan semula.
  * - Pautan Drive lama (Document, *Cert, IC Attachment) disimpan sebagai ID fail; fail kekal di folder lama.
  * - IC Attachment lama (satu fail) dibawa sebagai IC depan; IC Front / IC Back dibawa jika lajur itu ada.
  */
@@ -155,31 +153,6 @@ function importOldData() {
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
-    // Kenderaan
-    var vsh = sheet_(ss, 'Vehicles');
-    var vt = readTable_(vsh);
-    var plates = {};
-    vt.rows.forEach(function (r) { if (!isDeleted_(r)) plates[normPlate_(r.plate_no)] = true; });
-    [['IMPORT_KERETA', 'Kereta'], ['IMPORT_MOTOSIKAL', 'Motosikal']].forEach(function (x) {
-      var rows = readImportTab_(ss, x[0]);
-      if (!rows) return;
-      var n = 0;
-      rows.forEach(function (o, i) {
-        var plate = normPlate_(col_(o, ['plate no.', 'plate no', 'no. plat', 'plate']));
-        if (!plate) return;
-        if (plates[plate]) return;
-        var exp = oldDate_(col_(o, ['expired date', 'expiry date', 'tarikh tamat']));
-        if (!exp) warn.push(x[0] + ' baris ' + (i + 2) + ' (' + plate + '): tarikh tamat tak difahami');
-        appendObj_(vsh, vt.header, Object.assign(auditRow_(by), {
-          vehicle_id: nextId_(ss, 'VEH', 5), jenis: x[1], plate_no: plate, lokasi: String(col_(o, ['location', 'lokasi'])).trim(),
-          keadaan: String(col_(o, ['condition', 'keadaan'])).trim(), roadtax_expiry: exp,
-          doc_file_id: driveIdFromUrl_(col_(o, ['document', 'doc url', 'lampiran'])), catatan: 'Diimport dari sistem lama'
-        }));
-        plates[plate] = true;
-        n++;
-      });
-      log.push(x[1] + ': ' + n);
-    });
     // Chargeman
     var crows = readImportTab_(ss, 'IMPORT_CHARGEMAN');
     if (crows) {
@@ -248,7 +221,7 @@ function importOldData() {
   } finally {
     lock.releaseLock();
   }
-  if (!log.length) throw new Error('Tiada tab IMPORT_KERETA / IMPORT_MOTOSIKAL / IMPORT_CHARGEMAN / IMPORT_CERT dijumpai.');
+  if (!log.length) throw new Error('Tiada tab IMPORT_CHARGEMAN / IMPORT_CERT dijumpai.');
   var msg = 'importOldData: ' + log.join(', ') + (warn.length ? ' | Amaran: ' + warn.join(' | ') : '');
   audit_(by, 'IMPORT_OLD', log.join(', '), warn.length + ' amaran');
   Logger.log(msg);

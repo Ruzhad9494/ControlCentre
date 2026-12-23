@@ -75,8 +75,8 @@ Lajur "Data" merujuk tab dalam 05-BSD (format `Sheet.Tab`).
 
 | ID | Skrin | Role | Feature | Tujuan | Data |
 |----|-------|------|---------|--------|------|
-| S-60 | Dashboard compliance | R-02, R-04 | F-60 hingga F-63 | Kiraan luput 30/60/90 hari | Vehicles, Chargeman, StaffCerts |
-| S-61 | Kenderaan | R-02, R-04 | F-60 | CRUD kereta & motosikal | Vehicles |
+| S-60 | Dashboard compliance | R-02, R-04 | F-61 hingga F-63 | Kiraan luput 30/60/90 hari | Chargeman, StaffCerts |
+| S-61 | (dibuang 23/12/2026) | - | F-60 | Kenderaan kini dalam AMS | - |
 | S-62 | Chargeman | R-02, R-04 | F-61 | CRUD kompetensi | Chargeman |
 | S-63 | Sijil semua staf | R-02, R-04 | F-62 | Matriks sijil staf | StaffCerts |
 | S-64 | Sijil saya | R-07 | F-62 | Staf kemas kini sijil sendiri | StaffCerts (sendiri) |
@@ -194,7 +194,7 @@ flowchart TD
 | gwr | semua: Borang, Outbox, Dashboard (skop ikut tahap) |
 | ams | `admin`: Aset (+ Kalibrasi), Kenderaan, Mobiliti, Audit · `auditor`: + Audit (termasuk tab Kenderaan) · `staff`: Aset, Kenderaan (paparan minimum; PIC: audit kenderaan jagaan), Mobiliti (pinjaman sendiri) · `roadtax` (HR): skrin Kenderaan sahaja, kemas kini roadtax, tiada menu |
 | claimpro | `staff`: Tuntutan saya, Sahkan terima bayaran · `admin` (HR, Head of Strategic Planner): + Kelulusan, Laporan, senarai untuk bayaran |
-| compliance | `hr_admin`, `pss`: Dashboard, Kenderaan, Chargeman, Sijil, Job log (pss) · `staff_self`: Sijil saya |
+| compliance | `hr_admin`, `pss`: Dashboard, Chargeman, Sijil staf, Senarai Kerja (+ log) · `staff_self`: Sijil saya |
 | claimreport | `user`: Borang, Dashboard · `admin`: + edit/padam |
 | voltrack | semua role: Projek, Dashboard; edit ikut fasa |
 

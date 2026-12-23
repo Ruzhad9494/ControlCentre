@@ -2,6 +2,7 @@
 // Ikut sistem lama "UniTrack" (voltake-energy/Compliance-Track): dashboard KPI + kad kategori + senarai segera,
 // ambang amaran 30/60/90 hari (lalai 60), jadual setiap kategori dengan carian/penapis/CSV, kongsi WhatsApp,
 // portal staf kemas kini sijil sendiri + hantar IC dengan persetujuan, Senarai Kerja (senarai.js).
+// Kenderaan (roadtax) dibuang 23/12/2026: diurus dalam AMS.
 // Tiada PIN: kuasa ikut role di server. Klien untuk paparan sahaja.
 import '/shared/lib/host.js';   // alamat pages.dev -> portal.voltake.com (mesti pertama)
 import { bootModule } from '/shared/lib/page.js';
@@ -37,7 +38,6 @@ async function route() {
   window.scrollTo(0, 0);
   try {
     if (h.startsWith('#/saya') || !isAdmin()) await renderMine();
-    else if (h.startsWith('#/kenderaan')) await renderVehicles(new URLSearchParams(h.split('?')[1] || ''));
     else if (h.startsWith('#/chargeman')) await renderChargeman(new URLSearchParams(h.split('?')[1] || ''));
     else if (h.startsWith('#/staf/')) await renderStaffDetail(decodeURIComponent(h.slice(7)));
     else if (h.startsWith('#/staf')) await renderStaff(new URLSearchParams(h.split('?')[1] || ''));
@@ -63,13 +63,12 @@ function allRows(d) {
     return hs.length ? Math.min(...hs) : null;
   };
   return [
-    ...d.kenderaan.map((v) => ({ kat: v.jenis === 'Kereta' ? 'kereta' : 'motosikal', label: v.plate_no, info: `${v.lokasi} · ${v.keadaan}`, expiry: v.expiry, hari: v.hari, href: '#/kenderaan?id=' + v.vehicle_id })),
     ...d.chargeman.map((c) => ({ kat: 'chargeman', label: c.nama, info: `${c.solar_farm}${c.competency_no ? ' · ' + c.competency_no : ''}`, expiry: c.expiry, hari: c.hari, href: '#/chargeman?id=' + c.chargeman_id })),
     ...d.staf.map((s) => ({ kat: 'sijil', label: s.nama, info: s.staff_id, expiry: '', hari: worst(s), href: '#/staf/' + encodeURIComponent(s.staff_id) })),
   ];
 }
-const KAT = { kereta: 'Roadtax kereta', motosikal: 'Roadtax motosikal', chargeman: 'Chargeman', sijil: 'Sijil staf' };
-const KAT_HREF = { kereta: '#/kenderaan?jenis=Kereta', motosikal: '#/kenderaan?jenis=Motosikal', chargeman: '#/chargeman', sijil: '#/staf' };
+const KAT = { chargeman: 'Chargeman', sijil: 'Sijil staf' };
+const KAT_HREF = { chargeman: '#/chargeman', sijil: '#/staf' };
 
 function stat(label, value, kind = '', href) {
   const inner = [el('div', { class: 'label' }, label), el('div', { class: 'v' }, String(value))];
@@ -103,7 +102,7 @@ async function renderDashboard() {
         el('thead', null, el('tr', null, ['Kategori', 'Item / nama', 'Butiran', 'Status', ''].map((h) => el('th', { scope: 'col' }, h)))),
         el('tbody', null, urgent.map((r) => el('tr', null,
           el('td', { 'data-label': 'Kategori' }, KAT[r.kat]),
-          el('td', { 'data-label': 'Item' }, r.kat === 'kereta' || r.kat === 'motosikal' ? el('span', { class: 'ct-plate' }, r.label) : el('strong', null, r.label)),
+          el('td', { 'data-label': 'Item' }, el('strong', null, r.label)),
           el('td', { 'data-label': 'Butiran' }, r.info),
           el('td', { 'data-label': 'Status' }, statusBadge(r.hari, ambang)),
           el('td', { class: 'actions' }, el('a', { class: 'btn btn-secondary btn-sm', href: r.href }, 'Butiran')))))))
@@ -135,75 +134,6 @@ function deleteModal(jenis, id, label, done) {
         try { await call('deleteRecord', { jenis, id, sebab: why.value }); close(); invalidate(); toast(label + ' dipadam.', 'success'); done(); } catch (e) { showErr(err, e); }
       }) },
     ],
-  });
-}
-
-// ------------------------------------------------------------------ S-61 kenderaan
-async function renderVehicles(params) {
-  const d = await load();
-  const jenis = sel([['', 'Kereta & motosikal'], ['Kereta', 'Kereta'], ['Motosikal', 'Motosikal']], params.get('jenis') || '');
-  jenis.setAttribute('aria-label', 'Jenis');
-  const f = filters({ search: 'Cari no. plat, lokasi, keadaan', extra: [jenis] });
-  const host = el('div', { class: 'ct-list' });
-  let shown = [];
-  const draw = () => {
-    const term = f.q.value.trim().toLowerCase();
-    shown = d.kenderaan.filter((v) => (!jenis.value || v.jenis === jenis.value) && (!f.st.value || statusAt(v.hari, ambang) === f.st.value)
-      && (!term || `${v.plate_no} ${v.lokasi} ${v.keadaan}`.toLowerCase().includes(term)));
-    clear(host);
-    if (!shown.length) { host.append(emptyState('search', 'Tiada kenderaan sepadan.')); return; }
-    host.append(...shown.map((v) => el('article', { class: 'ct-card' },
-      el('div', { class: 'top' },
-        el('div', null, el('span', { class: 'ct-plate' }, v.plate_no), ' ', el('span', { class: 'caption' }, v.jenis),
-          el('div', { class: 'meta' }, icon('map-pin'), ' ', v.lokasi, ' · ', v.keadaan)),
-        el('div', { style: 'text-align:right' }, statusBadge(v.hari, ambang), el('div', { class: 'caption num' }, v.expiry ? 'Roadtax ' + formatDate(v.expiry) : ''))),
-      el('div', { class: 'row', style: 'margin-top:8px' },
-        el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => vehicleModal(v) }, icon('pencil'), 'Ubah'),
-        v.ada_fail ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => viewFile({ jenis: 'kenderaan', id: v.vehicle_id }, 'Roadtax ' + v.plate_no) }, icon('scroll-text'), 'Dokumen') : null,
-        el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => whatsapp('Roadtax ' + v.jenis, v.plate_no, `${v.lokasi} · ${v.keadaan}`, v.expiry, v.hari) }, icon('share'), 'WhatsApp')))));
-  };
-  [f.q].forEach((x) => x.addEventListener('input', draw));
-  [f.st, jenis].forEach((x) => x.addEventListener('change', draw));
-  const csv = el('button', { class: 'btn btn-secondary', type: 'button', onclick: () => downloadCsv(`Kenderaan_${todayIso()}.csv`,
-    ['Jenis', 'No. plat', 'Lokasi', 'Keadaan', 'Tarikh tamat roadtax', 'Status', 'Catatan'],
-    shown.map((v) => [v.jenis, v.plate_no, v.lokasi, v.keadaan, v.expiry ? formatDate(v.expiry) : '', statusLabel(v.hari, ambang), v.catatan])) }, icon('download'), 'CSV');
-  append(view,
-    el('div', { class: 'row-between' }, el('h2', { style: 'margin:0' }, 'Kenderaan (roadtax)'),
-      el('div', { class: 'row' }, csv, el('button', { class: 'btn', type: 'button', onclick: () => vehicleModal(null, jenis.value || 'Kereta') }, icon('plus'), 'Tambah'))),
-    f.node, host);
-  draw();
-  const open = params.get('id') && d.kenderaan.find((v) => v.vehicle_id === params.get('id'));
-  if (open) vehicleModal(open);
-}
-
-function vehicleModal(v, jenisLalai = 'Kereta') {
-  const jenis = sel([['Kereta', 'Kereta'], ['Motosikal', 'Motosikal']], v ? v.jenis : jenisLalai);
-  const plate = inp({ value: v?.plate_no || '', maxlength: 15, placeholder: 'Contoh: VAA 1234', style: 'text-transform:uppercase' });
-  const lokasi = inp({ value: v?.lokasi || '', maxlength: 100, placeholder: 'HQ / LSS4 Bukit Kayu Hitam' });
-  const keadaan = inp({ value: v?.keadaan || 'Baik', maxlength: 60, list: 'ct-keadaan' });
-  const expiry = inp({ type: 'date', value: v?.expiry || '' });
-  const note = inp({ value: v?.catatan || '', maxlength: 500 });
-  const doc = filePicker({ label: 'Salinan roadtax', hint: v?.ada_fail ? 'Dokumen sedia ada disimpan. Pilih untuk ganti.' : 'Pilihan: salinan roadtax (PDF / gambar).' });
-  const err = errBox();
-  openModal({
-    title: v ? 'Ubah ' + v.plate_no : 'Tambah kenderaan',
-    wide: true,
-    body: el('div', { class: 'stack' }, err, el('datalist', { id: 'ct-keadaan' }, ['Baik', 'Servis', 'Rosak', 'Tidak aktif'].map((x) => el('option', { value: x }))),
-      el('div', { class: 'ct-grid' }, field('Jenis', jenis, { required: true }), field('No. plat', plate, { required: true }),
-        field('Lokasi', lokasi, { required: true }), field('Keadaan', keadaan, { required: true }),
-        field('Tarikh tamat roadtax', expiry, { required: true }), field('Catatan', note)),
-      doc.node),
-    actions: [
-      v ? { label: 'Padam', class: 'btn-ghost', onClick: ({ close }) => { close(); deleteModal('kenderaan', v.vehicle_id, v.plate_no, route); } } : null,
-      { label: 'Batal', class: 'btn-secondary' },
-      { label: 'Simpan', onClick: ({ close, button }) => busy(button, async () => {
-        err.hidden = true;
-        try {
-          await call('saveVehicle', { vehicle_id: v?.vehicle_id, jenis: jenis.value, plate_no: plate.value, lokasi: lokasi.value, keadaan: keadaan.value, roadtax_expiry: expiry.value, catatan: note.value, dokumen: upload(doc) });
-          close(); invalidate(); toast('Kenderaan disimpan.', 'success'); location.hash = '#/kenderaan'; route();
-        } catch (e) { showErr(err, e); }
-      }) },
-    ].filter(Boolean),
   });
 }
 
@@ -479,7 +409,6 @@ async function start() {
   view = el('div', { id: 'view', class: 'stack' });
   const items = isAdmin() ? [
     { href: '#/', label: 'Dashboard', ikon: 'house', match: (h) => h === '#/' || h === '' },
-    { href: '#/kenderaan', label: 'Kenderaan', ikon: 'car', match: (h) => h.startsWith('#/kenderaan') },
     { href: '#/chargeman', label: 'Chargeman', ikon: 'zap', match: (h) => h.startsWith('#/chargeman') },
     { href: '#/staf', label: 'Sijil staf', ikon: 'users', match: (h) => h.startsWith('#/staf') },
     { href: '#/senarai', label: 'Senarai Kerja', ikon: 'clipboard-check', match: (h) => h.startsWith('#/senarai') },

@@ -7,7 +7,7 @@ Data peralatan dari database AMS lama (yang staf lama masih kemas kini) boleh di
 Web app sudah serasi dengan Apps Script lama: selagi langkah di bawah belum dibuat, AMS jalan seperti biasa dan skrin
 Kenderaan papar notis "Ciri kenderaan aktif selepas Apps Script AMS dikemas kini".
 
-Compliance **tidak disentuh** dalam fasa ini. Kenderaan dalam Compliance kekal sehingga data dalam AMS disahkan.
+Kenderaan sudah **dibuang dari Compliance Track** (23/12/2026). Tab `Vehicles` lama dalam `VP-Compliance` masih ada sebagai sumber import.
 
 ## Langkah 0 - Prasyarat
 
@@ -157,5 +157,6 @@ nampak kenderaan langsung (tab baharu tidak dibaca).
 
 ## Selepas data disahkan (kemudian)
 
-Buang modul Kenderaan dari Compliance dan simpan tab `Vehicles` lama sebulan sebagai rujukan. Fasa 3 (laporan
+Selesai 23/12/2026: modul Kenderaan dibuang dari Compliance. Tab `Vehicles` dalam `VP-Compliance` boleh dipadam bila tak perlu
+lagi sebagai rujukan. **Jangan padam folder Drive `Compliance/Vehicles`**: dokumen roadtax yang diimport masih di situ. Fasa 3 (laporan
 kenderaan / motor oleh supervisor plant) dibina kemudian.
