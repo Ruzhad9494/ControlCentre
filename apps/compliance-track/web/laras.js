@@ -1,8 +1,11 @@
-// laras.js - kiraan bingkai gambar Senarai Kerja (gerak, zum, potong, palang IC). Tiada DOM, tiada import: diuji dalam Node.
+// laras.js - kiraan bingkai gambar Senarai Kerja (gerak, zum, palang IC). Potongan: kad.js. Tiada DOM; diuji dalam Node.
+import { validQuad } from './kad.js';
+
 // Ikut sistem lama (Compliance-Track senarai/index.html): semua kedudukan dalam unit relatif (lebar bingkai = 1),
 // jadi pratonton di skrin (apa-apa saiz) = cetakan.
 
 export const FR_W_MM = 181;        // lebar bingkai dalam dokumen
+export const FR_SISI_MM = 88;      // lebar satu sisi IC (depan | belakang, jarak 5 mm)
 export const FR_H_DEFAULT = 64;    // tinggi lalai: 3 lampiran muat satu halaman A4
 export const FR_H_MIN = 40;
 export const FR_H_MAX = 130;
@@ -10,7 +13,6 @@ export const Z_MIN = 0.2;
 export const Z_MAX = 8;
 export const WM_MAX = 6;           // had palang pada satu IC
 const PAN = 3;
-const CROP_MIN = 0.05;
 const SIMPAN_MAX = 500;            // had bingkai yang laras-nya diingat dalam pelayar
 
 export const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -25,19 +27,25 @@ export function cleanBar(b) {
   };
 }
 
+/** Potongan segi empat tepat dari versi sebelum 4 bucu { x, y, w, h }. */
+function cropLama(c) {
+  if (!c || !(c.w < 1 || c.h < 1)) return null;
+  const q = [[c.x, c.y], [c.x + c.w, c.y], [c.x + c.w, c.y + c.h], [c.x, c.y + c.h]].map((p) => p.map((v) => clamp(num(v, 0), 0, 1)));
+  return validQuad(q) ? q : null;
+}
+
 /**
  * Parameter satu bingkai dari simpanan (nilai rosak dibetulkan).
  * nat = [lebar, tinggi] gambar. Jika tak sama dengan gambar semasa laras disimpan (fail dah diganti), laras lama dibuang:
  * potongan untuk gambar lama boleh menyembunyikan bahagian penting gambar baharu.
  */
-export function getParams(saved, nat, { ic = false, gaya = null } = {}) {
-  const a = saved && Array.isArray(saved.n) && saved.n[0] === nat[0] && saved.n[1] === nat[1] ? saved : {};
-  const c = a.c || {};
-  const w = clamp(num(c.w, 1), CROP_MIN, 1);
-  const h = clamp(num(c.h, 1), CROP_MIN, 1);
+export function getParams(saved, nat, { ic = false, gaya = null, fw = FR_W_MM } = {}) {
+  const a = saved && Array.isArray(saved.n) && saved.n[0] === nat[0] && saved.n[1] === nat[1] && (saved.fw || FR_W_MM) === fw ? saved : {};
   const p = {
     n: [nat[0], nat[1]],
-    c: { x: clamp(num(c.x, 0), 0, 1 - w), y: clamp(num(c.y, 0), 0, 1 - h), w, h },
+    v: [nat[0], nat[1]],           // saiz gambar yang dipapar (selepas dipotong)
+    fw,
+    q: validQuad(a.q) ? a.q : cropLama(a.c),
     z: clamp(num(a.z, 1), Z_MIN, Z_MAX),
     px: clamp(num(a.px, 0), -PAN, PAN),
     py: clamp(num(a.py, 0), -PAN, PAN),
@@ -53,10 +61,10 @@ export function getParams(saved, nat, { ic = false, gaya = null } = {}) {
   return p;
 }
 
-/** Kedudukan tetingkap potongan dalam bingkai (unit = lebar bingkai): muat penuh (contain), kemudian zum dan anjak. */
-export function layoutFrame(p, nat = p.n) {
-  const frameH = p.h / FR_W_MM;
-  const ratio = (p.c.w * nat[0]) / (p.c.h * nat[1]);
+/** Kedudukan gambar dalam bingkai (unit = lebar bingkai): muat penuh (contain), kemudian zum dan anjak. */
+export function layoutFrame(p) {
+  const frameH = p.h / p.fw;
+  const ratio = p.v[0] / p.v[1];
   let w = 1;
   let h = 1 / ratio;
   if (h > frameH) { h = frameH; w = ratio * frameH; }
@@ -65,12 +73,11 @@ export function layoutFrame(p, nat = p.n) {
   return { frameH, x: 0.5 + p.px - w / 2, y: frameH / 2 + p.py - h / 2, w, h };
 }
 
-/** Palang lalai: satu di tengah setiap sisi IC (fracs = pusat setiap sisi, pecahan lebar gambar). */
-export function defaultBars(p, fracs, gaya) {
-  const L = layoutFrame(p);
-  const fr = fracs && fracs.length ? fracs : [0.5];
+/** Palang lalai: satu di tengah bingkai. Saiz gaya disimpan relatif kepada lebar penuh, jadi saiz cetak sama pada bingkai separuh. */
+export function defaultBars(p, gaya) {
   const g = gaya || {};
-  return fr.map((f) => cleanBar({ x: L.x + L.w * f, y: 0.5, s: num(g.s, fr.length > 1 ? 2.2 : 3), r: num(g.r, -12), o: num(g.o, 0.85) }));
+  const s = typeof g.s === 'number' ? (g.s * FR_W_MM) / p.fw : p.fw < FR_W_MM ? 4.4 : 3;
+  return [cleanBar({ x: 0.5, y: 0.5, s, r: num(g.r, -12), o: num(g.o, 0.85) })];
 }
 
 /** Salinan palang, digeser sedikit supaya nampak dan kekal dalam bingkai. */
@@ -85,29 +92,6 @@ export function pan(p, dx, dy) {
   p.py = clamp(p.py + dy, -PAN, PAN);
 }
 export function zoomTo(p, z) { p.z = clamp(z, Z_MIN, Z_MAX); }
-
-/** Kotak potong baharu selepas pemegang (nw, n, ne, e, se, s, sw, w, move) digerakkan dx, dy (pecahan gambar). */
-export function cropResize(handle, dx, dy, r0) {
-  if (handle === 'move') return { ...r0, x: clamp(r0.x + dx, 0, 1 - r0.w), y: clamp(r0.y + dy, 0, 1 - r0.h) };
-  let x1 = r0.x;
-  let y1 = r0.y;
-  let x2 = r0.x + r0.w;
-  let y2 = r0.y + r0.h;
-  if (handle.includes('w')) x1 = clamp(x1 + dx, 0, x2 - CROP_MIN);
-  if (handle.includes('e')) x2 = clamp(x2 + dx, x1 + CROP_MIN, 1);
-  if (handle.includes('n')) y1 = clamp(y1 + dy, 0, y2 - CROP_MIN);
-  if (handle.includes('s')) y2 = clamp(y2 + dy, y1 + CROP_MIN, 1);
-  return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
-}
-
-/** Guna potongan: kedudukan segar di tengah. */
-export function applyCrop(p, r) {
-  const f = (v) => Math.round(v * 1e4) / 1e4;
-  p.c = { x: f(r.x), y: f(r.y), w: f(r.w), h: f(r.h) };
-  p.z = 1;
-  p.px = 0;
-  p.py = 0;
-}
 
 /** Simpan laras satu bingkai dalam peta; yang paling lama dibuang bila melebihi had. */
 export function remember(map, key, p) {

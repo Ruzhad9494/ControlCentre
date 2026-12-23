@@ -3,7 +3,7 @@ import { api } from '/shared/lib/api.js';
 import { el, clear, append } from '/shared/lib/escape.js';
 import { formatDate } from '/shared/lib/format.js';
 import { icon, toast, openModal, badge } from '/shared/ui/components.js';
-import { prepareFile } from '/shared/lib/fileprep.js';
+import { pilihDanPotong, potongSemula } from '/compliance-track/potong.js';
 
 export const MODULE = 'compliance';
 export const call = (action, payload) => api(MODULE, action, payload || {}, { onSlow: () => toast('Masih memproses...', 'info', 2500) });
@@ -67,44 +67,49 @@ export async function viewFile(payload, title) {
   }
 }
 
-/** Boleh dipapar pelayar dan dicetak dalam Senarai Kerja. HEIC yang tak ditukar ke JPG tak boleh. */
-const BOLEH_PAPAR = /^(image\/(jpeg|png|webp)|application\/pdf)$/;
-
-/** Satu fail pilihan. Telefon: "Ambil gambar" (kamera terus) dan "Pilih fail" (sistem lama: pickHtml). Pulang { node, get() }. */
-export function filePicker({ label, hint, accept = 'image/*,application/pdf', pdf = true }) {
+/**
+ * Satu fail pilihan (gambar atau PDF). Selepas dipilih, alat potong dibuka dahulu (potong.js) supaya latar meja / skrin telefon tak ikut
+ * dimuat naik. Telefon: "Ambil gambar" (kamera terus) dan "Pilih fail". pdf false = hasil mesti gambar (IC); kad = gambar kad pengenalan.
+ * Pulang { node, get() }.
+ */
+export function filePicker({ label, hint, pdf = true, kad = false }) {
   let prepared = null;
   let url = '';
-  const input = el('input', { type: 'file', accept, class: 'sr-only', tabindex: '-1', 'aria-label': label });
+  const input = el('input', { type: 'file', accept: 'image/*,application/pdf', class: 'sr-only', tabindex: '-1', 'aria-label': label });
   const cam = el('input', { type: 'file', accept: 'image/*', capture: 'environment', class: 'sr-only', tabindex: '-1', 'aria-label': label + ' (kamera)' });
   const status = el('div', { class: 'caption' });
   const preview = el('div');
   const box = el('div', { class: 'file-pick' });
   const pick = el('button', { class: 'btn btn-secondary', type: 'button', onclick: () => input.click() }, icon('image'), 'Pilih fail');
   const shoot = window.matchMedia('(pointer: coarse)').matches ? el('button', { class: 'btn btn-secondary', type: 'button', onclick: () => cam.click() }, icon('camera'), 'Ambil gambar') : null;
+  const crop = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', hidden: true }, icon('pencil'), 'Potong semula');
   const rm = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', hidden: true }, icon('x'), 'Buang');
   const draw = () => {
     clear(status); clear(preview);
     if (url) { URL.revokeObjectURL(url); url = ''; }
     box.classList.toggle('has', Boolean(prepared));
     rm.hidden = !prepared;
+    crop.hidden = !prepared || !prepared.asal;
     if (prepared) {
       status.append(`${prepared.nama} (${(prepared.size / 1024).toFixed(0)} KB)`);
       if (/^image\//.test(prepared.mime)) { url = URL.createObjectURL(prepared.blob); preview.append(el('img', { src: url, alt: 'Preview ' + label })); }
     } else status.append(hint || 'Belum ada fail.');
   };
-  [input, cam].forEach((x) => x.addEventListener('change', async () => {
+  const jalan = async (fn) => {
+    [pick, shoot, crop].forEach((b) => { if (b) b.disabled = true; });
+    try { const p = await fn(); if (p) prepared = p; } catch (e) { toast(e.message, 'danger'); }
+    [pick, shoot, crop].forEach((b) => { if (b) b.disabled = false; });
+    draw();
+  };
+  [input, cam].forEach((x) => x.addEventListener('change', () => {
     const f = x.files && x.files[0];
     if (!f) return;
-    try {
-      const p = await prepareFile(f, { pdf });
-      if (!BOLEH_PAPAR.test(p.mime) && !/\.pdf$/i.test(p.nama)) throw new Error('Format ini (contoh HEIC) tak boleh dipapar dalam dokumen. Guna JPG, PNG' + (pdf ? ' atau PDF.' : '.'));
-      prepared = p;
-    } catch (e) { toast(e.message, 'danger'); }
-    x.value = '';
-    draw();
+    clear(status).append('Membuka fail...');
+    jalan(() => pilihDanPotong(f, { title: label, pdf, kad })).then(() => { x.value = ''; });
   }));
+  crop.addEventListener('click', () => jalan(() => potongSemula(prepared, { title: label, pdf, kad })));
   rm.addEventListener('click', () => { prepared = null; draw(); });
-  append(box, el('div', { class: 'stack' }, el('div', { class: 'row', style: 'justify-content:center' }, shoot, pick, rm), status, preview), input, cam);
+  append(box, el('div', { class: 'stack' }, el('div', { class: 'row', style: 'justify-content:center' }, shoot, pick, crop, rm), status, preview), input, cam);
   draw();
   return { node: box, get: () => prepared };
 }

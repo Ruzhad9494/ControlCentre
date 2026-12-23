@@ -11,7 +11,8 @@ import { icon, toast, confirmDialog, busy, badge, emptyState } from '/shared/ui/
 import { call, field, inp, statusAt, fetchFile, STATUS_KIND } from '/compliance-track/common.js';
 import { issues, allIssues, move } from '/compliance-track/semak.js';
 import { staffModal, certFixModal, chargemanFixModal } from '/compliance-track/borang.js';
-import { frame, openPreview, setMissing, fileToImages, composeIc } from '/compliance-track/pratonton.js';
+import { fileToImages } from '/compliance-track/gambar.js';
+import { frame, framePair, setSolo, openPreview, setMissing } from '/compliance-track/pratonton.js';
 
 const CM = { key: 'CM', label: 'Lesen Chargeman' };
 const PENDEK = { CIDB: 'CIDB', NIOSH: 'NIOSH', WAH: 'WaH', FA: 'FA' };
@@ -265,24 +266,43 @@ async function images(payload, urls, alive, maxPages) {
   }
 }
 
-/** Isi satu bingkai. Pulang true jika gambar dipapar. */
-async function fill(job, view, urls) {
-  const alive = () => !view.closed();
+const pesan = (nama, e) => `${nama}: ${e.message}`;
+
+/** Salinan IC: setiap sisi fail dan bingkai sendiri. Pulang true jika semua sisi yang ada dipapar. */
+async function fillIc({ ic, staff_id }, view, urls, alive) {
+  const { a, b, sisi } = ic;
+  if (!sisi.length) {
+    setSolo(a, true);
+    setMissing(a, 'Salinan IC: belum dimuat naik (Kembali > Semak sebelum jana > Edit)');
+    return false;
+  }
+  if (sisi.length === 2) {
+    const ok = await Promise.all([[a, 'ic_depan', 'IC depan'], [b, 'ic_belakang', 'IC belakang']].map(async ([fr, jenis, nama]) => {
+      try { await view.setImage(fr, (await images({ jenis, staff_id }, urls, alive))[0]); return true; } catch (e) { setMissing(fr, pesan(nama, e)); return false; }
+    }));
+    return ok.every(Boolean);
+  }
+  // Satu fail sahaja (rekod lama): PDF 2 muka = depan dan belakang; satu gambar = bingkai penuh, boleh dipisah dalam pratonton
   try {
-    if (job.ic) {
-      if (!job.ic.length) throw new Error('belum dimuat naik (Kembali > Semak sebelum jana > Edit)');
-      // Satu fail IC sahaja (contoh PDF 2 muka: depan dan belakang) -> ambil hingga 2 muka
-      const parts = [];
-      for (const jenis of job.ic) parts.push(...await images({ jenis, staff_id: job.staff_id }, urls, alive, job.ic.length > 1 ? 1 : 2));
-      const { img, fracs } = await composeIc(parts, urls);
-      view.setImage(job.fr, img, fracs);
-    } else {
-      const [img] = await images(job.payload, urls, alive);
-      view.setImage(job.fr, img);
-    }
+    const [depan, belakang] = await images({ jenis: sisi[0], staff_id }, urls, alive, 2);
+    if (belakang) await Promise.all([view.setImage(a, depan), view.setImage(b, belakang)]); else await view.setSatu(a, depan);
     return true;
   } catch (e) {
-    setMissing(job.fr, `${job.nama}: ${e.message}`);
+    setSolo(a, true);
+    setMissing(a, pesan('Salinan IC', e));
+    return false;
+  }
+}
+
+/** Isi satu lampiran. Pulang true jika gambar dipapar. */
+async function fill(job, view, urls) {
+  const alive = () => !view.closed();
+  if (job.ic) return fillIc(job, view, urls, alive);
+  try {
+    await view.setImage(job.fr, (await images(job.payload, urls, alive))[0]);
+    return true;
+  } catch (e) {
+    setMissing(job.fr, pesan(job.nama, e));
     return false;
   }
 }
@@ -302,10 +322,15 @@ async function generate(d) {
   const data = await call('senaraiData', { staff_ids: ids });
   const title = docTitle(false);
   const jobs = [];
-  const slot = (key, label, person, nama, src) => {
-    const fr = frame({ key, ic: Boolean(src.ic), title: `${person} · ${label}` });
-    jobs.push({ fr, nama, ...src });
+  const slot = (key, label, person, nama, payload) => {
+    const fr = frame({ key, title: `${person} · ${label}` });
+    jobs.push({ fr, nama, payload });
     return box(label, fr.node);
+  };
+  const icSlot = (s, person) => {
+    const { a, b, node } = framePair('ic:' + s.staff_id, `${person} · IC`);
+    jobs.push({ staff_id: s.staff_id, ic: { a, b, sisi: [s.ic_depan && 'ic_depan', s.ic_belakang && 'ic_belakang'].filter(Boolean) } });
+    return box('Salinan IC', node);
   };
   const cover = el('section', { class: 'sk-pg cover' }, header(data.syarikat), el('div', { class: 'sk-title' }, title),
     el('table', { class: 'sk-tbl' },
@@ -318,13 +343,13 @@ async function generate(d) {
   const people = data.staf.map((s, i) => {
     const person = `${i + 1}. ${s.nama}`;
     const sid = s.staff_id;
-    const boxes = [slot('ic:' + sid, 'Salinan IC', person, 'Salinan IC', { staff_id: sid, ic: [s.ic_depan && 'ic_depan', s.ic_belakang && 'ic_belakang'].filter(Boolean) })];
+    const boxes = [icSlot(s, person)];
     d.jenis_sijil.filter((t) => S.opts.has(t.key)).forEach((t) => {
-      boxes.push(s.sijil[t.key].ada_fail ? slot(`sijil:${sid}:${t.key}`, t.label, person, t.label, { payload: { jenis: 'sijil', sijil: t.key, staff_id: sid } }) : box(t.label, missing('Tiada lampiran ' + t.label)));
+      boxes.push(s.sijil[t.key].ada_fail ? slot(`sijil:${sid}:${t.key}`, t.label, person, t.label, { jenis: 'sijil', sijil: t.key, staff_id: sid }) : box(t.label, missing('Tiada lampiran ' + t.label)));
     });
     if (S.opts.has('CM')) s.chargeman.forEach((c) => {
       const lbl = `Lesen Chargeman — ${c.solar_farm}${c.competency_no ? ' (' + c.competency_no + ')' : ''}`;
-      boxes.push(c.ada_fail ? slot('cm:' + c.chargeman_id, lbl, person, 'Chargeman', { payload: { jenis: 'chargeman', id: c.chargeman_id } }) : box(lbl, missing('Tiada lampiran Chargeman')));
+      boxes.push(c.ada_fail ? slot('cm:' + c.chargeman_id, lbl, person, 'Chargeman', { jenis: 'chargeman', id: c.chargeman_id }) : box(lbl, missing('Tiada lampiran Chargeman')));
     });
     return el('section', { class: 'sk-pg person' }, header(data.syarikat), el('div', { class: 'sk-ptitle' }, person), boxes);
   });
@@ -335,7 +360,7 @@ async function generate(d) {
     el('tbody', null, el('tr', null, el('td', null, cover, people))));
 
   const urls = [];
-  const view = openPreview({ pages, frames: jobs.map((j) => j.fr), docName: `${title} (${formatDate(S.job.tarikh).replaceAll('/', '-')})`, onClose: () => urls.splice(0).forEach((u) => URL.revokeObjectURL(u)) });
+  const view = openPreview({ pages, urls, frames: jobs.flatMap((j) => (j.ic ? [j.ic.a, j.ic.b] : [j.fr])), docName: `${title} (${formatDate(S.job.tarikh).replaceAll('/', '-')})`, onClose: () => urls.splice(0).forEach((u) => URL.revokeObjectURL(u)) });
   const log = call('logJob', { kerja: S.job.kerja, tempat: S.job.tempat, tarikh: S.job.tarikh, staff_ids: ids, sijil: [...S.opts] })
     .then((j) => ` · direkod ${j.job_id}`, () => '');   // log tak kritikal (sistem lama sama)
   let done = 0;
@@ -354,7 +379,7 @@ async function generate(d) {
   Promise.all(Array.from({ length: SERENTAK }, worker)).then(async () => {
     if (view.closed()) { urls.splice(0).forEach((u) => URL.revokeObjectURL(u)); return; }
     view.ready();
-    view.status(`${data.staf.length} personel · ${jobs.length} lampiran${gagal ? ` · ${gagal} tidak dapat dipaparkan (lihat kotak merah)` : ' · klik gambar untuk laras'}${await log}`);
+    view.status(`${data.staf.length} personel · ${jobs.length} lampiran${gagal ? ` · ${gagal} tidak dapat dipaparkan (lihat kotak merah)` : ' · klik gambar untuk potong / laras'}${await log}`);
   });
 }
 

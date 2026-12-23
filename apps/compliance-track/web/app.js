@@ -355,8 +355,8 @@ function consentModal(me, done) {
 function icForm(me, done) {
   const no = inp({ inputmode: 'numeric', maxlength: 14, placeholder: '000000-00-0000' });
   no.addEventListener('input', () => { const f = formatIc(no.value); if (f !== no.value) no.value = f; });
-  const front = filePicker({ label: 'IC depan', accept: 'image/*', pdf: false, hint: 'Gambar jelas bahagian depan.' });
-  const back = filePicker({ label: 'IC belakang', accept: 'image/*', pdf: false, hint: 'Gambar jelas bahagian belakang.' });
+  const front = filePicker({ label: 'IC depan', kad: true, pdf: false, hint: 'Gambar jelas bahagian depan.' });
+  const back = filePicker({ label: 'IC belakang', kad: true, pdf: false, hint: 'Gambar jelas bahagian belakang.' });
   const err = errBox();
   openModal({
     title: 'Maklumat kad pengenalan',

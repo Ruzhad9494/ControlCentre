@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  FR_W_MM, WM_MAX, getParams, layoutFrame, defaultBars, duplicateBar, pan, zoomTo, cropResize, applyCrop, remember, inkBox,
+  FR_W_MM, FR_SISI_MM, WM_MAX, getParams, layoutFrame, defaultBars, duplicateBar, remember, inkBox,
 } from '../../apps/compliance-track/web/laras.js';
 
 const near = (a, b, m) => assert.ok(Math.abs(a - b) < 1e-9, `${m || ''} ${a} != ${b}`);
@@ -14,39 +14,30 @@ test('Lalai: gambar muat penuh (contain) dan di tengah, melintang dan menegak', 
   near(tall.h, 64 / FR_W_MM); near(tall.w, tall.h / 2); near(tall.x + tall.w / 2, 0.5);
 });
 
-test('Potong: nisbah ikut kotak potongan, zum dan kedudukan kembali ke asal', () => {
-  const p = getParams(null, [2000, 1000]);
-  zoomTo(p, 3); pan(p, 0.2, -0.1);
-  applyCrop(p, { x: 0.25, y: 0.1, w: 0.25, h: 0.5 });
-  assert.deepEqual([p.z, p.px, p.py], [1, 0, 0]);
-  const L = layoutFrame(p);
-  near(L.w / L.h, 1); near(L.h, L.frameH);
-});
-
-test('Pemegang potong kekal dalam gambar dan tak boleh jadi terlalu kecil', () => {
-  const r0 = { x: 0.2, y: 0.2, w: 0.5, h: 0.5 };
-  assert.deepEqual(cropResize('move', 9, -9, r0), { x: 0.5, y: 0, w: 0.5, h: 0.5 });
-  const se = cropResize('se', 9, 9, r0); near(se.x + se.w, 1); near(se.y + se.h, 1); near(se.x, 0.2);
-  const nw = cropResize('nw', 9, 9, r0); near(nw.w, 0.05); near(nw.h, 0.05); near(nw.x + nw.w, 0.7);
-  const n = cropResize('n', 0.3, 0.1, r0); near(n.x, 0.2); near(n.w, 0.5); near(n.y, 0.3);
-});
-
-test('Simpanan: nilai rosak dibetulkan; fail diganti (saiz lain) = laras lama dibuang', () => {
+test('Simpanan: nilai rosak dibetulkan; fail diganti atau lebar bingkai lain = laras lama dibuang', () => {
   const nat = [800, 600];
-  const p = getParams({ n: nat, c: { x: 5, y: 'x', w: 0.5, h: -1 }, z: 99, px: NaN, h: 500 }, nat);
-  assert.deepEqual([p.c.x, p.c.y, p.c.w, p.c.h, p.z, p.px, p.h], [0.5, 0, 0.5, 0.05, 8, 0, 130]);
+  const p = getParams({ n: nat, q: [[0, 0], [1, 0], [0, 1], [1, 1]], z: 99, px: NaN, h: 500 }, nat);
+  assert.deepEqual([p.q, p.z, p.px, p.h, p.fw], [null, 8, 0, 130, FR_W_MM]);
   assert.equal(getParams({ n: [800, 601], z: 2 }, nat).z, 1);
   assert.equal(getParams({ n: nat, z: 2 }, nat).z, 2);
+  assert.equal(getParams({ n: nat, z: 2 }, nat, { fw: FR_SISI_MM }).z, 1);
 });
 
-test('Palang IC: satu setiap sisi, gaya disamakan dipakai, had bilangan, duplikat kekal dalam bingkai', () => {
-  const p = getParams(null, [2060, 600], { ic: true });
+test('Potongan segi empat versi lama dibawa sebagai 4 bucu; gambar penuh = tiada potongan', () => {
+  const nat = [800, 600];
+  assert.deepEqual(getParams({ n: nat, c: { x: 0.25, y: 0, w: 0.5, h: 0.5 } }, nat).q, [[0.25, 0], [0.75, 0], [0.75, 0.5], [0.25, 0.5]]);
+  assert.equal(getParams({ n: nat, c: { x: 0, y: 0, w: 1, h: 1 } }, nat).q, null);
+  assert.equal(getParams({ n: nat, c: { x: 'x', w: -1 } }, nat).q, null);
+});
+
+test('IC: satu palang di tengah setiap bingkai; saiz cetak gaya sama pada bingkai penuh dan separuh', () => {
+  const p = getParams(null, [1600, 1009], { ic: true, fw: FR_SISI_MM });
   assert.equal(p.wm.on, true);
   assert.equal(p.wm.bars, null);
-  const bars = defaultBars(p, [0.25, 0.75]);
-  assert.deepEqual(bars.map((b) => [b.y, b.s, b.r, b.o]), [[0.5, 2.2, -12, 0.85], [0.5, 2.2, -12, 0.85]]);
-  assert.ok(bars[0].x < 0.5 && bars[1].x > 0.5);
-  assert.deepEqual(defaultBars(p, [0.5], { s: 5, r: 0, o: 0.4 }).map((b) => [b.s, b.r, b.o]), [[5, 0, 0.4]]);
+  assert.deepEqual(defaultBars(p, null), [{ x: 0.5, y: 0.5, s: 4.4, r: -12, o: 0.85 }]);
+  const penuh = getParams(null, [1600, 1009], { ic: true });
+  const g = { s: 2.5, r: 0, o: 0.4 };
+  near(defaultBars(p, g)[0].s * FR_SISI_MM, defaultBars(penuh, g)[0].s * FR_W_MM);
   assert.equal(getParams(null, [10, 10], { ic: true, gaya: { on: false } }).wm.on, false);
   assert.equal(getParams({ n: [10, 10], wm: { on: true, bars: Array(20).fill({}) } }, [10, 10], { ic: true }).wm.bars.length, WM_MAX);
   const d = duplicateBar({ x: 0.95, y: 0.9, s: 3, r: 10, o: 1 });

@@ -21,7 +21,7 @@ export function staffModal(s, onSaved) {
   const des = inp({ value: s?.designation || '', maxlength: 80, placeholder: 'Contoh: Electrical Chargeman' });
   const ic = inp({ value: formatIc(s?.ic_no || ''), maxlength: 20, placeholder: '000000-00-0000' });
   ic.addEventListener('input', () => { const f = formatIc(ic.value); if (f !== ic.value) ic.value = f; });
-  const pick = (label, ada) => filePicker({ label, accept: 'image/*', pdf: false, hint: ada ? 'Sedia ada (pilih untuk ganti).' : 'Belum ada.' });
+  const pick = (label, ada) => filePicker({ label, kad: true, pdf: false, hint: ada ? 'Sedia ada (pilih untuk ganti).' : 'Belum ada.' });
   const front = pick('IC depan', s?.ic_depan);
   const back = pick('IC belakang', s?.ic_belakang);
   const err = errBox();
