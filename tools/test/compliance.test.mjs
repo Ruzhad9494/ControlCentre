@@ -55,6 +55,29 @@ test('Kenderaan dibuang (diurus dalam AMS): tiada action / data; tab Vehicles la
   assert.equal(gas.ctx.weeklyReport(), 0, 'roadtax tidak lagi dalam laporan Isnin Compliance');
 });
 
+test('NIOSH dua muka: gambar depan dan belakang berasingan; lajur ditambah sendiri pada Sheet lama', async () => {
+  const gas = setupComplianceGas();
+  const sh = gas.spreadsheet.getSheetByName('StaffCerts');
+  const lama = sh.data[0].indexOf('cert_back_file_id');
+  sh.data.forEach((r) => r.splice(lama, 1));                       // Sheet sebelum 23/12/2026, setupSystem belum dijalankan semula
+  const r = ok(await call(gas, U.ali, 'saveMyCert', { jenis: 'NIOSH', expiry_date: myt(300), fail: { data: PNG_B64 } }));
+  assert.deepEqual([r.sijil.NIOSH.ada_fail, r.sijil.NIOSH.ada_fail_belakang], [true, false]);
+  assert.deepEqual(r.jenis_sijil.filter((t) => t.dua).map((t) => t.key), ['NIOSH']);
+  const r2 = ok(await call(gas, U.ali, 'saveMyCert', { jenis: 'NIOSH', fail_belakang: { data: PDF_B64 } }));
+  assert.deepEqual([r2.sijil.NIOSH.ada_fail, r2.sijil.NIOSH.ada_fail_belakang, r2.sijil.NIOSH.expiry], [true, true, myt(300)]);
+  const row = sh.rows()[0];
+  assert.equal(ok(await call(gas, U.ali, 'getFile', { jenis: 'sijil', sijil: 'NIOSH' })).mime, 'image/png');
+  assert.equal(ok(await call(gas, U.ali, 'getFile', { jenis: 'sijil', sijil: 'NIOSH', belakang: true })).mime, 'application/pdf');
+  assert.equal((await call(gas, U.abu, 'getFile', { jenis: 'sijil', sijil: 'NIOSH', belakang: true, staff_id: 'VES007' })).status, 403);
+  // Ganti belakang sahaja: fail belakang lama ke trash, depan kekal
+  ok(await call(gas, U.hr, 'saveStaffCert', { staff_id: 'VES007', jenis: 'NIOSH', expiry_date: myt(300), fail_belakang: { data: PNG_B64 } }));
+  assert.equal(gas.drive.files.get(row.cert_back_file_id).trashed, true);
+  assert.notEqual(gas.drive.files.get(row.cert_file_id).trashed, true);
+  assert.equal(sh.rows()[0].cert_file_id, row.cert_file_id);
+  // Sijil satu muka tiada gambar belakang
+  assert.equal((await call(gas, U.hr, 'saveStaffCert', { staff_id: 'VES007', jenis: 'CIDB', expiry_date: myt(9), fail_belakang: { data: PNG_B64 } })).status, 400);
+});
+
 test('Staf kemas kini sijil SENDIRI sahaja: identiti dari sesi, bukan Staff ID dalam input (lubang sistem lama ditutup)', async () => {
   const gas = setupComplianceGas();
   assert.equal((await call(gas, U.ali, 'saveMyCert', { jenis: 'CIDB' })).status, 400, 'tarikh atau fail wajib');

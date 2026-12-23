@@ -51,7 +51,7 @@ function formatTextColumns_(ss) {
   var cols = {
     Chargeman: ['chargeman_id', 'staff_id', 'competency_no', 'expiry_date', 'doc_file_id'],
     Staff: ['staff_id', 'ic_no', 'ic_front_file_id', 'ic_back_file_id'],
-    StaffCerts: ['cert_id', 'staff_id', 'no_sijil', 'expiry_date', 'cert_file_id'],
+    StaffCerts: ['cert_id', 'staff_id', 'no_sijil', 'expiry_date', 'cert_file_id', 'cert_back_file_id'],
     JobLog: ['job_id', 'tarikh', 'staff_ids']
   };
   Object.keys(cols).forEach(function (tab) {

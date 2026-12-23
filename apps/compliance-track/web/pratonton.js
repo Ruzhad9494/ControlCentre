@@ -45,21 +45,21 @@ function drawWatermark(g, W, H, b) {
 }
 
 // ------------------------------------------------------------------ bingkai
-/** Bingkai kosong "Memuatkan...". key: pengenal laras (contoh "ic:VES007:depan"); title: untuk tajuk panel. fw: lebar (mm). */
-export function frame({ key, ic = false, title, fw = FR_W_MM }) {
+/** Bingkai kosong "Memuatkan...". key: pengenal laras (contoh "ic:VES007:depan"); title: untuk tajuk panel. fw: lebar (mm). ic: ada palang. kad: gambar kad ID-1. */
+export function frame({ key, ic = false, kad = ic, title, fw = FR_W_MM }) {
   const node = el('div', { class: 'slot fr is-wait' }, el('div', { class: 'wait' }, 'Memuatkan gambar...'));
-  return { key, ic, title, fw, node, p: null, img: null, view: null, pair: null };
+  return { key, ic, kad, title, fw, node, p: null, img: null, view: null, pair: null };
 }
 
-/** Salinan IC: bingkai depan + belakang sebelah-menyebelah. */
-export function framePair(key, title) {
-  const a = frame({ key: key + ':depan', ic: true, title: title + ' depan', fw: FR_SISI_MM });
-  const b = frame({ key: key + ':belakang', ic: true, title: title + ' belakang', fw: FR_SISI_MM });
+/** Kad dua muka (IC, NIOSH): bingkai depan + belakang sebelah-menyebelah. */
+export function framePair(key, title, ic = false) {
+  const a = frame({ key: key + ':depan', ic, kad: true, title: title + ' depan', fw: FR_SISI_MM });
+  const b = frame({ key: key + ':belakang', ic, kad: true, title: title + ' belakang', fw: FR_SISI_MM });
   a.pair = b;
   return { a, b, node: el('div', { class: 'sk-ic' }, a.node, b.node) };
 }
 
-/** Satu gambar IC sahaja: bingkai depan jadi selebar halaman, bingkai belakang disembunyikan. */
+/** Satu gambar sahaja: bingkai depan jadi selebar halaman, bingkai belakang disembunyikan. */
 export function setSolo(a, solo) {
   a.fw = solo ? FR_W_MM : FR_SISI_MM;
   a.pair.node.hidden = solo;
@@ -97,7 +97,7 @@ function render(fr) {
 /**
  * Buka pratonton. pages: nod dokumen (#sk-print); frames: senarai frame() dalam dokumen; docName: nama fail PDF.
  * fr.rekod { nama, hantar(fail) } + fr.medan: potongan boleh disimpan ke rekod staf (fail asal diganti). fr.kongsi: fail ini mengandungi
- * dua sisi IC, jadi kedua-dua sisi mesti disimpan serentak.
+ * dua sisi kad, jadi kedua-dua sisi mesti disimpan serentak.
  * urls: blob URL untuk dibebaskan oleh pemanggil. Pulang { setImage(fr, img), setSatu(fr, img), status(teks), ready(), closed(), close() }.
  */
 export function openPreview({ pages, frames, docName, urls, onClose }) {
@@ -115,7 +115,7 @@ export function openPreview({ pages, frames, docName, urls, onClose }) {
   const back = el('button', { class: 'sk-btn', type: 'button' }, icon('arrow-left'), 'Kembali');
   const status = el('span', { class: 'sk-status', role: 'status' });
   const print = el('button', { class: 'sk-btn go', type: 'button', disabled: true }, icon('printer'), 'Cetak / Simpan PDF');
-  const semua = el('button', { class: 'sk-btn', type: 'button', disabled: true }, icon('image'), 'Buang latar semua IC');
+  const semua = el('button', { class: 'sk-btn', type: 'button', disabled: true }, icon('image'), 'Buang latar semua kad');
   semua.addEventListener('click', buangSemua);
   const simpanSemua = el('button', { class: 'sk-btn', type: 'button', hidden: true }, icon('upload'), 'Simpan potongan');
   simpanSemua.addEventListener('click', () => simpan(belumSimpan()));
@@ -186,7 +186,7 @@ export function openPreview({ pages, frames, docName, urls, onClose }) {
     const old = fr.view;
     const { p } = fr;
     if (p.q) {
-      const blob = await canvasBlob(cutCanvas(fr.img, p.q, { max: 1600, kad: fr.ic }));
+      const blob = await canvasBlob(cutCanvas(fr.img, p.q, { max: 1600, kad: fr.kad }));
       const img = await blobToImage(blob, urls);
       if (shut) return;
       fr.view = img;
@@ -208,18 +208,19 @@ export function openPreview({ pages, frames, docName, urls, onClose }) {
   }
   async function buangSemua() {
     semua.disabled = true;
-    const list = frames.filter((f) => f.ic && f.p && !f.node.hidden && !f.p.q && !sudahBersih(f.img));
+    const list = frames.filter((f) => f.kad && f.p && !f.node.hidden && !f.p.q && !sudahBersih(f.img));
     let gagal = 0;
     for (let i = 0; i < list.length && !shut; i++) {
       semua.lastChild.textContent = `Memproses ${i + 1}/${list.length}...`;
       await new Promise((ok) => { setTimeout(ok, 0); });   // beri pelayar masa melukis
-      if (!(await buangLatar(list[i]))) gagal++;
+      // Satu gambar untuk kedua-dua sisi: potongan automatik hanya nampak satu kad, jadi biar pengguna yang potong
+      if (list[i].satu || !(await buangLatar(list[i]))) gagal++;
     }
     if (shut) return;
-    semua.lastChild.textContent = 'Buang latar semua IC';
+    semua.lastChild.textContent = 'Buang latar semua kad';
     semua.disabled = false;
-    if (!list.length) toast('Semua gambar IC sudah dipotong.', 'info');
-    else toast(`${list.length - gagal} gambar IC dipotong${gagal ? `, ${gagal} perlu dipotong sendiri (tepi kad tidak jelas)` : ''}. Semak sebelum cetak.`, gagal ? 'warning' : 'success');
+    if (!list.length) toast('Semua gambar kad sudah dipotong.', 'info');
+    else toast(`${list.length - gagal} gambar kad dipotong${gagal ? `, ${gagal} perlu dipotong sendiri (tepi tidak jelas, atau dua sisi dalam satu gambar)` : ''}. Semak sebelum cetak.`, gagal ? 'warning' : 'success');
   }
   // ---- simpan potongan ke rekod staf (fail asal dalam Drive diganti, jadi semua orang dapat gambar bersih)
   let menyimpan = false;
@@ -251,7 +252,7 @@ export function openPreview({ pages, frames, docName, urls, onClose }) {
     const tunggal = kerja.filter((k) => k.fr.some((f) => f.satu && f.pair.node.hidden)).map((k) => k.rekod.nama);
     const n = kerja.reduce((x, k) => x + k.fr.length, 0);
     const teks = `${n} gambar (${kerja.map((k) => k.rekod.nama).join(', ')}) akan menggantikan fail asal dalam rekod. Fail asal masuk trash Drive dan boleh dipulihkan dalam 30 hari.`
-      + (tunggal.length ? ` Perhatian: ${tunggal.join(', ')} ada satu gambar IC sahaja. Jika gambar itu mengandungi dua sisi, batal dan tekan "Pisah 2 sisi" dahulu supaya sisi belakang tidak hilang.` : '');
+      + (tunggal.length ? ` Perhatian: ${tunggal.join(', ')} ada satu gambar sahaja. Jika gambar itu mengandungi dua sisi, batal dan tekan "Pisah 2 sisi" dahulu supaya sisi belakang tidak hilang.` : '');
     if (!(await confirmDialog('Simpan potongan ke rekod?', teks, { okLabel: 'Simpan' })) || shut) return;
     menyimpan = true;
     [simpanSemua, simpanSatu, semua].forEach((b) => { b.disabled = true; });
@@ -264,9 +265,9 @@ export function openPreview({ pages, frames, docName, urls, onClose }) {
       try {
         const q0 = fr.map((f) => f.p.q);
         const blobs = [];
-        for (const f of fr) blobs.push(await canvasBlob(cutCanvas(f.img, f.p.q || PENUH, { max: 1600, kad: f.ic })));
+        for (const f of fr) blobs.push(await canvasBlob(cutCanvas(f.img, f.p.q || PENUH, { max: 1600, kad: f.kad })));
         const fail = {};
-        for (let i = 0; i < fr.length; i++) fail[fr[i].medan] = { data: await toBase64(blobs[i]) };
+        for (let i = 0; i < fr.length; i++) fail[fr[i].satu && fr[i].pair.node.hidden ? fr[i].medanSatu : fr[i].medan] = { data: await toBase64(blobs[i]) };
         await rekod.hantar(fail);
         for (let i = 0; i < fr.length && !shut; i++) await selepasSimpan(fr[i], blobs[i], q0[i]);
       } catch (e) {
@@ -300,7 +301,7 @@ export function openPreview({ pages, frames, docName, urls, onClose }) {
   async function potong() {
     if (!sel || !sel.p) return;
     const fr = sel;
-    const r = await openCutter({ source: fr.img, q: fr.p.q, title: fr.title, kad: fr.ic });
+    const r = await openCutter({ source: fr.img, q: fr.p.q, title: fr.title, kad: fr.kad });
     if (r && !shut) await setCut(fr, r.q);
   }
   /** Satu fail yang ada kedua-dua sisi IC: papar dalam dua bingkai supaya setiap sisi dipotong sendiri. */
@@ -497,9 +498,9 @@ export function openPreview({ pages, frames, docName, urls, onClose }) {
     close,
     closed: () => shut,
     status: (t) => { status.textContent = t; },
-    ready: () => { print.disabled = false; semua.disabled = !frames.some((f) => f.ic && f.p); },
+    ready: () => { print.disabled = false; semua.disabled = !frames.some((f) => f.kad && f.p); },
     setImage: pasang,
-    /** Hanya satu gambar IC: bingkai penuh, atau dua sisi jika pernah dipisahkan. */
+    /** Hanya satu gambar: bingkai penuh, atau dua sisi jika pernah dipisahkan. */
     async setSatu(fr, img) {
       const dua = Boolean(adj[fr.key + ':2']);
       fr.satu = true;

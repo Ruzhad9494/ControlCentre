@@ -15,9 +15,10 @@
 var AUDIT_FIELDS = ['created_at', 'created_by', 'updated_at', 'updated_by', 'deleted', 'deleted_reason'];
 
 // Jenis sijil staf ikut tab Cert lama (susunan & label sama dengan Senarai Kerja lama)
+// dua: kad dua muka, gambar depan (cert_file_id) dan belakang (cert_back_file_id) kedua-duanya diperlukan
 var CERT_TYPES = [
   { key: 'CIDB',  label: 'CIDB',              dateCol: 'cidb',              fileCol: 'cidb cert',      def: true },
-  { key: 'NIOSH', label: 'NIOSH (NTSP)',      dateCol: 'niosh',             fileCol: 'niosh cert',     def: true },
+  { key: 'NIOSH', label: 'NIOSH (NTSP)',      dateCol: 'niosh',             fileCol: 'niosh cert',     def: true, dua: true },
   { key: 'WAH',   label: 'Working at Height', dateCol: 'working at height', fileCol: 'wah cert',       def: false },
   { key: 'FA',    label: 'First Aid',         dateCol: 'first aid',         fileCol: 'first aid cert', def: false }
 ];
@@ -26,7 +27,7 @@ var CERT_KEYS = CERT_TYPES.map(function (c) { return c.key; });
 var SCHEMA = {
   Chargeman: ['chargeman_id', 'staff_id', 'nama', 'solar_farm', 'competency_no', 'expiry_date', 'doc_file_id', 'catatan'].concat(AUDIT_FIELDS),
   Staff: ['staff_id', 'staff_email', 'nama', 'designation', 'ic_no', 'ic_front_file_id', 'ic_back_file_id', 'ic_consent_version', 'ic_consent_at', 'ic_oleh'].concat(AUDIT_FIELDS),
-  StaffCerts: ['cert_id', 'staff_id', 'jenis', 'no_sijil', 'expiry_date', 'cert_file_id'].concat(AUDIT_FIELDS),
+  StaffCerts: ['cert_id', 'staff_id', 'jenis', 'no_sijil', 'expiry_date', 'cert_file_id', 'cert_back_file_id'].concat(AUDIT_FIELDS),
   JobLog: ['job_id', 'tarikh', 'kerja', 'tempat', 'tajuk', 'staff_ids', 'bil_orang', 'sijil', 'dibuat_oleh', 'dibuat_oleh_nama', 'created_at'],
   Settings: ['key', 'value', 'nota'],
   AuditLog: ['ts', 'email', 'tindakan', 'sasaran', 'butiran'],

@@ -50,26 +50,39 @@ export function staffModal(s, onSaved) {
   });
 }
 
+/**
+ * Fail satu sijil: [{ medan, sisi, ada, view, pilih }]. Kad dua muka (t.dua, contoh NIOSH): gambar depan dan belakang berasingan;
+ * sijil lain: satu fail, PDF boleh dikekalkan.
+ */
+export function failSijil(t, c, staff_id) {
+  const view = { jenis: 'sijil', sijil: t.key, staff_id };
+  if (!t.dua) return [{ medan: 'fail', sisi: '', ada: c.ada_fail, view }];
+  const pilih = { kad: true, pdf: false };
+  return [{ medan: 'fail', sisi: 'depan', ada: c.ada_fail, view, pilih }, { medan: 'fail_belakang', sisi: 'belakang', ada: c.ada_fail_belakang, view: { ...view, belakang: true }, pilih }];
+}
+
 /** Borang ringkas tarikh + dokumen. Medan yang dibiar kosong tidak mengubah data sedia ada (sistem lama: fixModal). */
-function fixModal({ title, who, expiry, ada, view, save, wajibTarikh }, onSaved) {
+function fixModal({ title, who, expiry, fail, save, wajibTarikh }, onSaved) {
   const date = inp({ type: 'date', value: expiry || '' });
-  const doc = filePicker({ label: 'Dokumen ' + title, hint: ada ? 'Sedia ada (pilih untuk ganti).' : 'Belum ada.' });
+  const docs = fail.map((f) => ({ ...f, p: filePicker({ label: `${title} ${f.sisi || 'dokumen'}`, hint: f.ada ? 'Sedia ada (pilih untuk ganti).' : 'Belum ada.', ...f.pilih }) }));
+  const ada = docs.map((f) => `${f.sisi ? f.sisi + ' ' : ''}${f.ada ? 'ada' : 'tiada'}`).join(', ');
   const err = errBox();
   openModal({
     title: 'Kemas kini ' + title,
+    wide: docs.length > 1,
     body: el('div', { class: 'stack' }, err,
       el('p', { class: 'caption', style: 'margin:0' }, who),
-      el('div', { class: 'alert alert-info row-between' }, el('span', null, `Sekarang: tarikh ${expiry ? formatDate(expiry) : 'tiada'} · fail ${ada ? 'ada' : 'tiada'}`), ada ? seeFile(view, `${title} ${who}`, 'Lihat') : null),
+      el('div', { class: 'alert alert-info row-between' }, el('span', null, `Sekarang: tarikh ${expiry ? formatDate(expiry) : 'tiada'} · fail ${ada}`), docs.filter((f) => f.ada).map((f) => seeFile(f.view, `${title} ${f.sisi || ''} ${who}`, 'Lihat' + (f.sisi ? ' ' + f.sisi : '')))),
       field('Tarikh tamat baharu', date, { required: wajibTarikh }),
-      el('div', null, el('span', { class: 'label' }, 'Dokumen (PDF / gambar, pilihan)'), doc.node),
+      el('div', docs.length > 1 ? { class: 'ct-grid ct-fail' } : null, docs.map((f) => el('div', null, el('span', { class: 'label' }, f.sisi ? 'Gambar ' + f.sisi : 'Dokumen (PDF / gambar, pilihan)'), f.p.node))),
       el('p', { class: 'caption', style: 'margin:0' }, 'Isi yang ada sahaja. Medan yang dibiar kosong tidak mengubah data sedia ada.')),
     actions: [
       { label: 'Batal', class: 'btn-secondary' },
       { label: 'Simpan', onClick: ({ close, button }) => busy(button, async () => {
         err.hidden = true;
-        if (!doc.get() && (!date.value || date.value === (expiry || ''))) { close(); toast('Tiada perubahan.', 'info'); return; }
+        if (!docs.some((f) => f.p.get()) && (!date.value || date.value === (expiry || ''))) { close(); toast('Tiada perubahan.', 'info'); return; }
         try {
-          await save(date.value || expiry || '', upload(doc));
+          await save(date.value || expiry || '', Object.fromEntries(docs.map((f) => [f.medan, upload(f.p)])));
           close(); toast(`${title} dikemas kini.`, 'success');
           await onSaved();
         } catch (e) { showErr(err, e); }
@@ -82,17 +95,16 @@ function fixModal({ title, who, expiry, ada, view, save, wajibTarikh }, onSaved)
 export function certFixModal(s, t, onSaved) {
   const c = s.sijil[t.key];
   fixModal({
-    title: t.label, who: `${s.staff_id} · ${s.nama}`, expiry: c.expiry, ada: c.ada_fail,
-    view: { jenis: 'sijil', sijil: t.key, staff_id: s.staff_id },
-    save: (expiry_date, fail) => call('saveStaffCert', { staff_id: s.staff_id, jenis: t.key, expiry_date, fail }),
+    title: t.label, who: `${s.staff_id} · ${s.nama}`, expiry: c.expiry, fail: failSijil(t, c, s.staff_id),
+    save: (expiry_date, fail) => call('saveStaffCert', { staff_id: s.staff_id, jenis: t.key, expiry_date, ...fail }),
   }, onSaved);
 }
 
 /** c: rekod chargeman (dashboard). Medan lain dihantar semula seperti sedia ada. */
 export function chargemanFixModal(c, onSaved) {
   fixModal({
-    title: `Lesen Chargeman (${c.solar_farm})${c.competency_no ? ' ' + c.competency_no : ''}`, who: `${c.staff_id} · ${c.nama}`, expiry: c.expiry, ada: c.ada_fail, wajibTarikh: !c.expiry,
-    view: { jenis: 'chargeman', id: c.chargeman_id },
-    save: (expiry_date, dokumen) => call('saveChargeman', { chargeman_id: c.chargeman_id, staff_id: c.staff_id, nama: c.nama, solar_farm: c.solar_farm, competency_no: c.competency_no, catatan: c.catatan, expiry_date, dokumen }),
+    title: `Lesen Chargeman (${c.solar_farm})${c.competency_no ? ' ' + c.competency_no : ''}`, who: `${c.staff_id} · ${c.nama}`, expiry: c.expiry, wajibTarikh: !c.expiry,
+    fail: [{ medan: 'dokumen', ada: c.ada_fail, view: { jenis: 'chargeman', id: c.chargeman_id } }],
+    save: (expiry_date, fail) => call('saveChargeman', { chargeman_id: c.chargeman_id, staff_id: c.staff_id, nama: c.nama, solar_farm: c.solar_farm, competency_no: c.competency_no, catatan: c.catatan, expiry_date, ...fail }),
   }, onSaved);
 }

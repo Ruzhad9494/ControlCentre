@@ -307,7 +307,7 @@ Tab lama dibiarkan sebagai rujukan; kod Compliance tidak membaca atau mengubahny
 `id`, `solar_farm`, `staff_email` (jika staf dalaman), `nama`, `competency_no`, `expiry_date`, `doc_file_id`, + audit.
 
 #### `StaffCerts` (format panjang, satu baris setiap sijil)
-`cert_id`, `staff_email`, `staff_id`, `jenis` (`CIDB`, `NIOSH`, `WaH`, `FirstAid`), `no_sijil`, `expiry_date`, `cert_file_id`, + audit.
+`cert_id`, `staff_email`, `staff_id`, `jenis` (`CIDB`, `NIOSH`, `WaH`, `FirstAid`), `no_sijil`, `expiry_date`, `cert_file_id`, + audit, `cert_back_file_id` (gambar belakang kad dua muka: NIOSH; lajur ditambah 23/12/2026).
 Sistem lama guna satu baris per staf dengan lajur per sijil; format baru lebih mudah ditapis dan tambah jenis sijil baru.
 
 #### `JobLog`

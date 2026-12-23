@@ -22,6 +22,16 @@ test('Sijil: tiada tarikh / tamat = serius, hampir tamat / tiada fail = amaran, 
   assert.equal(l[0].fix.key, 'CIDB');
 });
 
+test('NIOSH dua muka: depan dan belakang wajib, sebut sisi yang kurang; GAS lama (tiada dua) kekal satu fail', () => {
+  const d = { ...D, jenis_sijil: [{ key: 'NIOSH', label: 'NIOSH (NTSP)', dua: true }] };
+  const t = (c, dd = d) => brief(issues(staf({ sijil: { NIOSH: c } }), dd, ALL));
+  assert.deepEqual(t({ ...cert(300), ada_fail_belakang: true }), []);
+  assert.deepEqual(t({ ...cert(300), ada_fail_belakang: false }), [['error', 'NIOSH (NTSP) gambar belakang belum dimuat naik (wajib)', 'sijil']]);
+  assert.deepEqual(t(cert(300, false)), [['error', 'NIOSH (NTSP) gambar depan dan belakang belum dimuat naik (wajib)', 'sijil']]);
+  assert.deepEqual(t(cert(null, false)), [['error', 'NIOSH (NTSP) tiada tarikh', 'sijil']]);
+  assert.deepEqual(t(cert(300), { ...D, jenis_sijil: [{ key: 'NIOSH', label: 'NIOSH (NTSP)' }] }), []);
+});
+
 test('IC: sebut bahagian yang kurang; no. IC dan designation = amaran; semua buka profil', () => {
   const t = (o) => brief(issues(staf(o), D, ALL));
   assert.deepEqual(t({ ic_depan: false, ic_belakang: false }), [['error', 'salinan IC depan dan belakang belum dimuat naik (wajib)', 'profil']]);

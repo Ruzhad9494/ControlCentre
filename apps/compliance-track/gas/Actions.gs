@@ -165,14 +165,14 @@ function chargemanPublic_(r, c) {
   };
 }
 
-/** Sijil staf ikut jenis: { CIDB: {expiry, status, hari, ada_fail, no_sijil}, ... } (semua jenis, kosong = unknown). */
+/** Sijil staf ikut jenis: { CIDB: {expiry, status, hari, ada_fail, ada_fail_belakang, no_sijil}, ... } (semua jenis, kosong = unknown). */
 function certMap_(certRows, staffId, c) {
   var out = {};
-  CERT_TYPES.forEach(function (t) { out[t.key] = { expiry: '', status: 'unknown', hari: null, ada_fail: false, no_sijil: '' }; });
+  CERT_TYPES.forEach(function (t) { out[t.key] = { expiry: '', status: 'unknown', hari: null, ada_fail: false, ada_fail_belakang: false, no_sijil: '' }; });
   certRows.forEach(function (r) {
     if (String(r.staff_id).toUpperCase() !== String(staffId).toUpperCase() || !out[String(r.jenis)]) return;
     var st = statusOf_(r.expiry_date, c);
-    out[String(r.jenis)] = { expiry: dateStr_(r.expiry_date), status: st.status, hari: st.hari, ada_fail: String(r.cert_file_id || '') !== '', no_sijil: textVal_(r.no_sijil) };
+    out[String(r.jenis)] = { expiry: dateStr_(r.expiry_date), status: st.status, hari: st.hari, ada_fail: String(r.cert_file_id || '') !== '', ada_fail_belakang: String(r.cert_back_file_id || '') !== '', no_sijil: textVal_(r.no_sijil) };
   });
   return out;
 }
@@ -206,7 +206,7 @@ function dashboard_(ss, user) {
     chargeman: rows_(ss, 'Chargeman').filter(function (r) { return String(r.chargeman_id); }).map(function (r) { return chargemanPublic_(r, c); })
       .sort(function (a, b) { return a.solar_farm.localeCompare(b.solar_farm) || a.nama.localeCompare(b.nama); }),
     staf: staff,
-    jenis_sijil: CERT_TYPES.map(function (t) { return { key: t.key, label: t.label, lalai: t.def }; })
+    jenis_sijil: CERT_TYPES.map(function (t) { return { key: t.key, label: t.label, lalai: t.def, dua: t.dua === true }; })
   };
 }
 
@@ -338,9 +338,12 @@ function upsertCert_(ss, user, sid, p, allowClear) {
   var expiry = cleanDate_(p.expiry_date, 'Tarikh tamat', false);
   var noSijil = p.no_sijil === undefined ? null : cleanText_(p.no_sijil, 'No. sijil', 60, false);
   var parsed = p.fail ? parseUpload_(p.fail, 'Sijil') : null;
-  if (!expiry && !parsed && noSijil === null && !allowClear) throw httpError_(400, 'Isi tarikh tamat atau muat naik sijil');
+  var dua = CERT_TYPES[CERT_KEYS.indexOf(jenis)].dua === true;
+  if (p.fail_belakang && !dua) throw httpError_(400, 'Sijil ini tiada gambar belakang');
+  var parsedBack = p.fail_belakang ? parseUpload_(p.fail_belakang, 'Sijil belakang') : null;
+  if (!expiry && !parsed && !parsedBack && noSijil === null && !allowClear) throw httpError_(400, 'Isi tarikh tamat atau muat naik sijil');
   var sh = sheet_(ss, 'StaffCerts');
-  var newFile = '', oldFile = '';
+  var newFile = '', oldFile = '', newBack = '', oldBack = '';
   var saved;
   var lock = LockService.getScriptLock();
   lock.waitLock(10000);
@@ -348,30 +351,41 @@ function upsertCert_(ss, user, sid, p, allowClear) {
     var t = readTable_(sh);
     var cur = t.rows.filter(function (r) { return !isDeleted_(r) && String(r.staff_id).toUpperCase() === sid && String(r.jenis) === jenis; })[0];
     if (parsed) newFile = storeFile_(parsed, sid + '-' + jenis, 'sijil');
+    if (parsedBack) {
+      // Lajur baharu 23/12/2026: ditambah sendiri jika setupSystem belum dijalankan semula
+      if (t.header.indexOf('cert_back_file_id') < 0) {
+        sh.getRange(1, t.header.length + 1, 1, 1).setValues([['cert_back_file_id']]);
+        t.header.push('cert_back_file_id');
+      }
+      newBack = storeFile_(parsedBack, sid + '-' + jenis + '-belakang', 'sijil');
+    }
     var fields = { updated_at: nowIso_(), updated_by: user.email };
     // Sistem lama: tarikh kosong TIDAK menimpa tarikh sedia ada (kecuali admin minta kosongkan)
     if (expiry || allowClear) fields.expiry_date = expiry;
     if (noSijil !== null) fields.no_sijil = noSijil;
     if (newFile) { fields.cert_file_id = newFile; oldFile = cur ? String(cur.cert_file_id || '') : ''; }
+    if (newBack) { fields.cert_back_file_id = newBack; oldBack = cur ? String(cur.cert_back_file_id || '') : ''; }
     if (cur) {
       updateRowObj_(sh, t.header, cur._row, fields);
       saved = Object.assign({}, cur, fields);
     } else {
-      saved = Object.assign(auditRow_(user.email), { cert_id: nextId_(ss, 'CRT', 5), staff_id: sid, jenis: jenis, no_sijil: noSijil || '', expiry_date: expiry, cert_file_id: newFile }, fields);
+      saved = Object.assign(auditRow_(user.email), { cert_id: nextId_(ss, 'CRT', 5), staff_id: sid, jenis: jenis, no_sijil: noSijil || '', expiry_date: expiry, cert_file_id: newFile, cert_back_file_id: newBack }, fields);
       appendObj_(sh, t.header, saved);
     }
   } catch (e) {
     trashFile_(newFile);
+    trashFile_(newBack);
     throw e;
   } finally {
     lock.releaseLock();
   }
   trashFile_(oldFile);
-  audit_(user.email, 'SAVE_CERT', sid + ' ' + jenis, 'tamat=' + dateStr_(saved.expiry_date) + (newFile ? '; fail baharu' : ''));
+  trashFile_(oldBack);
+  audit_(user.email, 'SAVE_CERT', sid + ' ' + jenis, 'tamat=' + dateStr_(saved.expiry_date) + (newFile ? '; fail baharu' : '') + (newBack ? '; fail belakang baharu' : ''));
   return true;
 }
 
-/** payload: { staff_id, jenis, expiry_date ('' = kosongkan), no_sijil?, fail? }. Admin. */
+/** payload: { staff_id, jenis, expiry_date ('' = kosongkan), no_sijil?, fail?, fail_belakang? (jenis dua muka) }. Admin. */
 function saveStaffCert_(ss, user, p) {
   var sid = cleanStaffId_(p.staff_id);
   if (!staffById_(rows_(ss, 'Staff'), sid)) throw httpError_(404, 'Staf tidak dijumpai. Tambah staf dahulu.');
@@ -494,16 +508,16 @@ function mySummary_(ss, user) {
   out.ic_lengkap = Boolean(s && String(s.ic_front_file_id || '') && String(s.ic_back_file_id || '') && String(s.ic_no || ''));
   out.chargeman = sid ? rows_(ss, 'Chargeman').filter(function (r) { return String(r.staff_id).toUpperCase() === sid; }).map(function (r) { return chargemanPublic_(r, c); }) : [];
   out.amaran_hari = c.warn;
-  out.jenis_sijil = CERT_TYPES.map(function (t) { return { key: t.key, label: t.label }; });
+  out.jenis_sijil = CERT_TYPES.map(function (t) { return { key: t.key, label: t.label, dua: t.dua === true }; });
   out.versi_persetujuan = IC_CONSENT_VERSION;
   out.boleh_kemas_kini = Boolean(sid);
   return out;
 }
 
-/** payload: { jenis, expiry_date?, no_sijil?, fail? }. Staf SENDIRI sahaja (staff_id dari sesi). */
+/** payload: { jenis, expiry_date?, no_sijil?, fail?, fail_belakang? }. Staf SENDIRI sahaja (staff_id dari sesi). */
 function saveMyCert_(ss, user, p) {
   var me = ensureMe_(ss, user);
-  upsertCert_(ss, user, String(me.staff_id).toUpperCase(), { jenis: p.jenis, expiry_date: p.expiry_date, no_sijil: p.no_sijil, fail: p.fail }, false);
+  upsertCert_(ss, user, String(me.staff_id).toUpperCase(), { jenis: p.jenis, expiry_date: p.expiry_date, no_sijil: p.no_sijil, fail: p.fail, fail_belakang: p.fail_belakang }, false);
   return mySummary_(ss, user);
 }
 
@@ -547,7 +561,7 @@ function submitMyIc_(ss, user, p) {
 // ---------------------------------------------------------------- fail
 
 /**
- * payload: { jenis: 'chargeman'|'sijil'|'ic_depan'|'ic_belakang', id?, staff_id?, sijil?, pratonton? }
+ * payload: { jenis: 'chargeman'|'sijil'|'ic_depan'|'ic_belakang', id?, staff_id?, sijil?, belakang?: bool, pratonton? }
  * chargeman: admin atau chargeman itu sendiri. sijil: admin atau pemilik. IC: admin sahaja (VIEW_IC).
  */
 function getFile_(ss, user, p) {
@@ -567,8 +581,8 @@ function getFile_(ss, user, p) {
     var sid = String(p.staff_id || mine).trim().toUpperCase();
     if (!admin && sid !== mine) throw deny('sijil ' + sid);
     var cr = rows_(ss, 'StaffCerts').filter(function (x) { return String(x.staff_id).toUpperCase() === sid && String(x.jenis) === String(p.sijil || ''); })[0];
-    fileId = cr ? String(cr.cert_file_id || '') : '';
-    ref = sid + ' ' + p.sijil;
+    fileId = cr ? String((p.belakang === true ? cr.cert_back_file_id : cr.cert_file_id) || '') : '';
+    ref = sid + ' ' + p.sijil + (p.belakang === true ? ' belakang' : '');
   } else if (jenis === 'ic_depan' || jenis === 'ic_belakang') {
     if (!admin) throw deny(jenis);
     var s = staffById_(rows_(ss, 'Staff'), p.staff_id);

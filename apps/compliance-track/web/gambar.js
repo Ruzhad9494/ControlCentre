@@ -61,7 +61,7 @@ async function pdfToBlobs(bytes, maxPages) {
   try {
     const out = [];
     for (let i = 1; i <= Math.min(maxPages, pdf.n); i++) out.push(await canvasBlob(await pdf.page(i)));
-    return out;
+    return Object.assign(out, { muka: pdf.n });
   } finally {
     pdf.close();
   }
@@ -80,9 +80,9 @@ export function blobToImage(blob, urls) {
   });
 }
 
-/** Fail dari getFile { mime, data(base64) } -> [<img>]. PDF dilukis (hingga maxPages). urls: blob URL untuk dibebaskan. */
+/** Fail dari getFile { mime, data(base64) } -> [<img>] (+ .muka: bilangan muka fail asal). PDF dilukis (hingga maxPages). urls: blob URL untuk dibebaskan. */
 export async function fileToImages(f, urls, maxPages = 1) {
   const bytes = Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0));
   const blobs = f.mime === 'application/pdf' ? await pdfToBlobs(bytes, maxPages) : [new Blob([bytes], { type: f.mime })];
-  return Promise.all(blobs.map((b) => blobToImage(b, urls)));
+  return Object.assign(await Promise.all(blobs.map((b) => blobToImage(b, urls))), { muka: blobs.muka || 1 });
 }

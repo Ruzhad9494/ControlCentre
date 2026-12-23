@@ -114,6 +114,13 @@ Admin > Akses modul > **Compliance Track**:
 
 **Go-live:** Sheet `VP-Access` > tab Modules > baris `compliance` > `status` = **`aktif`**. Kemudian dalam sistem lama: **unpublish** semua CSV awam, tukar `ADMIN_PIN` (Fasa 0A), dan selepas semua staf guna sistem baharu, archive repo `voltake-energy/Compliance-Track`.
 
+## Kemas kini 23/12/2026: NIOSH depan dan belakang
+
+1. Apps Script `VP-compliance`: ganti isi `Schema.gs`, `Setup.gs` dan `Actions.gs` dengan versi terkini dari `apps/compliance-track/gas/`, kemudian **Save**.
+2. Run **`setupSystem`** sekali. Log menunjukkan `StaffCerts +cert_back_file_id`. Data sedia ada tidak berubah.
+3. **Deploy > Manage deployments > Edit (pensel) > Version: New version > Deploy**. Jangan cipta deployment baharu: URL akan berubah.
+4. Semak: Sijil saya > NIOSH (NTSP) menunjukkan *Gambar depan* dan *Gambar belakang*.
+
 ## Kalau ada masalah
 
 | Gejala | Punca biasa |
@@ -124,6 +131,7 @@ Admin > Akses modul > **Compliance Track**:
 | Senarai Kerja: gambar tidak dapat dipaparkan (kotak merah) | Fail rosak, PDF berkunci atau format HEIC; muat naik semula sebagai JPG, PNG atau PDF biasa. PDF sijil: hanya muka pertama dipapar |
 | Senarai Kerja: laras gambar hilang | Laras diingat dalam pelayar itu sahaja; komputer lain, pelayar lain atau fail yang diganti bermula semula |
 | "Tepi kad tidak jelas" | Warna kad dan latar terlalu hampir, atau tepi kad terlindung. Seret 4 bucu sendiri, atau ambil gambar semula atas permukaan yang berlainan warna |
+| NIOSH masih satu pemilih fail | Apps Script belum dikemas kini, atau deployment belum guna **New version** (lihat Kemas kini 23/12/2026) |
 | Tersalah simpan potongan ke rekod | Dalam 30 hari: pulihkan fail lama dari trash Drive akaun sistem (nama fail bermula dengan Staff ID), muat turun, kemudian muat naik semula melalui Sijil staf |
 | Alamat kosong di kepala Senarai Kerja | `company_address` belum diisi dalam Settings |
 | "Konfigurasi modul tidak sepadan (secret)" | `MODULE_SECRET_COMPLIANCE` tak sama dengan `MODULE_SECRET` |

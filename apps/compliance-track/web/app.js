@@ -13,7 +13,7 @@ import {
   call, field, inp, sel, errBox, showErr, statusAt, statusLabel, statusBadge, dateBadge, STATUS_KIND,
   viewFile, filePicker, upload, downloadCsv,
 } from '/compliance-track/common.js';
-import { staffModal, formatIc, icSalah } from '/compliance-track/borang.js';
+import { staffModal, failSijil, formatIc, icSalah } from '/compliance-track/borang.js';
 import { renderSenarai, renderJobLog } from '/compliance-track/senarai.js';
 
 const main = document.getElementById('main');
@@ -231,7 +231,7 @@ async function renderStaff(params) {
       el('thead', null, el('tr', null, el('th', { scope: 'col' }, 'Staf'), ...types.map((t) => el('th', { scope: 'col' }, t.label)), el('th', { scope: 'col' }, 'IC'), el('th', { scope: 'col' }, ''))),
       el('tbody', null, shown.map((s) => el('tr', null,
         el('td', { 'data-label': 'Staf' }, el('strong', null, s.nama), el('div', { class: 'caption' }, `${s.staff_id}${s.designation ? ' · ' + s.designation : ''}`)),
-        ...types.map((t) => el('td', { 'data-label': t.label }, dateBadge(s.sijil[t.key].expiry, s.sijil[t.key].hari, ambang), s.sijil[t.key].expiry && !s.sijil[t.key].ada_fail ? el('div', { class: 'caption' }, 'tiada fail') : null)),
+        ...types.map((t) => el('td', { 'data-label': t.label }, dateBadge(s.sijil[t.key].expiry, s.sijil[t.key].hari, ambang), s.sijil[t.key].expiry ? failKurang(t, s.sijil[t.key]) : null)),
         el('td', { 'data-label': 'IC' }, s.ic_depan && s.ic_belakang && s.ada_ic_no ? badge('Lengkap', 'success') : badge('Belum', 'warning')),
         el('td', { class: 'actions' }, el('a', { class: 'btn btn-secondary btn-sm', href: '#/staf/' + encodeURIComponent(s.staff_id) }, 'Buka'))))))));
   };
@@ -245,6 +245,12 @@ async function renderStaff(params) {
       el('div', { class: 'row' }, ambangSelect(), csv, el('button', { class: 'btn', type: 'button', onclick: () => staffModal(null, staffSaved) }, icon('plus'), 'Tambah staf'))),
     f.node, host);
   draw();
+}
+
+/** Matriks: fail sijil yang belum ada. */
+function failKurang(t, c) {
+  const kurang = failSijil(t, c, '').filter((f) => !f.ada);
+  return kurang.length ? el('div', { class: 'caption' }, kurang.length === 1 && kurang[0].sisi ? 'tiada gambar ' + kurang[0].sisi : 'tiada fail') : null;
 }
 
 /** Selepas simpan profil: buka (atau lukis semula) halaman staf itu. */
@@ -282,14 +288,14 @@ async function renderStaffDetail(id) {
 function certCard(t, c, { staff_id, admin, done }) {
   const date = inp({ type: 'date', value: c.expiry || '', 'aria-label': 'Tarikh tamat ' + t.label });
   const no = inp({ value: c.no_sijil || '', maxlength: 60, placeholder: 'Pilihan', 'aria-label': 'No. sijil ' + t.label });
-  const pick = filePicker({ label: 'Sijil ' + t.label, hint: c.ada_fail ? 'Fail sedia ada disimpan. Pilih untuk ganti.' : 'Muat naik salinan sijil (PDF / gambar).' });
+  const docs = failSijil(t, c, staff_id).map((f) => ({ ...f, p: filePicker({ label: `Sijil ${t.label} ${f.sisi}`.trim(), hint: f.ada ? 'Fail sedia ada disimpan. Pilih untuk ganti.' : f.sisi ? 'Wajib: gambar jelas bahagian ' + f.sisi + '.' : 'Muat naik salinan sijil (PDF / gambar).', ...f.pilih }) }));
   const err = errBox();
   const save = el('button', { class: 'btn btn-sm', type: 'button' }, icon('check'), 'Simpan');
   save.addEventListener('click', () => busy(save, async () => {
     err.hidden = true;
-    if (!admin && !date.value && !pick.get()) { showErr(err, new Error('Isi tarikh tamat atau muat naik sijil')); return; }
+    if (!admin && !date.value && !docs.some((f) => f.p.get())) { showErr(err, new Error('Isi tarikh tamat atau muat naik sijil')); return; }
     try {
-      const payload = { jenis: t.key, expiry_date: date.value, no_sijil: no.value, fail: upload(pick) };
+      const payload = { jenis: t.key, expiry_date: date.value, no_sijil: no.value, ...Object.fromEntries(docs.map((f) => [f.medan, upload(f.p)])) };
       if (admin) await call('saveStaffCert', { staff_id, ...payload }); else await call('saveMyCert', payload);
       toast(`${t.label} dikemas kini.`, 'success');
       done && done();
@@ -300,9 +306,9 @@ function certCard(t, c, { staff_id, admin, done }) {
     el('div', { class: 'top' }, el('strong', null, t.label), statusBadge(c.hari, ambang)),
     err,
     el('div', { class: 'ct-grid' }, field('Tarikh tamat', date), field('No. sijil', no)),
-    pick.node,
+    docs.length > 1 ? el('div', { class: 'ct-grid ct-fail' }, docs.map((f) => el('div', null, el('span', { class: 'label' }, `Gambar ${f.sisi}`), f.p.node))) : docs[0].p.node,
     el('div', { class: 'row' }, save,
-      c.ada_fail ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => viewFile({ jenis: 'sijil', sijil: t.key, staff_id }, t.label) }, icon('scroll-text'), 'Lihat sijil') : null));
+      docs.filter((f) => f.ada).map((f) => el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => viewFile(f.view, `${t.label} ${f.sisi}`.trim()) }, icon('scroll-text'), f.sisi ? 'Lihat ' + f.sisi : 'Lihat sijil'))));
 }
 
 // ------------------------------------------------------------------ S-64 sijil saya (semua staf)

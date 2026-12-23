@@ -21,7 +21,11 @@ export function issues(s, d, opts) {
     const st = status(c.hari, d.amaran_hari);
     const fix = { t: 'sijil', key: t.key };
     tarikh(t.label, c, st, fix, 'error');
-    if (st !== 'unknown' && !c.ada_fail) add('warn', `${t.label} tiada lampiran fail`, fix);
+    if (st === 'unknown') return;
+    if (t.dua) {
+      const sisi = [!c.ada_fail && 'depan', !c.ada_fail_belakang && 'belakang'].filter(Boolean).join(' dan ');
+      if (sisi) add('error', `${t.label} gambar ${sisi} belum dimuat naik (wajib)`, fix);
+    } else if (!c.ada_fail) add('warn', `${t.label} tiada lampiran fail`, fix);
   });
   if (opts.has('CM')) {
     d.chargeman.filter((c) => c.staff_id === s.staff_id).forEach((c) => {
