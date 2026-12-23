@@ -13,6 +13,7 @@ import {
   call, field, inp, sel, errBox, showErr, statusAt, statusLabel, statusBadge, dateBadge, STATUS_KIND,
   viewFile, filePicker, upload, downloadCsv,
 } from '/compliance-track/common.js';
+import { staffModal, formatIc, icSalah } from '/compliance-track/borang.js';
 import { renderSenarai, renderJobLog } from '/compliance-track/senarai.js';
 
 const main = document.getElementById('main');
@@ -199,7 +200,7 @@ function chargemanModal(c, d) {
       { label: 'Simpan', onClick: ({ close, button }) => busy(button, async () => {
         err.hidden = true;
         try {
-          await call('saveChargeman', { chargeman_id: c?.chargeman_id, staff_id: staff.value, nama: nama.value, solar_farm: farm.value, competency_no: no.value, expiry_date: expiry.value, dokumen: upload(doc) });
+          await call('saveChargeman', { chargeman_id: c?.chargeman_id, staff_id: staff.value, nama: nama.value, solar_farm: farm.value, competency_no: no.value, catatan: c?.catatan, expiry_date: expiry.value, dokumen: upload(doc) });
           close(); invalidate(); toast('Chargeman disimpan.', 'success'); location.hash = '#/chargeman'; route();
         } catch (e) { showErr(err, e); }
       }) },
@@ -241,38 +242,16 @@ async function renderStaff(params) {
     shown.map((s) => [s.staff_id, s.nama, s.designation, ...types.map((t) => (s.sijil[t.key].expiry ? formatDate(s.sijil[t.key].expiry) : '')), s.ic_depan && s.ic_belakang && s.ada_ic_no ? 'Ya' : 'Tidak'])) }, icon('download'), 'CSV');
   append(view,
     el('div', { class: 'row-between' }, el('h2', { style: 'margin:0' }, 'Sijil staf'),
-      el('div', { class: 'row' }, ambangSelect(), csv, el('button', { class: 'btn', type: 'button', onclick: () => staffModal(null) }, icon('plus'), 'Tambah staf'))),
+      el('div', { class: 'row' }, ambangSelect(), csv, el('button', { class: 'btn', type: 'button', onclick: () => staffModal(null, staffSaved) }, icon('plus'), 'Tambah staf'))),
     f.node, host);
   draw();
 }
 
-function staffModal(s) {
-  const id = inp({ value: s?.staff_id || '', maxlength: 20, disabled: Boolean(s), placeholder: 'Contoh: VES007', style: 'text-transform:uppercase' });
-  const nama = inp({ value: s?.nama || '', maxlength: 100 });
-  const des = inp({ value: s?.designation || '', maxlength: 80, placeholder: 'Contoh: Technician' });
-  const ic = inp({ value: s?.ic_no || '', maxlength: 20, inputmode: 'numeric', placeholder: '000000-00-0000' });
-  const front = filePicker({ label: 'IC depan', accept: 'image/*', pdf: false, hint: s?.ic_depan ? 'Sedia ada disimpan. Pilih untuk ganti.' : 'Pilihan.' });
-  const back = filePicker({ label: 'IC belakang', accept: 'image/*', pdf: false, hint: s?.ic_belakang ? 'Sedia ada disimpan. Pilih untuk ganti.' : 'Pilihan.' });
-  const err = errBox();
-  openModal({
-    title: s ? 'Ubah profil ' + s.nama : 'Tambah staf',
-    wide: true,
-    body: el('div', { class: 'stack' }, err,
-      el('div', { class: 'ct-grid' }, field('Staff ID', id, { required: true, hint: s ? '' : 'Mesti sama dengan Staff ID dalam portal (Admin > Staf).' }), field('Nama', nama, { required: true }),
-        field('Designation', des, { hint: 'Dipapar dalam Senarai Kerja.' }), field('No. IC / pasport', ic, { hint: 'Sulit: hanya HR & PSS.' })),
-      el('div', { class: 'ct-grid' }, el('div', null, el('span', { class: 'label' }, 'Salinan IC depan'), front.node), el('div', null, el('span', { class: 'label' }, 'Salinan IC belakang'), back.node))),
-    actions: [
-      { label: 'Batal', class: 'btn-secondary' },
-      { label: 'Simpan', onClick: ({ close, button }) => busy(button, async () => {
-        err.hidden = true;
-        try {
-          const r = await call('saveStaff', { staff_id: id.value, nama: nama.value, designation: des.value, ic_no: ic.value, ic_depan: upload(front), ic_belakang: upload(back), baru: !s });
-          close(); invalidate(); toast('Profil staf disimpan.', 'success');
-          if (location.hash === '#/staf/' + encodeURIComponent(r.staff_id)) route(); else location.hash = '#/staf/' + encodeURIComponent(r.staff_id);
-        } catch (e) { showErr(err, e); }
-      }) },
-    ],
-  });
+/** Selepas simpan profil: buka (atau lukis semula) halaman staf itu. */
+function staffSaved(r) {
+  invalidate();
+  const h = '#/staf/' + encodeURIComponent(r.staff_id);
+  if (location.hash === h) route(); else location.hash = h;
 }
 
 async function renderStaffDetail(id) {
@@ -282,7 +261,7 @@ async function renderStaffDetail(id) {
   append(view,
     el('div', { class: 'row' }, el('a', { class: 'btn btn-ghost btn-sm', href: '#/staf' }, icon('arrow-left'), 'Sijil staf')),
     el('div', { class: 'row-between' }, el('h2', { style: 'margin:0' }, s.nama), el('div', { class: 'row' },
-      el('button', { class: 'btn btn-secondary', type: 'button', onclick: () => staffModal(s) }, icon('pencil'), 'Ubah profil / IC'),
+      el('button', { class: 'btn btn-secondary', type: 'button', onclick: () => staffModal(s, staffSaved) }, icon('pencil'), 'Ubah profil / IC'),
       el('button', { class: 'btn btn-ghost', type: 'button', onclick: () => deleteModal('staf', s.staff_id, s.nama, () => { location.hash = '#/staf'; }) }, icon('x'), 'Padam'))),
     el('section', { class: 'card stack' },
       el('dl', { class: 'kv' },
@@ -375,20 +354,22 @@ function consentModal(me, done) {
 
 function icForm(me, done) {
   const no = inp({ inputmode: 'numeric', maxlength: 14, placeholder: '000000-00-0000' });
-  const front = filePicker({ label: 'IC depan', accept: 'image/*', pdf: false, capture: 'environment', hint: 'Gambar jelas bahagian depan.' });
-  const back = filePicker({ label: 'IC belakang', accept: 'image/*', pdf: false, capture: 'environment', hint: 'Gambar jelas bahagian belakang.' });
+  no.addEventListener('input', () => { const f = formatIc(no.value); if (f !== no.value) no.value = f; });
+  const front = filePicker({ label: 'IC depan', accept: 'image/*', pdf: false, hint: 'Gambar jelas bahagian depan.' });
+  const back = filePicker({ label: 'IC belakang', accept: 'image/*', pdf: false, hint: 'Gambar jelas bahagian belakang.' });
   const err = errBox();
   openModal({
     title: 'Maklumat kad pengenalan',
     wide: true,
     body: el('div', { class: 'stack' }, err, el('p', { class: 'caption' }, `${me.nama} · ${me.staff_id}`),
       field('No. IC', no, { required: true }),
-      el('div', { class: 'ct-grid' }, el('div', null, el('span', { class: 'label' }, 'IC depan *'), front.node), el('div', null, el('span', { class: 'label' }, 'IC belakang *'), back.node))),
+      el('div', { class: 'ct-grid ct-fail' }, el('div', null, el('span', { class: 'label' }, 'IC depan *'), front.node), el('div', null, el('span', { class: 'label' }, 'IC belakang *'), back.node))),
     actions: [
       { label: 'Batal', class: 'btn-secondary' },
       { label: 'Hantar', onClick: ({ close, button }) => busy(button, async () => {
         err.hidden = true;
         if (!no.value.trim() || !front.get() || !back.get()) { showErr(err, new Error('Isi no. IC dan muat naik gambar depan dan belakang')); return; }
+        if (icSalah(no.value)) { showErr(err, new Error('No. IC mesti 12 digit. Semak semula nombor yang ditaip.')); return; }
         if (!(await confirmDialog('Hantar maklumat IC?', 'Selepas dihantar, anda tidak boleh mengubahnya sendiri.', { okLabel: 'Hantar' }))) return;
         try {
           await call('submitMyIc', { setuju: true, versi: me.versi_persetujuan, ic_no: no.value, depan: upload(front), belakang: upload(back) });

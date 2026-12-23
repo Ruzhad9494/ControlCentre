@@ -105,7 +105,7 @@ Admin > Akses modul > **Compliance Track**:
 | 7 | Staf hantar IC: tanpa tanda persetujuan, kemudian dengan | Pertama tak boleh; kedua berjaya, no. IC dipapar bertopeng `******-**-1234` |
 | 8 | Staf hantar IC kali kedua | Ditolak: "hubungi HR" |
 | 9 | Staf cuba buka `/api/compliance/getFile` jenis `ic_depan` | 403 |
-| 10 | PSS: Senarai Kerja > isi kerja, tempat > pilih 2 staf (satu tiada IC) | Amaran merah untuk staf tiada IC |
+| 10 | PSS: Senarai Kerja > isi kerja, tempat > pilih 2 staf (satu tiada IC) > langkah 3 | Kotak "Semak sebelum jana" menyenaraikan staf tiada IC. Tekan *Edit*, muat naik IC, Simpan: amaran itu hilang dan pilihan staf kekal |
 | 11 | Jana > klik gambar > gerak, zum, Potong (crop), Gerak palang > Cetak / Simpan PDF | PDF A4 sama dengan pratonton: muka jadual + satu muka setiap staf; IC bertanda "FOR OFFICIAL SITE WORK ONLY" |
 | 12 | Senarai Kerja > Log senarai | Rekod baharu dengan bilangan staf |
 | 13 | Sheet `VP-Compliance` > AuditLog | Ada `VIEW_IC` untuk setiap kali IC dibaca |

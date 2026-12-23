@@ -125,7 +125,7 @@ Sumber: `voltake-energy/Compliance-Track` ("UniTrack": `apps-script/Code.gs`, `S
 | Staf kemas kini sijil dengan **menaip Staff ID** (sesiapa boleh ubah sijil orang lain) | Staff ID dari sesi | PRD F-62 "staf tak boleh ubah sijil orang lain" |
 | Data dibaca melalui `getAllData` tanpa login | Melalui Apps Script dengan semakan role | TRD 6 |
 | Fail Drive dikongsi "ANYONE_WITH_LINK"; gambar dimuat dari pautan Drive awam | Fail peribadi, dihidang melalui portal; IC dalam folder `IC` berasingan | TRD 6, PDPA |
-| Senarai Kerja: editor gambar (gerak, zum, potong, palang boleh laras) | Gambar dimuat automatik muat kotak; tanda air tetap di tengah setiap sisi IC | Ringkas; editor boleh ditambah jika HR/PSS perlukan |
+| Senarai Kerja: login PIN, senarai staf tak aktif disembunyikan | Login portal + role HR/PSS; staf yang berhenti dipadam (padam lembut) dalam Sijil staf | Satu login. Editor gambar, 3 langkah dan "Semak sebelum jana" dengan butang pembetulan sudah sama (23/12/2026) |
 | Logo dibenam dalam dokumen | Teks "VOLTAKE" + nama & alamat syarikat dari Settings | Tiada fail logo rasmi dalam repo |
 | Tiada emel | Laporan Isnin (30 / 60 / 90 hari) kepada HR/PSS + peringatan kepada staf yang sijilnya tamat / ≤ 30 hari | PRD F-63 |
 | Backup harian ke folder Drive | Bergantung pada sejarah versi Google Sheets + padam lembut | Kurang bahagian bergerak |

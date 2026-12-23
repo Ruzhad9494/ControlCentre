@@ -56,10 +56,36 @@ a.ct-stat:hover, button.ct-stat:hover { border-color: var(--solar-blue); }
 .ct-matrix td, .ct-matrix th { white-space: nowrap; }
 .ct-matrix td .badge { min-width: 92px; justify-content: center; }
 .ct-cert { display: grid; gap: var(--sp-3); }
-.ct-steps { display: grid; gap: var(--sp-4); }
-.ct-pick { max-height: 420px; overflow: auto; }
-.ct-warn li.error { color: var(--danger); }
-.ct-warn li.warn { color: #92400E; }
+
+/* ---------------- Senarai Kerja: tab langkah, senarai staf, semakan, bar bawah */
+.sk-tabs { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--border); }
+.sk-tabs button { font: 700 14.5px/20px var(--font); color: var(--muted); background: none; border: 0; border-bottom: 3px solid transparent; padding: 10px 14px; min-height: var(--tap); white-space: nowrap; cursor: pointer; }
+.sk-tabs button[aria-current] { color: var(--solar-blue); border-bottom-color: var(--solar-blue); }
+.sk-bil { display: inline-block; min-width: 22px; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--solar-blue); color: #fff; font-size: 12px; text-align: center; }
+.sk-tajuk { overflow-wrap: anywhere; }
+.sk-staf { flex-wrap: nowrap !important; padding: 10px 6px 10px 12px !important; }
+.sk-staf .check { align-items: flex-start; }
+.sk-staf .chips { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 5px; }
+.sk-staf.on { border-color: var(--solar-blue); box-shadow: 0 0 0 1px var(--solar-blue); }
+ol.file-list li { flex-wrap: nowrap; }
+.icon.sk-naik { transform: rotate(180deg); }
+.sk-semak { border: 1px solid #E5B93C; background: #FFFBEB; border-radius: var(--radius-card); padding: var(--sp-4); }
+.sk-semak h3 { margin: 0 0 var(--sp-3); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: #7C2D12; }
+.sk-semak ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.sk-semak li { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.sk-semak li .icon { flex: none; }
+.sk-semak li .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.sk-semak li .btn { flex: none; }
+.sk-semak li.error { color: #B00000; }
+.sk-semak li.warn { color: #7A4300; }
+.sk-foot { position: sticky; bottom: 0; z-index: 6; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 10px 14px; box-shadow: var(--shadow-pop); }
+@media (max-width: 599px) {
+  .ct-fail { grid-template-columns: minmax(0, 1fr); }
+  .sk-tabs button { padding: 10px 8px; font-size: 13.5px; }
+  ol.file-list li { padding: 8px 4px 8px 10px; gap: 6px; }
+  ol.file-list li .btn { padding: 0 8px; }
+}
+@media (max-width: 899px) { .sk-foot { bottom: calc(86px + env(safe-area-inset-bottom)); } }
 
 /* ---------------- Senarai Kerja: tiru senarai/index.html sistem lama (.pg, .hdr, .tbl, .ptitle, .pbox, print-frame) */
 /* Pratonton skrin penuh: bar atas, dokumen boleh skrol, panel laras di bawah */

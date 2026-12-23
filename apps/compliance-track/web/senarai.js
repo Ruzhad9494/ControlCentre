@@ -8,112 +8,236 @@
 import { el, clear, append } from '/shared/lib/escape.js';
 import { formatDate, formatDateTime, todayIso } from '/shared/lib/format.js';
 import { icon, toast, confirmDialog, busy, badge, emptyState } from '/shared/ui/components.js';
-import { call, field, inp, statusAt, fetchFile } from '/compliance-track/common.js';
+import { call, field, inp, statusAt, fetchFile, STATUS_KIND } from '/compliance-track/common.js';
+import { issues, allIssues, move } from '/compliance-track/semak.js';
+import { staffModal, certFixModal, chargemanFixModal } from '/compliance-track/borang.js';
 import { frame, openPreview, setMissing, fileToImages, composeIc } from '/compliance-track/pratonton.js';
 
 const CM = { key: 'CM', label: 'Lesen Chargeman' };
-const S = { selected: new Set(), opts: new Set(['CIDB', 'NIOSH']), job: { kerja: '', tempat: '', tarikh: todayIso() } };
+const PENDEK = { CIDB: 'CIDB', NIOSH: 'NIOSH', WAH: 'WaH', FA: 'FA' };
+
+// Pilihan diingat macam sistem lama: staf & dokumen dalam pelayar (ID sahaja), butiran kerja untuk sesi ini.
+const KEY = { sel: 'ct-sk-staf', opts: 'ct-sk-dokumen', job: 'ct-sk-kerja' };
+function recall(store, key) { try { return JSON.parse(window[store].getItem(key)); } catch { return null; } }
+function keep(store, key, v) { try { window[store].setItem(key, JSON.stringify(v)); } catch { /* storan tak tersedia */ } }
+const strings = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : null);
+const job0 = recall('sessionStorage', KEY.job) || {};
+const S = {
+  step: 1,
+  filter: 'all',
+  selected: strings(recall('localStorage', KEY.sel)) || [],                       // ikut susunan dalam dokumen
+  opts: new Set(strings(recall('localStorage', KEY.opts)) || ['CIDB', 'NIOSH', 'CM']),   // lalai sistem lama
+  job: { kerja: String(job0.kerja || ''), tempat: String(job0.tempat || ''), tarikh: /^\d{4}-\d{2}-\d{2}$/.test(job0.tarikh || '') ? job0.tarikh : todayIso() },
+};
 
 const docTitle = (placeholder) => ('DETAILS OF WORKING PERSONNEL FOR ' + (S.job.kerja.trim() || (placeholder ? '(KERJA APA)' : '')) + ' WORKS AT ' + (S.job.tempat.trim() || (placeholder ? '(TEMPAT)' : ''))).toUpperCase();
+/** Sistem lama fmtMY: tarikh luput dipapar MM/YYYY. */
+const fmtMY = (iso) => { const m = /^(\d{4})-(\d{2})/.exec(iso || ''); return m ? `${m[2]}/${m[1]}` : '-'; };
 
-/** Isu bagi seorang staf ikut dokumen dipilih (sistem lama: collectWarnings). Tamat kalibrasi = 'error'. */
-function issues(s, d) {
-  const out = [];
-  const add = (level, text) => out.push({ level, text: `${s.staff_id} ${s.nama}: ${text}` });
-  d.jenis_sijil.forEach((t) => {
-    if (!S.opts.has(t.key)) return;
-    const c = s.sijil[t.key];
-    const st = statusAt(c.hari, d.amaran_hari);
-    if (st === 'unknown') add('error', `${t.label} tiada tarikh`);
-    else if (st === 'expired') add('error', `${t.label} tamat ${formatDate(c.expiry)}`);
-    else if (st === 'expiring') add('warn', `${t.label} tamat ${formatDate(c.expiry)} (${c.hari} hari lagi)`);
-    if (st !== 'unknown' && !c.ada_fail) add('warn', `${t.label} tiada lampiran fail`);
-  });
-  if (S.opts.has('CM')) d.chargeman.filter((c) => c.staff_id === s.staff_id).forEach((c) => {
-    const st = statusAt(c.hari, d.amaran_hari);
-    if (st === 'expired') add('error', `Chargeman (${c.solar_farm}) tamat ${formatDate(c.expiry)}`);
-    else if (st === 'expiring') add('warn', `Chargeman (${c.solar_farm}) tamat ${formatDate(c.expiry)}`);
-    if (!c.ada_fail) add('warn', `Chargeman (${c.solar_farm}) tiada lampiran fail`);
-  });
-  if (!s.ic_depan || !s.ic_belakang) add('error', 'salinan IC depan / belakang belum lengkap (wajib)');
-  if (!s.ada_ic_no) add('warn', 'no. IC belum diisi');
-  if (!s.designation) add('warn', 'designation belum diisi');
-  return out;
+/** Cip status satu sijil dalam senarai staf: "CIDB 03/2027", "WaH TAMAT 11/2026", "FA tiada". */
+function chip(label, c, ambang) {
+  const st = statusAt(c.hari, ambang);
+  const b = badge(`${label} ${st === 'unknown' ? 'tiada' : st === 'expired' ? 'TAMAT ' + fmtMY(c.expiry) : st === 'expiring' ? `${fmtMY(c.expiry)} (${c.hari} hari)` : fmtMY(c.expiry)}`, STATUS_KIND[st]);
+  if (c.expiry) b.title = `${label}: tamat ${formatDate(c.expiry)}`;
+  return b;
 }
 
 export async function renderSenarai(view, { load }) {
-  const d = await load(true);
+  let d;
+  let byId;
+  const info = el('span', { class: 'caption' });
+  /** Data terkini; pilihan staf yang dah tiada dibuang. */
+  async function fetchData() {
+    d = await load(true);
+    byId = new Map(d.staf.map((s) => [s.staff_id, s]));
+    S.selected = S.selected.filter((id) => byId.has(id));
+    const now = new Date();
+    clear(info).append(`${d.staf.length} staf · data pada ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`);
+  }
+  await fetchData();
+  const refresh = async () => { try { await fetchData(); draw(); } catch (e) { if (e.status !== 401) toast(e.message, 'danger'); } };
+  const picked = () => S.selected.map((id) => byId.get(id));
+  const persist = () => keep('localStorage', KEY.sel, S.selected);
+  function pick(id, on) {
+    const has = S.selected.includes(id);
+    if (on && !has) S.selected.push(id);
+    if (!on && has) S.selected = S.selected.filter((x) => x !== id);
+  }
+
+  // ---- borang: terus dari senarai semak / senarai staf (sistem lama: openFix, openEdit)
+  const editProfile = (id, btn) => busy(btn, async () => {
+    try { staffModal(await call('getStaff', { staff_id: id }), refresh); } catch (e) { if (e.status !== 401) toast(e.message, 'danger'); }
+  });
+  function openFix(i, btn) {
+    if (i.fix.t === 'sijil') certFixModal(byId.get(i.staff_id), d.jenis_sijil.find((t) => t.key === i.fix.key), refresh);
+    else if (i.fix.t === 'cm') chargemanFixModal(d.chargeman.find((c) => c.chargeman_id === i.fix.id), refresh);
+    else editProfile(i.staff_id, btn);
+  }
+
+  // ---- langkah 1: butiran kerja
   const kerja = inp({ value: S.job.kerja, maxlength: 120, placeholder: 'Contoh: Preventive Maintenance' });
   const tempat = inp({ value: S.job.tempat, maxlength: 120, placeholder: 'Contoh: LSS4 Bukit Kayu Hitam' });
   const tarikh = inp({ type: 'date', value: S.job.tarikh });
-  const titlePrev = el('p', { class: 'caption', style: 'margin:0' });
-  const syncJob = () => { S.job = { kerja: kerja.value, tempat: tempat.value, tarikh: tarikh.value }; clear(titlePrev).append(docTitle(true)); };
+  const titlePrev = el('strong', { class: 'sk-tajuk' });
+  const jobErr = el('div', { class: 'alert alert-danger', role: 'alert', hidden: true });
+  const missingJob = () => [[!S.job.kerja.trim(), 'Kerja', kerja], [!S.job.tempat.trim(), 'Tempat', tempat], [!S.job.tarikh, 'Tarikh', tarikh]].filter((x) => x[0]);
+  const syncJob = () => {
+    S.job = { kerja: kerja.value, tempat: tempat.value, tarikh: tarikh.value };
+    keep('sessionStorage', KEY.job, S.job);
+    clear(titlePrev).append(docTitle(true));
+    if (!missingJob().length) jobErr.hidden = true;
+  };
   [kerja, tempat, tarikh].forEach((x) => x.addEventListener('input', syncJob));
-  syncJob();
+  [kerja, tempat].forEach((x) => x.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(2); } }));
+  const stepJob = el('section', { class: 'card stack' },
+    el('div', null, el('h3', { style: 'margin:0' }, 'Butiran kerja'), el('p', { class: 'caption', style: 'margin:4px 0 0' }, 'Isi dahulu sebelum memilih staf. Ini menjadi tajuk dan tarikh dalam dokumen.')),
+    el('div', { class: 'ct-grid' }, field('Kerja', kerja, { required: true }), field('Tempat', tempat, { required: true }), field('Tarikh', tarikh, { required: true, hint: 'Dipapar di bawah alamat syarikat pada setiap halaman.' })),
+    el('div', null, el('div', { class: 'caption' }, 'Tajuk dokumen'), titlePrev), jobErr);
 
-  const optBoxes = [...d.jenis_sijil, CM].map((t) => {
-    const b = el('input', { type: 'checkbox', checked: S.opts.has(t.key) });
-    b.addEventListener('change', () => { b.checked ? S.opts.add(t.key) : S.opts.delete(t.key); drawList(); drawWarn(); });
-    return el('label', { class: 'check' }, b, t.label);
-  });
-
+  // ---- langkah 2: pilih staf
   const q = inp({ type: 'search', placeholder: 'Cari nama atau Staff ID', 'aria-label': 'Cari staf' });
-  const list = el('ul', { class: 'file-list ct-pick' });
-  const count = el('span', { class: 'caption' });
-  const warnBox = el('div');
-  const byId = new Map(d.staf.map((s) => [s.staff_id, s]));
-  [...S.selected].forEach((id) => { if (!byId.has(id)) S.selected.delete(id); });
-  const visible = () => { const t = q.value.trim().toLowerCase(); return d.staf.filter((s) => !t || `${s.staff_id} ${s.nama}`.toLowerCase().includes(t)); };
-
+  const list = el('ul', { class: 'file-list' });
+  const listCount = el('span', { class: 'caption' });
+  const FILTER = [['all', 'Semua'], ['selected', 'Dipilih'], ['issue', 'Ada masalah']];
+  const filterBtns = FILTER.map(([k, t]) => el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => { S.filter = k; drawList(); } }, t));
+  const visible = () => {
+    const t = q.value.trim().toLowerCase();
+    return d.staf.filter((s) => (!t || `${s.staff_id} ${s.nama}`.toLowerCase().includes(t))
+      && (S.filter !== 'selected' || S.selected.includes(s.staff_id)) && (S.filter !== 'issue' || issues(s, d, S.opts).length));
+  };
   function drawList() {
+    const rows = visible();
+    filterBtns.forEach((b, i) => { const on = FILTER[i][0] === S.filter; b.classList.toggle('btn-secondary', !on); b.setAttribute('aria-pressed', String(on)); });
+    clear(listCount).append(`${rows.length} daripada ${d.staf.length} staf dipaparkan`);
     clear(list);
-    visible().forEach((s) => {
-      const n = issues(s, d).filter((i) => i.level === 'error').length;
-      const b = el('input', { type: 'checkbox', checked: S.selected.has(s.staff_id), 'aria-label': 'Pilih ' + s.nama });
-      b.addEventListener('change', () => { b.checked ? S.selected.add(s.staff_id) : S.selected.delete(s.staff_id); drawCount(); drawWarn(); });
-      list.append(el('li', null, el('label', { class: 'check grow' }, b, el('span', null, el('strong', null, s.nama), ` · ${s.staff_id}${s.designation ? ' · ' + s.designation : ''}`)),
-        n ? badge(`${n} isu`, 'danger') : badge('OK', 'success')));
-    });
-    drawCount();
-  }
-  const drawCount = () => { clear(count).append(`${S.selected.size} staf dipilih`); };
-  function drawWarn() {
-    clear(warnBox);
-    const all = [...S.selected].flatMap((id) => issues(byId.get(id), d));
-    if (!S.selected.size) return;
-    if (!all.length) { warnBox.append(el('div', { class: 'alert alert-info' }, 'Semua dokumen lengkap dan sah.')); return; }
-    const errs = all.filter((i) => i.level === 'error').length;
-    warnBox.append(el('div', { class: 'alert ' + (errs ? 'alert-danger' : 'alert-warning') },
-      el('strong', null, `${errs} isu serius, ${all.length - errs} amaran`), el('ul', { class: 'ct-warn', style: 'margin:6px 0 0' }, all.map((i) => el('li', { class: i.level }, i.text)))));
+    if (!rows.length) { list.append(emptyState('users', d.staf.length ? 'Tiada staf sepadan.' : 'Belum ada staf dalam Sijil staf.')); return; }
+    list.append(...rows.map((s) => {
+      const b = el('input', { type: 'checkbox', checked: S.selected.includes(s.staff_id), 'aria-label': 'Pilih ' + s.nama });
+      const edit = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', 'aria-label': 'Edit ' + s.nama, title: 'Edit designation / IC' }, icon('pencil'));
+      edit.addEventListener('click', () => editProfile(s.staff_id, edit));
+      const li = el('li', { class: 'sk-staf' }, el('label', { class: 'check grow' }, b, el('span', null, el('strong', null, s.nama), ` · ${s.staff_id}`,
+        el('span', { class: 'caption', style: 'display:block' }, s.designation || 'Designation belum diisi'),
+        el('span', { class: 'chips' }, d.jenis_sijil.map((t) => chip(PENDEK[t.key] || t.label, s.sijil[t.key], d.amaran_hari)),
+          d.chargeman.filter((c) => c.staff_id === s.staff_id).map((c) => chip('CM', c, d.amaran_hari)),
+          s.ic_depan && s.ic_belakang ? null : badge('IC belum lengkap', 'danger')))), edit);
+      li.classList.toggle('on', b.checked);
+      b.addEventListener('change', () => { pick(s.staff_id, b.checked); persist(); li.classList.toggle('on', b.checked); drawBar(); if (S.filter === 'selected') drawList(); });
+      return li;
+    }));
   }
   q.addEventListener('input', drawList);
-  const allBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => { visible().forEach((s) => S.selected.add(s.staff_id)); drawList(); drawWarn(); } }, 'Pilih semua dipapar');
-  const noneBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => { S.selected.clear(); drawList(); drawWarn(); } }, 'Kosongkan');
+  const all = (on) => () => { if (on) visible().forEach((s) => pick(s.staff_id, true)); else S.selected = []; persist(); drawList(); drawBar(); };
+  const stepPick = el('section', { class: 'card stack' },
+    el('h3', { style: 'margin:0' }, 'Pilih staf'),
+    q, el('div', { class: 'row' }, filterBtns),
+    el('div', { class: 'row-between' }, listCount, el('div', { class: 'row' },
+      el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: all(true) }, 'Pilih semua dipapar'), el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: all(false) }, 'Kosongkan'))),
+    list);
 
+  // ---- langkah 3: senarai, dokumen, semakan
+  const revTitle = el('strong', { class: 'sk-tajuk' });
+  const revDate = el('div', { class: 'caption' });
+  const optBoxes = [...d.jenis_sijil, CM].map((t) => {
+    const b = el('input', { type: 'checkbox', checked: S.opts.has(t.key) });
+    b.addEventListener('change', () => { b.checked ? S.opts.add(t.key) : S.opts.delete(t.key); keep('localStorage', KEY.opts, [...S.opts]); drawWarn(); });
+    return el('label', { class: 'check' }, b, t.label);
+  });
+  const selList = el('ol', { class: 'file-list' });
+  const selTotal = el('span', { class: 'muted' });
+  const warnBox = el('div');
+  function drawSelected() {
+    clear(selTotal).append(` (${S.selected.length})`);
+    clear(selList);
+    if (!S.selected.length) { selList.append(emptyState('users', 'Belum ada staf dipilih. Kembali ke langkah 2.')); return; }
+    const btn = (ikon, label, on, disabled) => el('button', { class: 'btn btn-ghost btn-sm', type: 'button', 'aria-label': label, title: label, onclick: on, disabled }, icon(ikon, 'icon' + (label.startsWith('Naikkan') ? ' sk-naik' : '')));
+    const shift = (id, n) => () => { S.selected = move(S.selected, id, n); persist(); drawSelected(); drawWarn(); };
+    selList.append(...picked().map((s, i) => el('li', null, el('span', { class: 'num muted' }, `${i + 1}.`),
+      el('span', { class: 'grow' }, el('strong', null, s.nama), el('span', { class: 'caption', style: 'display:block' }, `${s.staff_id} · ${s.designation || 'Designation belum diisi'}`)),
+      btn('chevron-down', 'Naikkan ' + s.nama, shift(s.staff_id, -1), i === 0),
+      btn('chevron-down', 'Turunkan ' + s.nama, shift(s.staff_id, 1), i === S.selected.length - 1),
+      btn('x', 'Buang ' + s.nama, () => { pick(s.staff_id, false); persist(); drawSelected(); drawWarn(); drawBar(); }))));
+  }
+  function drawWarn() {
+    clear(warnBox);
+    if (!S.selected.length) return;
+    const w = allIssues(picked(), d, S.opts);
+    if (!w.length) { warnBox.append(el('div', { class: 'alert alert-success' }, 'Semua dokumen lengkap dan sah.')); return; }
+    const errs = w.filter((i) => i.level === 'error').length;
+    warnBox.append(el('section', { class: 'sk-semak' },
+      el('h3', null, icon('triangle-alert'), 'Semak sebelum jana', el('span', { class: 'caption' }, `${errs} isu serius, ${w.length - errs} amaran`)),
+      el('ul', null, w.map((i) => {
+        const profil = i.fix.t === 'profil';
+        const b = el('button', { class: 'btn btn-secondary btn-sm', type: 'button', 'aria-label': `${profil ? 'Edit' : 'Kemas kini'}: ${i.text}` }, icon(profil ? 'pencil' : 'upload'), profil ? 'Edit' : 'Kemas kini');
+        b.addEventListener('click', () => openFix(i, b));
+        return el('li', { class: i.level }, icon(i.level === 'error' ? 'circle-x' : 'info'), el('span', { class: 'grow' }, i.text), b);
+      }))));
+  }
+  const stepReview = el('div', { class: 'stack' },
+    el('section', { class: 'card stack' },
+      el('div', { class: 'row-between' }, el('div', null, el('div', { class: 'caption' }, 'Tajuk dokumen'), revTitle, revDate), el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => go(1) }, icon('pencil'), 'Ubah')),
+      el('div', null, el('div', { class: 'caption' }, 'Lampiran dalam setiap halaman personel'), el('div', { class: 'row' }, optBoxes)),
+      el('p', { class: 'caption', style: 'margin:0' }, 'Salinan IC sentiasa disertakan (wajib), dengan palang "FOR OFFICIAL SITE WORK ONLY" yang boleh dilaras dalam pratonton.')),
+    el('section', { class: 'card stack' }, el('div', { class: 'row-between' }, el('h3', { style: 'margin:0' }, 'Staf dipilih', selTotal), el('span', { class: 'caption' }, 'Susunan di sini = susunan dalam dokumen')), selList),
+    warnBox);
+
+  // ---- tab langkah + bar bawah
+  const steps = [stepJob, stepPick, stepReview];
+  const tabCount = el('span', { class: 'sk-bil' });
+  const tabs = ['1. Butiran kerja', '2. Pilih staf', '3. Senarai & jana'].map((t, i) => el('button', { type: 'button', onclick: () => go(i + 1) }, t, i === 2 ? tabCount : null));
+  const barCount = el('strong');
+  const next = el('button', { class: 'btn', type: 'button', onclick: () => go(S.step + 1) }, 'Seterusnya', icon('chevron-right'));
   const gen = el('button', { class: 'btn', type: 'button' }, icon('printer'), 'Jana Senarai Kerja');
   gen.addEventListener('click', () => busy(gen, async () => {
-    if (!S.job.kerja.trim() || !S.job.tempat.trim() || !S.job.tarikh) { toast('Isi kerja, tempat dan tarikh dahulu.', 'warning'); kerja.focus(); return; }
-    if (!S.selected.size) { toast('Pilih sekurang-kurangnya seorang staf.', 'warning'); return; }
-    const errs = [...S.selected].flatMap((id) => issues(byId.get(id), d)).filter((i) => i.level === 'error').length;
+    const errs = allIssues(picked(), d, S.opts).filter((i) => i.level === 'error').length;
     if (errs && !(await confirmDialog('Ada isu serius', `Ada ${errs} isu serius (sijil tamat, tiada tarikh, atau salinan IC belum lengkap). Teruskan jana juga?`, { okLabel: 'Teruskan' }))) return;
-    await generate(d);
+    try { await generate(d); } catch (e) { if (e.status !== 401) toast(e.message, 'danger'); }
   }));
+  function drawBar() {
+    const n = S.selected.length;
+    clear(tabCount).append(String(n));
+    clear(barCount).append(String(n));
+    next.hidden = S.step === 3;
+    next.disabled = S.step === 2 && !n;
+    gen.hidden = S.step !== 3;
+    gen.disabled = !n;
+  }
+  function draw() {
+    steps.forEach((x, i) => { x.hidden = i + 1 !== S.step; });
+    tabs.forEach((x, i) => { if (i + 1 === S.step) x.setAttribute('aria-current', 'step'); else x.removeAttribute('aria-current'); });
+    clear(revTitle).append(docTitle(true));
+    clear(revDate).append('Tarikh: ' + (S.job.tarikh ? formatDate(S.job.tarikh) : 'belum diisi'));
+    drawList();
+    drawSelected();
+    drawWarn();
+    drawBar();
+  }
+  /** Tukar langkah. Butiran kerja mesti lengkap dahulu (sistem lama: requireJob). */
+  function go(n) {
+    const kurang = missingJob();
+    if (n > 1 && kurang.length) {
+      S.step = 1;
+      draw();
+      clear(jobErr).append('Sila isi: ' + kurang.map((x) => x[1]).join(', ') + '.');
+      jobErr.hidden = false;
+      kurang[0][2].focus();
+      return;
+    }
+    S.step = n;
+    draw();
+    window.scrollTo(0, 0);
+  }
 
+  const reload = el('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, icon('refresh-cw'), 'Muat semula');
+  reload.addEventListener('click', () => busy(reload, refresh));
   append(view,
-    el('div', { class: 'row-between' }, el('h2', { style: 'margin:0' }, 'Senarai Kerja'), el('a', { class: 'btn btn-ghost btn-sm', href: '#/senarai/log' }, icon('scroll-text'), 'Log senarai')),
-    el('p', { class: 'muted', style: 'margin:0' }, 'Senarai personel untuk kebenaran masuk tapak: jadual, salinan IC bertanda dan sijil. Setiap gambar boleh digerak, dizum dan dipotong dalam pratonton sebelum dicetak atau disimpan sebagai PDF.'),
-    el('div', { class: 'ct-steps' },
-      el('section', { class: 'card stack' }, el('h3', { style: 'margin:0' }, '1. Butiran kerja'),
-        el('div', { class: 'ct-grid' }, field('Kerja', kerja, { required: true }), field('Tempat', tempat, { required: true }), field('Tarikh', tarikh, { required: true })),
-        titlePrev),
-      el('section', { class: 'card stack' }, el('h3', { style: 'margin:0' }, '2. Dokumen disertakan'), el('div', { class: 'row' }, optBoxes)),
-      el('section', { class: 'card stack' }, el('h3', { style: 'margin:0' }, '3. Pilih staf'),
-        el('div', { class: 'row' }, q, allBtn, noneBtn, count),
-        d.staf.length ? list : emptyState('users', 'Belum ada staf dalam Sijil staf.')),
-      warnBox,
-      el('div', { class: 'row' }, gen)));
-  drawList();
-  drawWarn();
+    el('div', { class: 'row-between' }, el('div', null, el('h2', { style: 'margin:0' }, 'Senarai Kerja'), info),
+      el('div', { class: 'row' }, reload, el('a', { class: 'btn btn-ghost btn-sm', href: '#/senarai/log' }, icon('scroll-text'), 'Log senarai'))),
+    el('div', { class: 'sk-tabs', role: 'group', 'aria-label': 'Langkah' }, tabs),
+    steps,
+    el('div', { class: 'sk-foot' }, el('span', null, barCount, ' staf dipilih'), el('div', { class: 'row' }, next, gen)));
+  syncJob();
+  if (missingJob().length) S.step = 1;
+  draw();
 }
 
 // ------------------------------------------------------------------ jana dokumen
@@ -146,7 +270,7 @@ async function fill(job, view, urls) {
   const alive = () => !view.closed();
   try {
     if (job.ic) {
-      if (!job.ic.length) throw new Error('belum dimuat naik (Sijil staf > pilih staf > Ubah profil / IC)');
+      if (!job.ic.length) throw new Error('belum dimuat naik (Kembali > Semak sebelum jana > Edit)');
       // Satu fail IC sahaja (contoh PDF 2 muka: depan dan belakang) -> ambil hingga 2 muka
       const parts = [];
       for (const jenis of job.ic) parts.push(...await images({ jenis, staff_id: job.staff_id }, urls, alive, job.ic.length > 1 ? 1 : 2));
@@ -172,8 +296,6 @@ function header(co) {
     el('tr', null, el('td', { class: 'lbl' }, 'Address'), el('td', null, co.alamat || '-')),
     el('tr', null, el('td', { class: 'lbl' }, 'Date'), el('td', { class: 'dt' }, formatDate(S.job.tarikh))));
 }
-/** Sistem lama fmtMY: tarikh luput CIDB dipapar MM/YYYY. */
-const fmtMY = (iso) => { const m = /^(\d{4})-(\d{2})/.exec(iso || ''); return m ? `${m[2]}/${m[1]}` : '-'; };
 
 async function generate(d) {
   const ids = [...S.selected];
