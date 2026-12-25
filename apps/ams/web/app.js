@@ -134,7 +134,38 @@ function vehLink(a) {
   return el('a', { href: '#/kenderaan/' + encodeURIComponent(a.kenderaan_no) }, plat || 'Kenderaan ' + a.kenderaan_no);
 }
 
-function calBadge(a) { return badge(a.calib_status === 'Tiada Data' ? 'Tiada kalibrasi' : a.calib_status, CAL_KIND[a.calib_status]); }
+const calText = (a) => (a.tak_perlu_kalibrasi ? 'Tak perlu kalibrasi' : a.calib_status === 'Tiada Data' ? 'Tiada kalibrasi' : a.calib_status);
+function calBadge(a) { return badge(calText(a), CAL_KIND[a.calib_status]); }
+/** Tarikh luput untuk amaran ('' = tiada / tak perlu kalibrasi). Terima aset penuh atau m.aset dari pinjaman. */
+const calExp = (a) => (a && !a.tak_perlu_kalibrasi && a.calib_expiry) || '';
+
+/**
+ * Pengakuan aset luput kalibrasi (25/12/2026): luput tidak menyekat pinjaman, tetapi peminjam mesti tanda. Direkod di server.
+ * draw([{ nama, exp }]) dipanggil semula bila senarai berubah; kosong = kotak hilang. valid(): tiada yang luput, atau sudah ditanda.
+ */
+function akuiLuput() {
+  const tick = el('input', { type: 'checkbox' });
+  const list = el('ul', { class: 'am-plain' });
+  const node = el('div', { class: 'alert alert-warning am-lines', hidden: true }, el('strong', null, 'Kalibrasi dah luput'), list,
+    el('label', { class: 'am-akui' }, tick, el('span', null, 'Saya tahu kalibrasi aset di atas dah luput dan saya bertanggungjawab atas penggunaannya. Pengakuan ini direkod atas nama saya.')));
+  let n = 0;
+  let last = '';
+  return {
+    node,
+    draw(rows) {
+      const k = rows.map((r) => r.nama + r.exp).join('|');
+      if (rows.length > n) tick.checked = false;   // ada aset luput baharu: perlu tanda semula
+      if (k === last) return;
+      [n, last] = [rows.length, k];
+      node.hidden = !n;
+      clear(list).append(...rows.map((r) => el('li', null, `${r.nama}: luput ${dmy(r.exp)}`)));
+    },
+    valid: () => !n || tick.checked,
+    get: () => (n ? tick.checked : undefined),
+    focus: () => tick.focus(),
+  };
+}
+const AKUI_MSG = 'Tandakan pengakuan kalibrasi luput dahulu.';
 function pinjamBadge(a) { return badge(a.status_pinjaman, PINJAM_KIND[a.status_pinjaman]); }
 function hariText(a) {
   if (a.calib_hari === null || a.calib_hari === undefined) return '';
@@ -334,6 +365,7 @@ async function renderDashboard(v, force = false) {
       kpi('Aktif & sah', cal.aktif, { tone: 'good', href: '#/aset?cal=Masih%20Aktif' }),
       kpi('Hampir luput', cal.bulan + cal.minggu, { tone: 'warn', href: '#/aset?cal=Hampir%20Luput', sub: `${d.amaran_hari} hari` }),
       kpi('Telah luput', cal.luput, { tone: 'bad', href: '#/aset?cal=Telah%20Luput' })),
+    loansCard(d, async () => { invalidate(); await renderDashboard(v, true); }),
     el('div', { class: 'am-dash' },
       el('div', { class: 'stack am-dash-l' },
         donut({ title: 'Status kalibrasi', centre: 'aset', segs: [
@@ -367,6 +399,70 @@ async function renderDashboard(v, force = false) {
     vehicleSummary(d));
 }
 
+/** Tarikh pulang dalam perkataan: { text, kind, hari } (hari negatif = lewat; null = tiada tarikh). */
+function dueInfo(due, today) {
+  if (!due) return { text: 'Tiada tarikh pulang', kind: 'warning', hari: null };
+  const hari = daysBetween(today, due);
+  if (hari < 0) return { text: `Lewat ${-hari} hari`, kind: 'danger', hari };
+  return { text: hari === 0 ? 'Pulang hari ini' : hari === 1 ? 'Pulang esok' : `${hari} hari lagi`, kind: hari <= 1 ? 'warning' : 'info', hari };
+}
+
+/**
+ * Papan pemuka: "Barang dipinjam" (25/12/2026). Admin: semua pinjaman; peminjam: barang sendiri sahaja; staf lain: tiada kotak.
+ * Lewat di atas, kemudian yang paling hampir tarikh pulang. Kebenaran dikuatkuasa di server (listMovements skop aktif = admin).
+ */
+function loansCard(d, reload) {
+  const admin = isAdmin();
+  const held = d.peralatan.filter((a) => a.status_pinjaman === 'Dipinjam' && (admin || a.pemegang_saya));
+  const tunggu = admin ? d.peralatan.filter((a) => a.status_pinjaman === 'Menunggu pengesahan').length : 0;
+  if (!admin && !held.length) return null;
+  const chips = el('div', { class: 'chips' });
+  const host = el('div', { class: 'stack' }, held.length ? el('div', { class: 'skeleton', style: 'height:64px' }) : el('p', { class: 'muted', style: 'margin:0' }, 'Tiada barang sedang dipinjam.'));
+  const card = el('section', { class: 'card stack am-loans' },
+    el('div', { class: 'row-between' }, el('h3', { style: 'margin:0' }, admin ? 'Barang dipinjam' : 'Barang yang anda pinjam'), chips), host);
+  const drawChips = (late) => append(clear(chips), late ? badge(`${late} lewat`, 'danger') : null, held.length ? badge(`${held.length} dipinjam`, 'info') : null,
+    tunggu ? el('a', { href: '#/mobiliti/sahkan' }, badge(`${tunggu} menunggu pengesahan`, 'warning')) : null);
+  drawChips(0);
+  const item = ({ a, m }) => {
+    const due = dueInfo(m?.tarikh_jangka_pulang, d.hari_ini);
+    const name = el('button', { type: 'button', class: 'am-link' }, el('strong', null, assetName(a)));
+    name.addEventListener('click', () => openAssetModal(a));
+    const who = [admin ? m?.peminjam_nama || a.pemegang_nama || '-' : null, m ? `${m.nama_projek} @ ${m.lokasi}` : a.lokasi].filter(Boolean).join(' · ');
+    const target = m || { asset_no: a.asset_no, asset: a };
+    const btn = (label, ic, fn) => el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: fn }, icon(ic), label);
+    return el('li', { class: 'am-loan' + (due.hari !== null && due.hari < 0 ? ' late' : '') },
+      el('div', { class: 'grow' }, name, el('div', { class: 'caption' }, `SN ${a.serial_no || '-'} · ${who}`),
+        m?.lanjut_menunggu ? el('div', { class: 'caption am-warn' }, `Mohon lanjut ke ${dmy(m.lanjut_menunggu.tarikh_mohon)}: menunggu admin`) : null),
+      el('div', { class: 'end' }, badge(due.text, due.kind), m?.tarikh_jangka_pulang ? el('div', { class: 'caption num' }, dmy(m.tarikh_jangka_pulang)) : null),
+      el('div', { class: 'row acts' },
+        admin ? btn('Terima pulang', 'check', () => approveModal(target, d.lokasi_list || [], reload)) : m?.boleh_pulang ? btn('Pulangkan', 'undo-2', () => returnModal([m], reload)) : null,
+        m && !m.lanjut_menunggu && (admin || m.boleh_lanjut) ? btn(admin ? 'Lanjutkan' : 'Mohon lanjut', 'calendar', () => extendModal([m], reload, { admin })) : null));
+  };
+  const load = async () => {
+    try {
+      const movs = (await loadMovements(admin ? 'aktif' : 'saya')).filter((m) => m.status === 'Dipinjam');
+      const byNo = new Map(movs.map((m) => [m.asset_no, m]));
+      // Pinjaman lama tanpa rekod Movements tetap disenaraikan ("Tiada tarikh pulang"), selepas yang bertarikh
+      const rows = held.map((a) => ({ a, m: byNo.get(a.asset_no) }))
+        .sort((x, y) => (x.m?.tarikh_jangka_pulang || '9999').localeCompare(y.m?.tarikh_jangka_pulang || '9999') || assetName(x.a).localeCompare(assetName(y.a)));
+      const late = rows.filter((r) => r.m?.lewat).length;
+      drawChips(late);
+      card.classList.toggle('late', late > 0);
+      let page = 1;
+      const draw = () => append(clear(host),
+        late && !admin ? el('div', { class: 'alert alert-danger' }, `${late} barang dah lepas tarikh pulang. Pulangkan, atau mohon lanjut jika masih digunakan.`) : null,
+        el('ul', { class: 'am-loan-list' }, rows.slice((page - 1) * 5, page * 5).map(item)), pager(rows.length, page, (p) => { page = p; draw(); }, 5));
+      draw();
+    } catch (e) {
+      if (e.status === 401) return;
+      const retry = el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => busy(retry, load) }, 'Cuba lagi');
+      append(clear(host), el('div', { class: 'alert alert-danger' }, e.message), retry);
+    }
+  };
+  if (held.length) load();
+  return card;
+}
+
 // ------------------------------------------------------------------ S-40 senarai aset
 function matchCal(a, f) {
   if (!f) return true;
@@ -383,7 +479,7 @@ function exportRow(a) {
   const no = /^\d+$/.test(a.asset_no) ? Number(a.asset_no) : a.asset_no;
   return [no, dash(a.kategori), dash(a.make), dash(a.model), dash(a.serial_no), dash(a.lokasi_asal), dash(a.lokasi_semasa || a.lokasi),
     [a.rak, a.level].filter(Boolean).join(' / ') || '-', dash(a.pemegang_nama),
-    a.status_pinjaman || 'Tersedia', a.calib_expiry ? formatDate(a.calib_expiry) : '-', a.calib_status === 'Tiada Data' ? 'Tiada kalibrasi' : dash(a.calib_status), dash(a.calib_by),
+    a.status_pinjaman || 'Tersedia', a.calib_expiry ? formatDate(a.calib_expiry) : '-', dash(calText(a)), dash(a.calib_by),
     a.last_audit_date ? formatDate(a.last_audit_date) : '-', dash(a.audit_status), dash(a.audit_remark || a.catatan)];
 }
 
@@ -528,11 +624,15 @@ function movementItem(m) {
     el('div', { class: 't' }, `Pinjam ${loanDates(m)}`, m.keadaan_pinjam && m.keadaan_pinjam !== 'Baik' ? ` · semasa ambil: ${m.keadaan_pinjam}${m.catatan_pinjam ? ' (' + m.catatan_pinjam + ')' : ''}` : '',
       m.tarikh_pulang ? ` · Pulang ${formatDate(m.tarikh_pulang)} (${m.keadaan_pulang || '-'})` : ''),
     m.catatan_pulang ? el('div', { class: 't' }, m.catatan_pulang) : null,
+    akuiLine(m),
     extLine(m),
     ...(m.sejarah_lanjut || []).map((e) => el('div', { class: 't am-ext-h' }, extHistText(e))),
     m.status === 'Selesai' ? el('div', { class: 't' }, `Disahkan ${m.approved_by_name || '-'} · ${formatDateTime(m.approved_at)} · ${m.keadaan_akhir} · ${m.lokasi_akhir}`) : null,
     m.ada_gambar_pulang ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: (e) => busy(e.currentTarget, () => viewFile({ jenis: 'pulang', movement_id: m.movement_id })) }, 'Gambar semasa pulang') : null);
 }
+
+/** Peminjam mengaku kalibrasi luput semasa pinjam / mohon lanjut. */
+const akuiLine = (m) => (m.kalibrasi_diakui ? el('div', { class: 't am-warn' }, `Peminjam mengaku tahu kalibrasi luput ${dmy(m.kalibrasi_diakui)}`) : null);
 
 /** "Dilanjut 2x (asal 12/12/2026)" + badge permohonan menunggu. */
 function extLine(m) {
@@ -592,6 +692,7 @@ async function renderAssetForm(v, no) {
     level: inp({ value: a?.level || '', maxlength: 20, list: 'level-list', placeholder: 'Contoh: 3' }),
   };
   f.catatan.value = a?.catatan || '';
+  const takPerlu = el('input', { type: 'checkbox', checked: Boolean(a?.tak_perlu_kalibrasi) });
   const sijil = filePicker({ label: 'Sijil kalibrasi', hint: a?.ada_sijil ? 'Sijil sedia ada disimpan. Pilih fail untuk ganti.' : 'PDF atau gambar sijil (pilihan).' });
   const gambar = filePicker({ label: 'Gambar aset', accept: 'image/*', pdf: false, hint: a?.ada_gambar ? 'Gambar sedia ada disimpan. Pilih untuk ganti.' : 'Pilihan.' });
   const err = errBox();
@@ -607,6 +708,7 @@ async function renderAssetForm(v, no) {
         sijil: upload(sijil), gambar: upload(gambar),
         // Rak / Level dihantar hanya bila lajur wujud (Apps Script lama / Sheet belum setupSystem: tidak dihantar)
         rak: CIRI.rak ? f.rak.value : undefined, level: CIRI.rak ? f.level.value : undefined,
+        tak_perlu_kalibrasi: CIRI.tak_perlu_kalibrasi ? takPerlu.checked : undefined,
       });
       invalidate();
       toast(a ? `Aset ${r.asset_no} dikemas kini.` : `Aset ${r.asset_no} ditambah.`, 'success');
@@ -623,7 +725,8 @@ async function renderAssetForm(v, no) {
         a ? field('Lokasi semasa', f.lokasi_semasa, { cls: 'full', hint: a.status_pinjaman !== 'Tersedia' ? 'Aset sedang dipinjam: lokasi ditukar bila pemulangan disahkan.' : '' }) : null,
         CIRI.rak ? field('Rak', f.rak, { hint: 'Tempat simpan di lokasi asal. Pilihan.' }) : null,
         CIRI.rak ? field('Level', f.level, { hint: 'Tingkat rak. Pilihan.' }) : null,
-        field('Tarikh luput kalibrasi', f.calib_expiry, { hint: 'Kosongkan jika aset tak perlu kalibrasi.' }), field('Dikalibrasi oleh', f.calib_by)),
+        field('Tarikh luput kalibrasi', f.calib_expiry, { hint: CIRI.tak_perlu_kalibrasi ? '' : 'Kosongkan jika aset tak perlu kalibrasi.' }), field('Dikalibrasi oleh', f.calib_by),
+        CIRI.tak_perlu_kalibrasi ? el('label', { class: 'am-akui full' }, takPerlu, el('span', null, 'Aset ini tak perlu kalibrasi', el('span', { class: 'hint' }, 'Tidak dikira luput dan peminjam tidak diberi amaran. Tarikh di atas disimpan.'))) : null),
       field('Catatan', f.catatan),
       el('div', { class: 'field' }, el('span', { class: 'label' }, 'Sijil kalibrasi'), sijil.node),
       el('div', { class: 'field' }, el('span', { class: 'label' }, 'Gambar aset'), gambar.node),
@@ -682,9 +785,46 @@ async function renderRecalib(v) {
     if (pg) pagerHost.append(pg);
   };
   q.addEventListener('input', () => { page = 1; draw(); });
-  append(clear(v), el('h2', null, 'Kalibrasi semula'),
+  append(clear(v), el('div', { class: 'row-between' }, el('h2', { style: 'margin:0' }, 'Kalibrasi semula'),
+    CIRI.tak_perlu_kalibrasi ? el('button', { class: 'btn btn-secondary', type: 'button', onclick: () => kategoriModal(P, async () => { invalidate(); await renderRecalib(v); }) }, icon('pencil'), 'Tak perlu kalibrasi') : null),
     el('p', { class: 'muted' }, 'Senarai aset yang luput atau hampir luput. Cari untuk aset lain. Setiap kalibrasi direkod dalam sejarah aset bersama sijil.'), q, host, pagerHost);
   draw();
+}
+
+/** Tanda "tak perlu kalibrasi" ikut kategori. Hanya kategori yang diubah dihantar; kategori bercampur kekal jika tidak disentuh. */
+function kategoriModal(assets, done) {
+  const by = new Map();
+  assets.forEach((a) => {
+    const nama = (a.kategori || '').trim().replace(/\s+/g, ' ');
+    if (!nama) return;
+    const k = nama.toUpperCase();
+    if (!by.has(k)) by.set(k, { nama, n: 0, tak: 0, luput: 0 });
+    const g = by.get(k);
+    g.n++; if (a.tak_perlu_kalibrasi) g.tak++; if (a.calib_status === 'Telah Luput') g.luput++;
+  });
+  const rows = [...by.values()].sort((x, y) => x.nama.localeCompare(y.nama, 'ms')).map((g) => ({ g, seg: segmented([['perlu', 'Perlu'], ['tak', 'Tak perlu']], g.tak === 0 ? 'perlu' : g.tak === g.n ? 'tak' : '') }));
+  const mula = rows.map((r) => r.seg.get());
+  const err = errBox();
+  openModal({
+    title: 'Kategori yang tak perlu kalibrasi',
+    wide: true,
+    body: el('div', { class: 'stack' }, err,
+      el('p', { class: 'caption', style: 'margin:0' }, 'Barang "Tak perlu" tidak dikira luput dan peminjam tidak diberi amaran. Tarikh dan sejarah kalibrasi tidak dipadam. Untuk satu aset sahaja, guna Kemaskini aset itu.'),
+      el('div', { class: 'am-items' }, rows.map(({ g, seg }) => el('div', { class: 'am-item' }, el('div', { class: 'am-item-h' },
+        el('div', { class: 'grow' }, el('strong', null, g.nama), el('div', { class: 'caption' }, `${g.n} aset${g.luput ? ` · ${g.luput} luput` : ''}${g.tak && g.tak < g.n ? ` · ${g.tak} ditanda tak perlu` : ''}`)), seg.node))))),
+    actions: [
+      { label: 'Batal', class: 'btn-secondary' },
+      { label: 'Simpan', onClick: ({ close, button }) => busy(button, async () => {
+        err.hidden = true;
+        const ubah = rows.filter((r, i) => r.seg.get() !== mula[i]).map((r) => ({ nama: r.g.nama, tak_perlu: r.seg.get() === 'tak' }));
+        if (!ubah.length) { showErr(err, new Error('Tiada perubahan.')); return; }
+        try {
+          const r = await call('setTakPerluKalibrasi', { kategori: ubah });
+          close(); toast(`${r.diubah} aset dikemas kini.`, 'success'); done && done();
+        } catch (e) { showErr(err, e); }
+      }) },
+    ],
+  });
 }
 
 /** Kad senarai dengan butang tindakan (kalibrasi, audit). Klik pada nama buka popup aset. */
@@ -971,16 +1111,20 @@ function checkoutModal(getAssets, lokasiList, onCartChange, done) {
   const mula = inp({ type: 'date', value: today, max: today, min: addDays(today, -30) });
   const pulang = inp({ type: 'date', value: addDays(today, 3), min: today, max: addDays(today, 365) });
   const tempoh = el('span', { class: 'caption' });
-  const resWarn = el('div', { class: 'alert alert-warning', hidden: true });
+  const resWarn = el('div', { class: 'alert alert-warning am-lines', hidden: true });
+  const akui = akuiLuput();
   const syncDates = () => {
+    // Masih sah hari ini tetapi luput sebelum tarikh pulang: maklum sahaja
+    const soon = getAssets().filter((a) => calExp(a) >= today && pulang.value && calExp(a) < pulang.value);
     pulang.min = mula.value && mula.value > today ? mula.value : today;
     const n = mula.value && pulang.value ? daysBetween(mula.value, pulang.value) : null;
     clear(tempoh).append(n === null || n < 0 ? 'Pilih tarikh pulang selepas tarikh pinjam.' : n === 0 ? 'Pulang hari yang sama.' : `Tempoh: ${n} hari`,
       '. Tarikh jangka pulang ialah hari terakhir untuk pulang; dikira lewat mulai hari berikutnya.');
     // Tempahan orang lain bermula sebelum tarikh pulang: server akan tolak, beri tahu awal
     const hit = getAssets().map((a) => [a, (a.tempahan || []).find((t) => !t.saya && pulang.value && t.tarikh_mula <= pulang.value)]).filter((x) => x[1]);
-    resWarn.hidden = !hit.length;
-    clear(resWarn).append(...hit.map(([a, t]) => el('div', null, `${assetName(a)} ditempah ${t.nama} mulai ${dmy(t.tarikh_mula)}: pilih tarikh pulang sebelum itu.`)));
+    resWarn.hidden = !hit.length && !soon.length;
+    clear(resWarn).append(...hit.map(([a, t]) => el('div', null, `${assetName(a)} ditempah ${t.nama} mulai ${dmy(t.tarikh_mula)}: pilih tarikh pulang sebelum itu.`)),
+      ...soon.map((a) => el('div', null, `${assetName(a)}: kalibrasi luput ${dmy(calExp(a))}, sebelum tarikh pulang.`)));
   };
   mula.addEventListener('change', syncDates);
   pulang.addEventListener('change', syncDates);
@@ -990,6 +1134,7 @@ function checkoutModal(getAssets, lokasiList, onCartChange, done) {
   const drawItems = () => {
     const assets = getAssets();
     clear(title).append(`${assets.length} aset dalam troli`);
+    akui.draw(assets.filter((a) => a.calib_status === 'Telah Luput').map((a) => ({ nama: `${assetName(a)} (SN ${a.serial_no || '-'})`, exp: a.calib_expiry })));
     clear(list);
     for (const a of assets) {
       if (!state.has(a.asset_no)) state.set(a.asset_no, { keadaan: 'Baik', catatan: '' });
@@ -1000,7 +1145,7 @@ function checkoutModal(getAssets, lokasiList, onCartChange, done) {
       const seg = segmented([['Baik', 'Baik'], ['Ada kerosakan sedikit', 'Ada kerosakan']], s.keadaan, (k) => { s.keadaan = k; note.hidden = k === 'Baik'; if (!note.hidden) note.focus(); });
       s.seg = seg; s.note = note;
       const rm = el('button', { class: 'btn btn-ghost btn-sm icon-btn', type: 'button', 'aria-label': `Keluarkan ${assetName(a)} dari troli` }, icon('x'));
-      rm.addEventListener('click', () => { cart.delete(a.asset_no); state.delete(a.asset_no); onCartChange(); if (!cart.size) m.close(); else drawItems(); });
+      rm.addEventListener('click', () => { cart.delete(a.asset_no); state.delete(a.asset_no); onCartChange(); if (!cart.size) m.close(); else { drawItems(); syncDates(); } });
       list.append(el('div', { class: 'am-item' },
         el('div', { class: 'am-item-h' }, el('div', { class: 'grow' }, el('strong', null, assetName(a)), el('div', { class: 'caption' }, `SN ${a.serial_no} · ${a.kategori}`)), seg.node, rm),
         note));
@@ -1021,7 +1166,7 @@ function checkoutModal(getAssets, lokasiList, onCartChange, done) {
         field('Nama projek', projek, { required: true, cls: 'full' }),
         el('div', { class: 'field full' }, el('span', { class: 'label' }, 'Lokasi', el('span', { class: 'req' }, ' *')), lokasi.node),
         field('Tarikh pinjam', mula, { required: true }), field('Tarikh jangka pulang', pulang, { required: true })),
-      tempoh, resWarn),
+      tempoh, resWarn, akui.node),
     actions: [
       { label: 'Batal', class: 'btn-secondary' },
       { label: 'Sahkan pinjaman', onClick: ({ close, button }) => busy(button, async () => {
@@ -1032,10 +1177,11 @@ function checkoutModal(getAssets, lokasiList, onCartChange, done) {
         if (!mula.value || !pulang.value || pulang.value < mula.value) { showErr(err, new Error('Tarikh pulang mesti sama atau selepas tarikh pinjam.')); return; }
         const bad = assets.find((a) => state.get(a.asset_no).keadaan !== 'Baik' && state.get(a.asset_no).catatan.trim().length < 3);
         if (bad) { showErr(err, new Error(`Nyatakan kerosakan bagi ${assetName(bad)}.`)); state.get(bad.asset_no).note.focus(); return; }
+        if (!akui.valid()) { showErr(err, new Error(AKUI_MSG)); akui.focus(); return; }
         try {
           await call('checkout', {
             items: assets.map((a) => ({ asset_no: a.asset_no, keadaan_pinjam: state.get(a.asset_no).keadaan, catatan: state.get(a.asset_no).catatan })),
-            nama_projek: projek.value, lokasi: lokasi.get(), tarikh_mula: mula.value, tarikh_jangka_pulang: pulang.value,
+            nama_projek: projek.value, lokasi: lokasi.get(), tarikh_mula: mula.value, tarikh_jangka_pulang: pulang.value, akui_luput: akui.get(),
           });
           close(); toast(`${assets.length} aset direkod sebagai dipinjam.`, 'success'); done && done();
         } catch (e) { showErr(err, e); }
@@ -1139,7 +1285,7 @@ function reserveModal(getAssets, lokasiList, onChange, done) {
     clear(list);
     for (const a of assets) {
       const clash = (a.tempahan || []).filter((t) => !t.saya && mula.value && akhir.value && t.tarikh_mula <= akhir.value && t.tarikh_akhir >= mula.value);
-      const calOut = a.calib_expiry && akhir.value && a.calib_expiry < akhir.value;
+      const calOut = calExp(a) && akhir.value && calExp(a) < akhir.value;
       const rm = el('button', { class: 'btn btn-ghost btn-sm icon-btn', type: 'button', 'aria-label': `Keluarkan ${assetName(a)}` }, icon('x'));
       rm.addEventListener('click', () => { resCart.delete(a.asset_no); onChange(); if (!resCart.size) m.close(); else drawItems(); });
       list.append(el('div', { class: 'am-item' },
@@ -1243,9 +1389,12 @@ function extendModal(loans, done, { admin = false } = {}) {
   const err = errBox();
   const warn = el('div', { class: 'alert alert-warning', hidden: true });
   const late = loans.filter((m) => m.lewat);
+  const luput = loans.filter((m) => calExp(m.aset) && calExp(m.aset) < today);
+  const akui = akuiLuput();
+  if (!admin) akui.draw(luput.map((m) => ({ nama: assetLabel(m), exp: calExp(m.aset) })));
   const syncWarn = () => {
     const w = [];
-    loans.forEach((m) => { if (m.aset?.calib_expiry && tarikh.value && m.aset.calib_expiry < tarikh.value) w.push(`${assetLabel(m)}: kalibrasi luput ${dmy(m.aset.calib_expiry)}, sebelum tarikh baharu.`); });
+    loans.forEach((m) => { if (!admin && luput.includes(m)) return; if (m.aset?.calib_expiry && tarikh.value && m.aset.calib_expiry < tarikh.value) w.push(`${assetLabel(m)}: kalibrasi luput ${dmy(m.aset.calib_expiry)}, sebelum tarikh baharu.`); });
     warn.hidden = !w.length;
     clear(warn).append(...w.map((x) => el('div', null, x)));
   };
@@ -1262,7 +1411,7 @@ function extendModal(loans, done, { admin = false } = {}) {
       late.length ? el('div', { class: 'alert alert-warning' }, `${late.length} aset sudah melepasi tarikh pulang. Permohonan tetap boleh dihantar, tetapi ditanda "dimohon selepas lewat".`) : null,
       field('Tarikh pulang baharu', tarikh, { required: true, hint: 'Hari terakhir untuk pulang. Dikira lewat mulai hari berikutnya.' }),
       field(admin ? 'Sebab (dihantar ke peminjam)' : 'Sebab lanjutan', sebab, { required: true }),
-      warn,
+      warn, akui.node,
       admin ? null : el('p', { class: 'caption', style: 'margin:0' }, 'Admin aset akan dimaklumkan melalui emel. Sehingga diluluskan, tarikh pulang asal masih terpakai.')),
     actions: [
       { label: 'Batal', class: 'btn-secondary' },
@@ -1270,10 +1419,11 @@ function extendModal(loans, done, { admin = false } = {}) {
         err.hidden = true;
         if (!tarikh.value) { showErr(err, new Error('Pilih tarikh pulang baharu.')); return; }
         if (sebab.value.trim().length < 3) { showErr(err, new Error('Nyatakan sebab lanjutan.')); sebab.focus(); return; }
+        if (!akui.valid()) { showErr(err, new Error(AKUI_MSG)); akui.focus(); return; }
         try {
           const ids = loans.map((m) => m.movement_id);
           if (admin) await call('adminExtend', { movement_ids: ids, tarikh_baru: tarikh.value, sebab: sebab.value, paksa });
-          else await call('requestExtension', { movement_ids: ids, tarikh_baru: tarikh.value, sebab: sebab.value });
+          else await call('requestExtension', { movement_ids: ids, tarikh_baru: tarikh.value, sebab: sebab.value, akui_luput: akui.get() });
           close(); invalidate();
           toast(admin ? `Tarikh pulang dilanjutkan ke ${dmy(tarikh.value)}. Peminjam dimaklumkan.` : 'Permohonan dihantar. Admin aset akan semak.', 'success');
           done && done();
@@ -1472,6 +1622,7 @@ async function renderApprovals(host) {
     el('div', { class: 'meta' }, `Pinjam ${loanDates(m)}`, m.tarikh_pulang ? ` · pulang ${formatDate(m.tarikh_pulang)}` : '',
       m.keadaan_pinjam && m.keadaan_pinjam !== 'Baik' ? ` · semasa ambil: ${m.keadaan_pinjam}` : ''),
     extLine(m) ? el('div', { class: 'meta' }, extLine(m), m.lanjut_menunggu ? el('a', { href: '#/mobiliti/lanjut', style: 'margin-left:6px' }, 'Semak') : null) : null,
+    akuiLine(m),
     m.catatan_pulang ? el('p', { class: 'desc' }, m.catatan_pulang) : null,
     el('div', { class: 'row', style: 'margin-top:8px' },
       m.ada_gambar_pulang ? el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: (e) => busy(e.currentTarget, () => viewFile({ jenis: 'pulang', movement_id: m.movement_id })) }, icon('camera'), 'Gambar') : null,

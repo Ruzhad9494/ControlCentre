@@ -54,7 +54,11 @@ var RESERVATION_HEADERS = [
 //   no_lama         "No" dalam sistem AMS lama (untuk sync); kosong = aset dicipta dalam sistem baharu / import pertama
 // 21/12/2026: kenderaan dipindah ke tab Kenderaan sendiri. Lajur kenderaan lama dalam Assets (jenis_aset, pic_*, roadtax_*,
 // nama_lokasi) dibuang oleh setupSystem selepas data dipindah (pindahKenderaan_).
-var ASSET_EXTRA = ['rak', 'level', 'no_lama'];
+//   tak_perlu_kalibrasi  TRUE = barang yang tak perlu kalibrasi: tiada status luput, tiada amaran (25/12/2026)
+var ASSET_EXTRA = ['rak', 'level', 'no_lama', 'tak_perlu_kalibrasi'];
+
+// 25/12/2026: tarikh luput kalibrasi yang DIAKUI peminjam semasa pinjam / mohon lanjut (kosong = kalibrasi sah masa itu)
+var MOVEMENT_EXTRA = ['kalibrasi_luput'];
 
 // Kenderaan (21/12/2026). kenderaan_no K1, K2...; no_plat; jenis (Kereta, Motosikal, Pikap, Van, Lori...);
 //   lokasi = lokasi kenderaan; pic_nama/pic_email (taip; AMS tiada senarai staf); roadtax_* = tarikh + dokumen terkini
@@ -67,7 +71,7 @@ var SCHEMA = {
   Assets: ASSET_HEADERS.concat(AUDIT_FIELDS, ASSET_EXTRA),
   CalibrationLog: ['log_id', 'asset_no', 'tarikh_kalibrasi', 'tarikh_luput', 'calib_by', 'cert_file_id', 'catatan'].concat(AUDIT_FIELDS),
   Audits: ['audit_id', 'asset_no', 'tarikh', 'keadaan', 'lokasi_ditemui', 'photo_file_id', 'catatan', 'auditor_email', 'auditor_nama'].concat(AUDIT_FIELDS),
-  Movements: MOVEMENT_HEADERS.concat(AUDIT_FIELDS),
+  Movements: MOVEMENT_HEADERS.concat(AUDIT_FIELDS, MOVEMENT_EXTRA),
   Extensions: EXTENSION_HEADERS.concat(AUDIT_FIELDS),
   Reservations: RESERVATION_HEADERS.concat(AUDIT_FIELDS),
   // 21/12/2026: sejarah roadtax (setiap kemas kini satu baris; dokumen lama kekal)
@@ -101,10 +105,14 @@ var SETTINGS_SEED = [
   ['portal_url', '', 'Alamat portal untuk pautan dalam emel, contoh https://portal.voltake.com'],
   ['admin_notify_emails', '', 'Emel admin aset (pisah dengan koma): pemulangan menunggu pengesahan + laporan Isnin'],
   ['amaran_kalibrasi_hari', '30', 'Kalibrasi tamat dalam N hari dikira "hampir luput" (sistem lama: Lagi Sebulan = 30)'],
-  ['sekat_pinjam_luput', 'TRUE', 'TRUE = aset yang kalibrasinya dah luput tak boleh dipinjam (PRD F-41)'],
   ['ulang_peringatan_lewat_hari', '3', 'Pinjaman lewat: emel peringatan kepada peminjam DAN admin pada hari pertama lewat, kemudian setiap N hari'],
   ['roadtax_notify_emails', '', 'Emel HR + Strategic Planning (pisah dengan koma): laporan roadtax kenderaan setiap Isnin. Kosong = guna admin_notify_emails']
 ];
+
+// Tetapan yang tidak lagi dibaca. Baris sedia ada dalam Sheet kekal; setupSystem tukar nota sahaja.
+var SETTINGS_LAMA = {
+  sekat_pinjam_luput: 'TIDAK DIGUNAKAN sejak 25/12/2026: aset luput kalibrasi boleh dipinjam, peminjam perlu buat pengakuan. Baris ini boleh dibuang.'
+};
 
 var VALIDATIONS = [
   ['Assets', 'status_pinjaman', STATUS_PINJAMAN],

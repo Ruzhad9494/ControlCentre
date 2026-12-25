@@ -164,7 +164,7 @@ function nextVehicleNo_(t) {
 function ciri_(ss, header) {
   var has = function (k) { return header.indexOf(k) >= 0; };
   var kenderaan = [VEHICLE_TAB, VEHICLE_AUDIT_TAB, 'RoadtaxLog', 'AuditKandungan'].every(function (n) { return !!ss.getSheetByName(n); });
-  return { kenderaan: kenderaan, rak: has('rak') && has('level'), audit_kenderaan: kenderaan };
+  return { kenderaan: kenderaan, rak: has('rak') && has('level'), audit_kenderaan: kenderaan, tak_perlu_kalibrasi: has('tak_perlu_kalibrasi') };
 }
 
 function needKenderaan_(ss) {

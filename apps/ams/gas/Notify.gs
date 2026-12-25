@@ -57,7 +57,7 @@ function weeklyReport() {
   var expired = [], soon = [];
   assets.forEach(function (r) {
     if (isVehicle_(r)) return;   // kenderaan: roadtax, bukan kalibrasi
-    var st = calibStatus_(r.calib_expiry, c.today, c.warn);
+    var st = calib_(r, c);
     var line = '- ' + r.asset_no + ' ' + assetLabel_(r) + ': ' + dateStr_(r.calib_expiry);
     if (st.status === 'Telah Luput') expired.push(line);
     else if (st.status === 'Lagi Seminggu' || st.status === 'Lagi Sebulan') soon.push(line + ' (' + st.hari + ' hari)');

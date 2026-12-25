@@ -161,3 +161,19 @@ a.am-stat:hover, button.am-stat:hover { border-color: var(--solar-blue); }
 .am-alias label.off { opacity: .55; cursor: default; }
 .am-alias-add { flex-wrap: nowrap; }
 .am-alias-add .input { flex: 1; min-width: 0; }
+
+/* 25/12/2026: papan pemuka "Barang dipinjam" + pengakuan kalibrasi luput */
+.am-loans.late { border-color: rgba(180, 35, 24, .45); }
+.am-loan-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.am-loan { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px 16px; align-items: center; padding: 10px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--mist); }
+.am-loan.late { border-color: rgba(180, 35, 24, .45); background: #FFF8F7; }
+.am-loan .grow { min-width: 0; overflow-wrap: anywhere; }
+.am-loan .end { display: grid; justify-items: end; gap: 4px; }
+.am-loan .acts { flex-wrap: nowrap; }
+@media (max-width: 767px) { .am-loan { grid-template-columns: minmax(0, 1fr) auto; align-items: start; } .am-loan .acts { grid-column: 1 / -1; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; } .am-loan .btn-sm { min-height: var(--tap); padding-inline: 8px; } }
+.am-loans .alert + .am-loan-list { margin-top: 12px; }
+.alert.am-lines:not([hidden]) { display: grid; gap: 8px; }
+.am-akui { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.am-akui.full { grid-column: 1 / -1; }
+.am-akui input { width: 20px; height: 20px; flex: none; margin: 1px 0 0; }
+.am-akui .hint { display: block; }

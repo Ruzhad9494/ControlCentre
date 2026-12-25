@@ -38,7 +38,7 @@ test('setupSystem: tab, Settings, folder AMS, trigger Isnin + harian tanpa pendu
   const base = gas.ctx.DriveApp.getFolderById('ams-root').folders.find((f) => f.name === 'AMS');
   assert.deepEqual(base.folders.map((f) => f.name).sort(), ['Audits', 'Certs', 'Photos', 'Returns', 'Roadtax']);
   assert.ok(!gas.spreadsheet.getSheetByName('ID PASSWORD'));
-  assert.deepEqual(gas.spreadsheet.getSheetByName('Settings').rows().map((r) => r.key), ['portal_url', 'admin_notify_emails', 'amaran_kalibrasi_hari', 'sekat_pinjam_luput', 'ulang_peringatan_lewat_hari', 'roadtax_notify_emails']);
+  assert.deepEqual(gas.spreadsheet.getSheetByName('Settings').rows().map((r) => r.key), ['portal_url', 'admin_notify_emails', 'amaran_kalibrasi_hari', 'ulang_peringatan_lewat_hari', 'roadtax_notify_emails']);
 });
 
 test('Role ikut sistem lama: staf tak boleh tambah/kalibrasi/audit/sahkan; auditor audit sahaja; viewer 403; superadmin = admin', async () => {
@@ -136,7 +136,7 @@ test('Audit bulanan: gambar wajib (Baik/Rosak), Hilang tanpa gambar; Rosak/Hilan
   assert.equal(ok(await call(gas, U.aud, 'getFile', { asset_no: a.asset_no, jenis: 'audit', audit_id: asAud.audit.find((x) => x.keadaan === 'Rosak').audit_id })).mime, 'image/png');
 });
 
-test('Mobiliti: troli beberapa aset, identiti dari sesi, aset dipinjam/luput kalibrasi tak boleh dipinjam', async () => {
+test('Mobiliti: troli beberapa aset, identiti dari sesi, aset dipinjam tak boleh dipinjam; luput kalibrasi perlu pengakuan', async () => {
   const gas = setupAmsGas();
   const a = await addAsset(gas);
   const b = await addAsset(gas, { serial_no: 'SN-B' });
@@ -162,10 +162,57 @@ test('Mobiliti: troli beberapa aset, identiti dari sesi, aset dipinjam/luput kal
   assert.match(again.error, /sedang dipinjam/);
   const ex = await call(gas, U.abu, 'checkout', { ...P, assets: [exp.asset_no] });
   assert.equal(ex.status, 409);
-  assert.match(ex.error, /kalibrasi dah luput/);
-  assert.equal(list.find((x) => x.asset_no === exp.asset_no).boleh_pinjam, false);
-  setCell(gas, 'Settings', 'key', 'sekat_pinjam_luput', 'value', 'FALSE');
-  ok(await call(gas, U.abu, 'checkout', { ...P, assets: [exp.asset_no] }));
+  assert.match(ex.error, /Kalibrasi dah luput.*pengakuan/);
+  assert.equal((await call(gas, U.abu, 'checkout', { ...P, assets: [exp.asset_no], akui_luput: 'true' })).status, 409, 'mesti true sebenar');
+  assert.equal(list.find((x) => x.asset_no === exp.asset_no).boleh_pinjam, true, 'luput tidak menyekat (25/12/2026)');
+  const c = await addAsset(gas, { serial_no: 'SN-C' });
+  const lp = ok(await call(gas, U.abu, 'checkout', { ...P, assets: [exp.asset_no, c.asset_no], akui_luput: true }));
+  assert.deepEqual(lp.map((m) => m.kalibrasi_diakui), [myt(-1), ''], 'direkod pada aset yang luput sahaja');
+  const log = gas.spreadsheet.getSheetByName('AuditLog').rows().filter((r) => Object.values(r).includes('CHECKOUT')).at(-1);
+  assert.match(JSON.stringify(log), new RegExp('mengaku kalibrasi luput: ' + exp.asset_no + ' ' + myt(-1)));
+});
+
+test('Tak perlu kalibrasi: ikut kategori / satu aset, admin sahaja; tiada status luput, amaran, pengakuan atau laporan Isnin; tarikh kekal', async () => {
+  const gas = setupAmsGas();
+  const t1 = await addAsset(gas, { serial_no: 'T1', kategori: 'Tangga', calib_expiry: myt(-100) });
+  const t2 = await addAsset(gas, { serial_no: 'T2', kategori: 'tangga ', calib_expiry: '' });
+  const u1 = await addAsset(gas, { serial_no: 'U1', calib_expiry: myt(-5) });
+  const K = { kategori: [{ nama: 'TANGGA', tak_perlu: true }] };
+  assert.equal((await call(gas, U.aud, 'setTakPerluKalibrasi', K)).status, 403);
+  assert.equal((await call(gas, U.admin, 'setTakPerluKalibrasi', { kategori: [] })).status, 400);
+  assert.equal((await call(gas, U.admin, 'setTakPerluKalibrasi', { kategori: [{ nama: 'Tangga', tak_perlu: 'ya' }] })).status, 400);
+  assert.equal(ok(await call(gas, U.admin, 'setTakPerluKalibrasi', K)).diubah, 2);
+  assert.equal(ok(await call(gas, U.admin, 'setTakPerluKalibrasi', K)).diubah, 0, 'ulang tidak mengubah apa-apa');
+  const by = () => call(gas, U.ali, 'listAssets', {}).then((r) => Object.fromEntries(ok(r).aset.map((a) => [a.asset_no, a])));
+  let A = await by();
+  assert.deepEqual([A[t1.asset_no].calib_status, A[t1.asset_no].calib_hari, A[t1.asset_no].tak_perlu_kalibrasi, A[t1.asset_no].calib_expiry], ['Tiada Data', null, true, myt(-100)]);
+  assert.deepEqual([A[t2.asset_no].tak_perlu_kalibrasi, A[u1.asset_no].tak_perlu_kalibrasi, A[u1.asset_no].calib_status], [true, false, 'Telah Luput']);
+  gas.mails.length = 0;
+  gas.ctx.weeklyReport();
+  assert.match(gas.mails.map((m) => m.body).join('\n'), /TELAH LUPUT \(1\)/);
+  // Pinjam tanpa pengakuan, tiada amaran lanjut
+  const [m] = await borrow(gas, U.ali, [t1.asset_no], myt(-1), myt(1));
+  assert.equal(m.kalibrasi_diakui, '');
+  assert.equal(ok(await call(gas, U.ali, 'requestExtension', { movement_ids: [m.movement_id], tarikh_baru: myt(4), sebab: 'Perlu lagi' }))[0].amaran, '');
+  // Satu aset: borang. undefined = tidak diubah. Kalibrasi semula membuang tanda.
+  const edit = { ...ASSET, asset_no: u1.asset_no, serial_no: 'U1', calib_expiry: myt(-5) };
+  assert.equal(ok(await call(gas, U.admin, 'saveAsset', { ...edit, tak_perlu_kalibrasi: true })).tak_perlu_kalibrasi, true);
+  assert.equal(ok(await call(gas, U.admin, 'saveAsset', edit)).tak_perlu_kalibrasi, true);
+  const rc = ok(await call(gas, U.admin, 'recalibrate', { asset_no: u1.asset_no, tarikh_kalibrasi: myt(0), tarikh_luput: myt(365), calib_by: 'SIRIM', sijil: { data: PDF_B64 } }));
+  assert.deepEqual([rc.tak_perlu_kalibrasi, rc.calib_status], [false, 'Masih Aktif']);
+  ok(await call(gas, U.admin, 'setTakPerluKalibrasi', { kategori: [{ nama: 'Tangga', tak_perlu: false }] }));
+  A = await by();
+  assert.equal(A[t1.asset_no].calib_status, 'Telah Luput', 'tarikh lama tidak dipadam');
+});
+
+test('Settings lama sekat_pinjam_luput: tidak dibaca lagi, nota ditukar oleh setupSystem', async () => {
+  const gas = setupAmsGas();
+  const sh = gas.spreadsheet.getSheetByName('Settings');
+  gas.ctx.appendObj_(sh, sh.header(), { key: 'sekat_pinjam_luput', value: 'TRUE', nota: 'lama' });
+  gas.ctx.setupSystem();
+  assert.match(sh.rows().find((r) => r.key === 'sekat_pinjam_luput').nota, /TIDAK DIGUNAKAN/);
+  const a = await addAsset(gas, { calib_expiry: myt(-1) });
+  assert.equal(ok(await call(gas, U.ali, 'listAssets', {})).aset.find((x) => x.asset_no === a.asset_no).boleh_pinjam, true);
 });
 
 test('Pulang: hanya peminjam; Rosak wajib catatan + gambar; Menunggu pengesahan + emel admin; admin sahkan -> Tersedia di lokasi baharu', async () => {
@@ -433,7 +480,7 @@ test('Lanjut (pilihan B): peminjam mohon + sebab, sebahagian troli, admin lulus 
   assert.equal(ok(await call(gas, U.admin, 'listExtensions', { skop: 'menunggu' })).length, 1);
 });
 
-test('Lanjut selepas lewat (ditanda), kalibrasi luput disekat, amaran kalibrasi; admin lanjut bagi pihak peminjam', async () => {
+test('Lanjut selepas lewat (ditanda), kalibrasi luput perlu pengakuan, amaran kalibrasi; admin lanjut bagi pihak peminjam', async () => {
   const gas = setupAmsGas();
   const a = await addAsset(gas, { serial_no: 'K1', calib_expiry: myt(3) });
   const b = await addAsset(gas, { serial_no: 'K2' });
@@ -446,6 +493,9 @@ test('Lanjut selepas lewat (ditanda), kalibrasi luput disekat, amaran kalibrasi;
   ok(await call(gas, U.ali, 'cancelExtension', { ext_id: r[0].ext_id }));
   setCell(gas, 'Assets', 'asset_no', a.asset_no, 'calib_expiry', myt(-1));
   assert.equal((await call(gas, U.ali, 'requestExtension', { movement_ids: [ma.movement_id], tarikh_baru: myt(5), sebab: 'Perlu lagi' })).status, 409, 'kalibrasi dah luput');
+  const ak = ok(await call(gas, U.ali, 'requestExtension', { movement_ids: [ma.movement_id], tarikh_baru: myt(5), sebab: 'Perlu lagi', akui_luput: true }));
+  assert.equal(ok(await call(gas, U.ali, 'listMovements', {})).find((m) => m.movement_id === ma.movement_id).kalibrasi_diakui, myt(-1));
+  ok(await call(gas, U.ali, 'cancelExtension', { ext_id: ak[0].ext_id }));
   // admin lanjut terus
   assert.equal((await call(gas, U.ali, 'adminExtend', { movement_ids: [mb.movement_id], tarikh_baru: myt(4), sebab: 'x' })).status, 403);
   gas.mails.length = 0;

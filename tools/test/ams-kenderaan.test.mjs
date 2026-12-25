@@ -326,7 +326,8 @@ test('Naik taraf Sheet sedia ada: lajur baharu di hujung, ciri dimatikan sebelum
   sh.data = sh.data.map((line) => line.slice(0, cut));
   for (const t of ['Kenderaan', 'AuditKenderaan', 'RoadtaxLog', 'AuditKandungan', '_SyncLama']) gas.spreadsheet.deleteSheet(gas.spreadsheet.getSheetByName(t));
   const before = ok(await call(gas, U.admin, 'listAssets', {}));
-  assert.deepEqual(before.ciri, { kenderaan: false, rak: false, audit_kenderaan: false });
+  assert.deepEqual(before.ciri, { kenderaan: false, rak: false, audit_kenderaan: false, tak_perlu_kalibrasi: false });
+  assert.equal((await call(gas, U.admin, 'setTakPerluKalibrasi', { kategori: [{ nama: 'X', tak_perlu: true }] })).status, 409);
   assert.equal(before.aset[0].rak, '');
   ok(await call(gas, U.admin, 'saveAsset', { ...EQ, serial_no: 'OLD-2' }));
   ok(await call(gas, U.admin, 'saveAsset', { ...EQ, asset_no: '1', lokasi_asal: 'Stor' }));
@@ -336,8 +337,8 @@ test('Naik taraf Sheet sedia ada: lajur baharu di hujung, ciri dimatikan sebelum
   gas.ctx.setupSystem();
   const h2 = sh.header();
   assert.deepEqual(h2.slice(0, cut), h.slice(0, cut), 'lajur lama kekal di tempat');
-  assert.deepEqual(h2.slice(cut), ['rak', 'level', 'no_lama']);
-  assert.deepEqual(ok(await call(gas, U.admin, 'listAssets', {})).ciri, { kenderaan: true, rak: true, audit_kenderaan: true });
+  assert.deepEqual(h2.slice(cut), ['rak', 'level', 'no_lama', 'tak_perlu_kalibrasi']);
+  assert.deepEqual(ok(await call(gas, U.admin, 'listAssets', {})).ciri, { kenderaan: true, rak: true, audit_kenderaan: true, tak_perlu_kalibrasi: true });
   assert.equal((await addVeh(gas)).asset_no, 'K1');
 });
 

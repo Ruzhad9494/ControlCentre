@@ -65,7 +65,6 @@ Kemudian dalam editor:
    - `portal_url`: `https://portal.voltake.com` (tanpa `/` di hujung)
    - `admin_notify_emails`: emel admin aset (pemulangan menunggu pengesahan + laporan Isnin)
    - `amaran_kalibrasi_hari`: biar `30` (sistem lama: "Lagi Sebulan")
-   - `sekat_pinjam_luput`: `TRUE` = aset yang kalibrasinya dah luput tak boleh dipinjam. Tukar ke `FALSE` jika mahu ikut sistem lama (tiada sekatan)
 4. Menu **Triggers**: patut ada 1 trigger `weeklyReport` (Isnin 8 pagi).
 
 ## Langkah 5 - Import data sistem lama
@@ -125,7 +124,7 @@ Uji dengan akaun sebenar (taip `/ams/` terus):
 | 5 | Tambah aset baharu dengan no. siri yang sudah ada | Ditolak: "sudah didaftar" |
 | 6 | Kalibrasi > pilih aset luput > Kalibrasi semula dengan sijil PDF | Status jadi "Masih Aktif"; sejarah kalibrasi bertambah |
 | 7 | Staf (telefon): Mobiliti > tambah 2 aset ke troli > Sahkan pinjaman | Kedua-dua "Dipinjam" dengan nama staf; nama tak boleh ditaip sendiri |
-| 8 | Staf cuba pinjam aset yang kalibrasinya luput | Ditolak (jika `sekat_pinjam_luput` = TRUE) |
+| 8 | Staf cuba pinjam aset yang kalibrasinya luput | Kotak pengakuan keluar; tanpa tanda ditolak, dengan tanda berjaya dan direkod |
 | 9 | Staf pulangkan satu aset sebagai Rosak tanpa gambar, kemudian dengan gambar | Pertama ditolak; kedua jadi "Menunggu pengesahan" dan admin dapat emel |
 | 10 | Staf lain cuba pulangkan pinjaman staf pertama (curl ke `/api/ams/returnAsset`) | 403 |
 | 11 | Admin: Mobiliti > Sahkan pemulangan > lokasi "Lab A" | Aset "Tersedia" di Lab A; sejarah pinjaman lengkap di butiran aset |
@@ -204,7 +203,7 @@ Arahan pemilik: staf boleh mohon lanjut tarikh pulang (admin lulus / tolak), tem
 |---|---|
 | Pinjaman saya | Butang **Mohon lanjut** setiap aset dan **Mohon lanjut dipilih** (boleh pilih sebahagian aset dalam satu pinjaman). Tarikh baharu + sebab wajib. Badge "menunggu admin" dan butang Batal permohonan lanjut. Kad tunjuk "Dilanjut Nx (tarikh asal ...)" |
 | Lewat | Boleh mohon lanjut walaupun sudah lewat; permohonan ditanda "Mohon selepas lewat" untuk admin |
-| Kalibrasi | Kalibrasi luput sebelum tarikh baharu: amaran sahaja. Kalibrasi **sudah** luput (dan `sekat_pinjam_luput` = TRUE): permohonan ditolak, aset mesti dipulangkan |
+| Kalibrasi | Kalibrasi luput sebelum tarikh baharu: amaran sahaja. Kalibrasi **sudah** luput: peminjam mesti tanda pengakuan |
 | Tab Tempah | Pilih aset, isi projek, lokasi, tarikh mula & akhir (sehingga 180 hari ke depan). Tolak jika bertindih tempahan lain atau aset dijangka masih dipinjam pada tarikh itu. Senarai Tempahan saya + Batal |
 | Pinjam aset | Kad tunjuk tempahan akan datang. Aset yang ditempah orang lain mulai hari ini tidak boleh dipinjam orang lain. Troli beri amaran jika tarikh pulang melepasi tarikh mula tempahan orang lain. Pemohon tempahan pinjam aset itu: tempahan jadi `Diambil` |
 | Tab Lanjut & tempahan (admin) | Permohonan menunggu (Lulus / Tolak, satu-satu atau pukal). Lulus boleh pendekkan tarikh. Tolak: sebab wajib. Bertindih tempahan orang lain: sistem minta tekan Luluskan sekali lagi untuk teruskan. Tempahan aktif dengan tanda **Konflik** + Batal (sebab wajib, emel kepada pemohon). Keputusan lanjutan terkini |
@@ -225,3 +224,13 @@ Tarikh jangka pulang ialah **hari terakhir** untuk pulang; dikira lewat mulai ha
 | 4 | Staf ketiga: Pinjam aset yang ditempah mulai hari ini | Kad dikelabukan "Ditempah ..." |
 | 5 | Admin: Sahkan pemulangan > Lanjutkan | Tarikh berubah tanpa permohonan, peminjam dapat emel |
 | 6 | Apps Script: Run `dailyReminders` sekali | Log tiada ralat; jika ada aset lewat, admin dan peminjam dapat emel |
+
+## Kemas kini 25/12/2026: kalibrasi luput, barang dipinjam
+
+Kotak **Barang dipinjam** di papan pemuka terus aktif selepas web di-deploy. Bahagian kalibrasi perlukan Apps Script:
+
+1. Apps Script `VP-AMS`: ganti isi `Schema.gs`, `Setup.gs`, `Actions.gs`, `Kenderaan.gs` dan `Notify.gs` dengan versi terkini dari `apps/ams/gas/`, kemudian **Save**.
+2. Run **`setupSystem`** sekali. Log menunjukkan `Assets +tak_perlu_kalibrasi` dan `Movements +kalibrasi_luput`. Data sedia ada tidak berubah.
+3. **Deploy > Manage deployments > Edit (pensel) > Version: New version > Deploy**. Jangan cipta deployment baharu: URL akan berubah.
+4. Portal: Aset > **Kalibrasi** > **Tak perlu kalibrasi**, pilih kategori yang berkenaan, Simpan. Satu aset sahaja: Kemaskini aset itu.
+5. Semak **Triggers**: `weeklyReport` dan `dailyReminders` ada. Tab Settings: `admin_notify_emails` berisi. Tanpanya emel peringatan lewat tidak sampai.

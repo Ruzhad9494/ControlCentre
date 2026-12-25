@@ -91,7 +91,7 @@ Sumber: `voltake-energy/AMS` (`Appscript/Code.gs`, `index.html`), dibaca 20/11/2
 | Pautan Drive fail disimpan dalam Sheet | ID fail sahaja, dibuka melalui portal | TRD 6 |
 | Peminjam dikenal pasti ikut **nama** | Ikut emel sesi; hanya peminjam boleh pulangkan | Elak salah orang / nama sama |
 | Audit timpa lajur MASTERLIST | Setiap audit disimpan (`Audits`) + MASTERLIST simpan terkini | Jejak audit (PRD F-42) |
-| Tiada sekatan pinjam aset luput kalibrasi | Disekat (boleh dimatikan: `sekat_pinjam_luput`) | PRD F-41 "tiada alat luput digunakan" |
+| Tiada sekatan pinjam aset luput kalibrasi | Boleh pinjam, tetapi peminjam mesti tanda pengakuan yang direkod (25/12/2026) | Keputusan pemilik; PRD F-41 |
 | Tiada emel | Emel admin bila ada pemulangan; laporan Isnin (kalibrasi, pemulangan menunggu, pinjaman lewat); peringatan peminjam lewat | AFD 7 |
 | Admin hanya boleh sahkan bila staf dah tekan pulang | Admin juga boleh "Terima terus" aset yang masih Dipinjam | Pulang tangan ke tangan dan pinjaman dari sistem lama |
 | Profil (tukar kata laluan, gambar profil) | Tiada (akaun Google) | SSO |

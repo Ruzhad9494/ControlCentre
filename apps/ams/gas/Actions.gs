@@ -8,7 +8,8 @@
  * Semua role boleh pinjam (sistem lama: tab Mobiliti untuk semua). Hanya peminjam boleh pulangkan pinjaman sendiri;
  * hanya `admin` sahkan pemulangan (aset kembali "Tersedia").
  * Beza dengan sistem lama (disengajakan): identiti dari sesi Google (bukan nama yang ditaip / ID PASSWORD); fail Drive
- * tidak lagi awam; aset yang kalibrasinya dah luput tak boleh dipinjam (PRD F-41, boleh dimatikan di Settings).
+ * tidak lagi awam; aset yang kalibrasinya dah luput BOLEH dipinjam selepas peminjam
+ * buat pengakuan (akui_luput, keputusan pemilik 25/12/2026); barang bertanda tak_perlu_kalibrasi tiada amaran.
  * Emel staf tak didedah ke browser: paparan nama sahaja.
  * 21/12/2026 kenderaan (dipindah dari Compliance; Kenderaan.gs):
  *   `roadtax`  HR: lihat kenderaan + kemas kini tarikh/dokumen roadtax SAHAJA (tak nampak peralatan)
@@ -23,6 +24,7 @@ var ACTION_ROLES = {
   saveAsset:     ['admin'],
   disposeAsset:  ['admin'],
   recalibrate:   ['admin'],
+  setTakPerluKalibrasi: ['admin'],
   recordAudit:   ['admin', 'auditor'],
   checkout:      ['admin', 'auditor', 'staff'],
   returnAsset:   ['admin', 'auditor', 'staff'],
@@ -68,6 +70,7 @@ function routeAms_(req) {
     case 'saveAsset':     return saveAsset_(ss, user, p);
     case 'disposeAsset':  return disposeAsset_(ss, user, p);
     case 'recalibrate':   return recalibrate_(ss, user, p);
+    case 'setTakPerluKalibrasi': return setTakPerluKalibrasi_(ss, user, p);
     case 'recordAudit':   return recordAudit_(ss, user, p);
     case 'checkout':      return checkout_(ss, user, p);
     case 'returnAsset':   return returnAsset_(ss, user, p);
@@ -165,6 +168,24 @@ function calibStatus_(expiry, today, warnDays) {
   return { status: 'Masih Aktif', hari: n };
 }
 
+/** Status kalibrasi satu aset. Bertanda tak_perlu_kalibrasi = 'Tiada Data' (tidak dikira luput di mana-mana). */
+function calib_(r, c) { return truthy_(r.tak_perlu_kalibrasi) ? { status: 'Tiada Data', hari: null } : calibStatus_(r.calib_expiry, c.today, c.warn); }
+/** Tarikh luput untuk amaran: '' jika tiada tarikh atau tak perlu kalibrasi. */
+function calExp_(r) { var d = r && !truthy_(r.tak_perlu_kalibrasi) ? dateStr_(r.calib_expiry) : ''; return validDate_(d) ? d : ''; }
+
+/**
+ * Kalibrasi luput tidak menyekat (25/12/2026), tetapi peminjam mesti mengaku: p.akui_luput === true.
+ * list: [{ asset_no, label, exp }] yang sudah luput hari ini.
+ */
+function needAkuiLuput_(p, list) {
+  if (!list.length || p.akui_luput === true) return;
+  throw httpError_(409, 'Kalibrasi dah luput: ' + list.map(function (x) { return x.label + ' (' + dmy_(x.exp) + ')'; }).join(', ') +
+    '. Tandakan pengakuan sebelum teruskan (muat semula halaman jika kotak pengakuan tiada).');
+}
+function akuiText_(list) {
+  return list.length ? '; mengaku kalibrasi luput: ' + list.map(function (x) { return x.asset_no + ' ' + x.exp; }).join(', ') : '';
+}
+
 function settingsMap_(ss) {
   var out = {};
   var sh = ss.getSheetByName('Settings');
@@ -202,7 +223,7 @@ function auditedThisMonth_(r, today) {
 /** Bentuk awam aset. TIADA emel pemegang, TIADA ID fail Drive. Kenderaan: vehiclePublic_ (Kenderaan.gs). */
 function assetPublic_(r, user, ctx) {
   if (isVehicle_(r)) return vehiclePublic_(r, user, ctx);
-  var cal = calibStatus_(r.calib_expiry, ctx.today, ctx.warn);
+  var cal = calib_(r, ctx);
   var status = statusPinjaman_(r);
   return {
     asset_no: String(r.asset_no),
@@ -221,6 +242,7 @@ function assetPublic_(r, user, ctx) {
     calib_by: textVal_(r.calib_by),
     calib_status: cal.status,
     calib_hari: cal.hari,
+    tak_perlu_kalibrasi: truthy_(r.tak_perlu_kalibrasi),
     ada_sijil: String(r.cert_file_id || '') !== '',
     ada_gambar: String(r.photo_file_id || '') !== '',
     last_audit_date: dateStr_(r.last_audit_date),
@@ -229,7 +251,7 @@ function assetPublic_(r, user, ctx) {
     ada_gambar_audit: String(r.audit_photo_file_id || '') !== '',
     diaudit_bulan_ini: auditedThisMonth_(r, ctx.today),
     catatan: textVal_(r.catatan),
-    boleh_pinjam: status === 'Tersedia' && !(ctx.sekat && cal.status === 'Telah Luput') && !resNow_(ctx, r.asset_no, user),
+    boleh_pinjam: status === 'Tersedia' && !resNow_(ctx, r.asset_no, user),
     // Tempahan aktif (terdekat dahulu). Nama pemohon sahaja, tiada emel.
     tempahan: ((ctx.resMap || {})[String(r.asset_no)] || []).slice(0, 3).map(function (x) {
       return { tarikh_mula: dateStr_(x.tarikh_mula), tarikh_akhir: dateStr_(x.tarikh_akhir), nama: textVal_(x.pemohon_nama), saya: String(x.pemohon_email) === String(user.email) };
@@ -245,7 +267,7 @@ function assetPublic_(r, user, ctx) {
 
 function ctx_(ss) {
   var s = settingsMap_(ss);
-  return { today: todayIso_(), warn: warnDays_(s), sekat: String(s.sekat_pinjam_luput || 'TRUE').toUpperCase() !== 'FALSE', settings: s };
+  return { today: todayIso_(), warn: warnDays_(s), settings: s };
 }
 
 /** Tarikh mula pinjaman (YYYY-MM-DD) dan tarikh jangka pulang semasa (selepas lanjutan). '' jika tiada. */
@@ -275,6 +297,7 @@ function movementPublic_(m, user) {
     tarikh_mula: pinjam,
     tempoh_hari: String(m.tempoh_hari) === '' ? null : tempoh,
     tarikh_jangka_pulang: due,
+    kalibrasi_diakui: dateStr_(m.kalibrasi_luput),
     lewat: st === 'Dipinjam' && due !== '' && due < todayIso_(),
     keadaan_pinjam: String(m.keadaan_pinjam || ''),
     catatan_pinjam: textVal_(m.catatan_pinjam),
@@ -339,7 +362,7 @@ function listAssets_(ss, user) {
     lokasi.sort(function (a, b) { return a.localeCompare(b); });
   }
   // `ciri`: frontend tunjuk ciri baharu hanya bila Apps Script + setupSystem() sudah dikemas kini (frontend tahan GAS lama)
-  return { hari_ini: c.today, amaran_hari: c.warn, sekat_pinjam_luput: c.sekat, aset: list, lokasi_list: lokasi, ciri: ciri };
+  return { hari_ini: c.today, amaran_hari: c.warn, aset: list, lokasi_list: lokasi, ciri: ciri };
 }
 
 /** Peralatan dahulu (No nombor), kemudian kenderaan (K1, K2, ...). */
@@ -446,7 +469,7 @@ function getFile_(ss, user, p) {
 
 /**
  * payload: { asset_no? (ubah), kategori, make, model, serial_no, lokasi_asal, lokasi_semasa?, calib_expiry?, calib_by?,
- *            catatan?, sijil?: {data}, gambar?: {data} }
+ *            catatan?, tak_perlu_kalibrasi?: bool, sijil?: {data}, gambar?: {data} }
  * Sistem lama (add/edit): Category, Location, Make, Model, Serial No wajib; Expired Date, sijil PDF, gambar.
  * Tarikh luput boleh kosong untuk aset tanpa kalibrasi (data lama ada "N/A").
  */
@@ -472,6 +495,8 @@ function saveAsset_(ss, user, p) {
   // 21/12/2026 Rak/Level: hanya dihantar oleh frontend baharu (ciri.rak). undefined = tidak diubah.
   var rak = p.rak === undefined ? null : cleanText_(p.rak, 'Rak', LIMITS.rak, false);
   var level = p.level === undefined ? null : cleanText_(p.level, 'Level', LIMITS.rak, false);
+  // 25/12/2026: undefined = tidak diubah
+  var takPerlu = p.tak_perlu_kalibrasi === undefined ? null : truthy_(p.tak_perlu_kalibrasi);
   var sijil = optUpload_(p.sijil, 'Sijil');
   var gambar = optUpload_(p.gambar, 'Gambar');
   var sh = sheet_(ss, 'Assets');
@@ -496,6 +521,7 @@ function saveAsset_(ss, user, p) {
     var fields = Object.assign({}, f, { updated_at: now, updated_by: user.email });
     if (rak !== null) fields.rak = rak;
     if (level !== null) fields.level = level;
+    if (takPerlu !== null && t.header.indexOf('tak_perlu_kalibrasi') >= 0) fields.tak_perlu_kalibrasi = takPerlu ? 'TRUE' : '';
     if (newCert) fields.cert_file_id = newCert;
     if (newPhoto) { fields.photo_file_id = newPhoto; oldPhoto = cur ? String(cur.photo_file_id || '') : ''; }
     if (cur) {
@@ -552,6 +578,49 @@ function disposeAsset_(ss, user, p) {
   return true;
 }
 
+// ---------------------------------------------------------------- tak perlu kalibrasi ikut kategori (admin, 25/12/2026)
+
+/**
+ * payload: { kategori: [{ nama, tak_perlu: bool }] }. Tanda / buang tanda SEMUA peralatan dalam kategori itu.
+ * Tarikh luput dan sejarah kalibrasi tidak dipadam. Pulang { diubah: bilangan aset }.
+ */
+function setTakPerluKalibrasi_(ss, user, p) {
+  var key = function (v) { return textVal_(v).trim().toUpperCase(); };
+  var want = {}, names = [];
+  (Array.isArray(p.kategori) ? p.kategori : []).forEach(function (k) {
+    var nama = cleanText_(k && k.nama, 'Kategori', LIMITS.teks, true);
+    if (typeof k.tak_perlu !== 'boolean') throw httpError_(400, 'Pilihan kategori ' + nama + ' tak sah');
+    want[nama.toUpperCase()] = k.tak_perlu;
+    names.push(nama + ' = ' + (k.tak_perlu ? 'tak perlu' : 'perlu'));
+  });
+  if (!names.length) throw httpError_(400, 'Pilih sekurang-kurangnya satu kategori');
+  var sh = sheet_(ss, 'Assets');
+  var n = 0;
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var t = readTable_(sh);
+    var col = t.header.indexOf('tak_perlu_kalibrasi') + 1;
+    if (!col) throw httpError_(409, 'Lajur tak_perlu_kalibrasi belum ada. Admin sistem perlu jalankan setupSystem() dalam Apps Script AMS.');
+    var rows = liveEquipment_(t.rows).filter(function (r) {
+      var w = want[key(r.kategori).replace(/\s+/g, ' ')];
+      return w !== undefined && w !== truthy_(r.tak_perlu_kalibrasi);
+    });
+    n = rows.length;
+    if (n) {
+      // Satu lajur sekali tulis: cepat walaupun ratusan aset
+      var rg = sh.getRange(2, col, sh.getLastRow() - 1, 1);
+      var vals = rg.getValues();
+      rows.forEach(function (r) { vals[r._row - 2][0] = want[key(r.kategori).replace(/\s+/g, ' ')] ? 'TRUE' : ''; });
+      rg.setValues(vals);
+    }
+  } finally {
+    lock.releaseLock();
+  }
+  audit_(user.email, 'SET_TAK_PERLU_KALIBRASI', n + ' aset', names.join('; '));
+  return { diubah: n };
+}
+
 // ---------------------------------------------------------------- F-41 kalibrasi semula (admin)
 
 /**
@@ -579,6 +648,7 @@ function recalibrate_(ss, user, p) {
     var r = mustAsset_(t, p.asset_no);
     var now = nowIso_();
     var fields = { calib_date: tk, calib_expiry: tl, calib_by: by, cert_file_id: fileId, updated_at: now, updated_by: user.email };
+    if (truthy_(r.tak_perlu_kalibrasi)) fields.tak_perlu_kalibrasi = '';   // ada kalibrasi baharu = aset ini memang dikalibrasi
     updateRowObj_(sh, t.header, r._row, fields);
     var lsh = sheet_(ss, 'CalibrationLog');
     var lh = lsh.getRange(1, 1, 1, lsh.getLastColumn()).getValues()[0].map(String);
@@ -644,9 +714,9 @@ function recordAudit_(ss, user, p) {
 /**
  * Troli pinjaman. Satu baris Movements setiap aset, dikumpul dengan `kumpulan`.
  * payload (08/12/2026): { items: [{ asset_no, keadaan_pinjam: Baik|Ada kerosakan sedikit, catatan? }], nama_projek, lokasi,
- *                         tarikh_mula, tarikh_jangka_pulang }   - keadaan & catatan SETIAP aset (bukan satu untuk semua)
+ *                         tarikh_mula, tarikh_jangka_pulang, akui_luput?: true (wajib jika ada aset luput kalibrasi) }   - keadaan & catatan SETIAP aset (bukan satu untuk semua)
  * payload lama (masih diterima): { assets: [asset_no, ...], keadaan_pinjam, catatan?, tempoh_hari, nama_projek, lokasi }
- * Semua aset mesti Tersedia (dan kalibrasi belum luput jika sekat_pinjam_luput). Identiti peminjam dari sesi.
+ * Semua aset mesti Tersedia. Kalibrasi luput: peminjam mesti mengaku (needAkuiLuput_), direkod dalam kalibrasi_luput. Identiti peminjam dari sesi.
  */
 function checkout_(ss, user, p) {
   var items = Array.isArray(p.items)
@@ -683,14 +753,14 @@ function checkout_(ss, user, p) {
   var c = ctx_(ss);
   var sh = sheet_(ss, 'Assets');
   var msh = sheet_(ss, 'Movements');
-  var out = [];
+  var out = [], akui = '';
   var lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
     var t = readTable_(sh);
     var rsh = ss.getSheetByName('Reservations');
     var rt = rsh ? readTable_(rsh) : null;
-    var ownRes = [];
+    var ownRes = [], luput = [];
     var vmap = vehicleMap_(ss);
     var rows = items.map(function (it) {
       if (vmap[String(it.no).trim()]) throw httpError_(409, 'Kenderaan ' + vmap[String(it.no).trim()] + ' tidak dipinjam melalui AMS');
@@ -698,7 +768,7 @@ function checkout_(ss, user, p) {
       var label = r.asset_no + ' (' + textVal_(r.make) + ' ' + textVal_(r.model) + ')';
       if (isVehicle_(r)) throw httpError_(409, 'Kenderaan ' + textVal_(r.serial_no) + ' tidak dipinjam melalui AMS');
       if (statusPinjaman_(r) !== 'Tersedia') throw httpError_(409, label + ' sedang dipinjam');
-      if (c.sekat && calibStatus_(r.calib_expiry, c.today, c.warn).status === 'Telah Luput') throw httpError_(409, label + ': kalibrasi dah luput, tak boleh dipinjam. Hubungi admin aset.');
+      if (calib_(r, c).status === 'Telah Luput') luput.push({ asset_no: String(r.asset_no), label: label, exp: calExp_(r) });
       if (rt) {
         // Tempahan orang lain yang bertindih dengan tarikh pinjaman ini -> tolak. Tempahan sendiri -> ditanda Diambil.
         var clash = resOverlap_(rt.rows, r.asset_no, mula, jangka, c.today).filter(function (x) { return String(x.pemohon_email) !== String(user.email); })[0];
@@ -710,6 +780,8 @@ function checkout_(ss, user, p) {
       }
       return r;
     });
+    needAkuiLuput_(p, luput);
+    akui = akuiText_(luput);
     var mh = msh.getRange(1, 1, 1, msh.getLastColumn()).getValues()[0].map(String);
     var now = nowIso_();
     var kumpulan = '';
@@ -720,6 +792,7 @@ function checkout_(ss, user, p) {
         movement_id: id, kumpulan: kumpulan, asset_no: String(r.asset_no), peminjam_email: user.email, peminjam_nama: String(user.nama || ''),
         nama_projek: projek, lokasi: lokasi, tarikh_pinjam: now, tempoh_hari: tempoh, tarikh_mula: mula, tarikh_jangka_pulang: jangka,
         keadaan_pinjam: items[i].keadaan, catatan_pinjam: items[i].catatan,
+        kalibrasi_luput: calib_(r, c).status === 'Telah Luput' ? calExp_(r) : '',
         status: 'Dipinjam', created_at: now, created_by: user.email, updated_at: now, updated_by: user.email, deleted: 'FALSE', deleted_reason: ''
       };
       appendObj_(msh, mh, m);
@@ -733,7 +806,7 @@ function checkout_(ss, user, p) {
     lock.releaseLock();
   }
   var rosak = items.filter(function (it) { return it.keadaan !== 'Baik'; }).map(function (it) { return it.no; });
-  audit_(user.email, 'CHECKOUT', nos.join(','), projek + ' @ ' + lokasi + ', ' + mula + ' hingga ' + jangka + (rosak.length ? '; ada kerosakan: ' + rosak.join(',') : ''));
+  audit_(user.email, 'CHECKOUT', nos.join(','), projek + ' @ ' + lokasi + ', ' + mula + ' hingga ' + jangka + (rosak.length ? '; ada kerosakan: ' + rosak.join(',') : '') + akui);
   return out.map(function (m) { return movementPublic_(m, user); });
 }
 
@@ -902,7 +975,7 @@ function listMovements_(ss, user, p) {
   var out = rows.slice(0, 1000).map(function (m) {
     var o = movementPublic_(m, user);
     var a = assets[o.asset_no];
-    o.aset = a ? { make: textVal_(a.make), model: textVal_(a.model), serial_no: textVal_(a.serial_no), kategori: textVal_(a.kategori), lokasi_asal: textVal_(a.lokasi_asal), calib_expiry: dateStr_(a.calib_expiry), rak: textVal_(a.rak).trim(), level: textVal_(a.level).trim() } : null;
+    o.aset = a ? { make: textVal_(a.make), model: textVal_(a.model), serial_no: textVal_(a.serial_no), kategori: textVal_(a.kategori), lokasi_asal: textVal_(a.lokasi_asal), calib_expiry: calExp_(a), rak: textVal_(a.rak).trim(), level: textVal_(a.level).trim() } : null;
     return o;
   });
   attachExt_(ss, out);
@@ -992,8 +1065,8 @@ function checkNewDue_(m, baru, today) {
 /** Amaran untuk admin: kalibrasi luput sebelum tarikh baharu, tempahan orang lain bertindih. */
 function extWarnings_(m, asset, baru, resRows, today) {
   var w = [];
-  var exp = asset ? dateStr_(asset.calib_expiry) : '';
-  if (validDate_(exp) && exp < baru) w.push('Kalibrasi luput ' + dmy_(exp));
+  var exp = calExp_(asset);
+  if (exp && exp < baru) w.push('Kalibrasi luput ' + dmy_(exp));
   extClashes_(m, baru, resRows, today).forEach(function (x) {
     w.push('Ditempah ' + textVal_(x.pemohon_nama) + ' ' + dmy_(x.tarikh_mula) + '-' + dmy_(x.tarikh_akhir));
   });
@@ -1029,9 +1102,9 @@ function applyExtension_(msh, header, m, tarikh, user, now) {
 }
 
 /**
- * Peminjam mohon lanjut. payload: { movement_ids: [...], tarikh_baru, sebab }.
+ * Peminjam mohon lanjut. payload: { movement_ids: [...], tarikh_baru, sebab, akui_luput? }.
  * Hanya peminjam sendiri, status Dipinjam, tiada permohonan lain yang menunggu. Dibenarkan walaupun sudah lewat
- * (ditanda lewat_semasa_mohon). Kalibrasi yang dah luput (sekat_pinjam_luput): ditolak, aset mesti dipulangkan.
+ * (ditanda lewat_semasa_mohon). Kalibrasi yang dah luput: peminjam mesti mengaku (needAkuiLuput_).
  */
 function requestExtension_(ss, user, p) {
   var ids = idList_(p, 'movement_ids', 'pinjaman');
@@ -1039,7 +1112,7 @@ function requestExtension_(ss, user, p) {
   var sebab = cleanNote_(p.sebab, 'Sebab lanjut', true);
   var c = ctx_(ss);
   var esh = sheet_(ss, 'Extensions');
-  var saved = [];
+  var saved = [], luput = [];
   var lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -1055,12 +1128,14 @@ function requestExtension_(ss, user, p) {
         throw httpError_(409, 'Aset ' + m.asset_no + ': permohonan lanjut sebelum ini masih menunggu kelulusan');
       }
       var a = findAsset_(at, m.asset_no);
-      if (a && c.sekat && calibStatus_(a.calib_expiry, c.today, c.warn).status === 'Telah Luput') {
-        throw httpError_(409, 'Aset ' + m.asset_no + ': kalibrasi dah luput. Pulangkan untuk kalibrasi semula.');
-      }
+      if (a && calib_(a, c).status === 'Telah Luput') luput.push({ asset_no: String(m.asset_no), label: 'aset ' + m.asset_no + ' ' + assetLabel_(a), exp: calExp_(a), m: m });
       checkNewDue_(m, baru, c.today);
       return { m: m, amaran: extWarnings_(m, a, baru, res, c.today) };
     });
+    needAkuiLuput_(p, luput);
+    if (mt.header.indexOf('kalibrasi_luput') >= 0) {
+      luput.forEach(function (x) { updateRowObj_(sheet_(ss, 'Movements'), mt.header, x.m._row, { kalibrasi_luput: x.exp }); });
+    }
     var eh = et.header;
     var now = nowIso_();
     var kumpulan = '';
@@ -1080,7 +1155,7 @@ function requestExtension_(ss, user, p) {
   } finally {
     lock.releaseLock();
   }
-  audit_(user.email, 'REQUEST_EXTENSION', saved.map(function (e) { return e.asset_no; }).join(','), 'hingga ' + baru + (saved[0].lewat_semasa_mohon === 'TRUE' ? ' (lewat)' : '') + '; ' + sebab);
+  audit_(user.email, 'REQUEST_EXTENSION', saved.map(function (e) { return e.asset_no; }).join(','), 'hingga ' + baru + (saved[0].lewat_semasa_mohon === 'TRUE' ? ' (lewat)' : '') + '; ' + sebab + akuiText_(luput));
   try { notifyExtRequest_(ss, saved); } catch (e) { Logger.log('Emel lanjut gagal: ' + e); }
   return saved.map(extPublic_);
 }
@@ -1127,7 +1202,7 @@ function listExtensions_(ss, user, p) {
     var o = extPublic_(e);
     var a = findAsset_(at, e.asset_no);
     var m = movs[o.movement_id];
-    o.aset = a ? { make: textVal_(a.make), model: textVal_(a.model), serial_no: textVal_(a.serial_no), calib_expiry: dateStr_(a.calib_expiry) } : null;
+    o.aset = a ? { make: textVal_(a.make), model: textVal_(a.model), serial_no: textVal_(a.serial_no), calib_expiry: calExp_(a) } : null;
     o.pinjaman = m ? { nama_projek: textVal_(m.nama_projek), lokasi: textVal_(m.lokasi), tarikh_mula: startOf_(m), tarikh_jangka_pulang: dueOf_(m), status: String(m.status), bil_lanjut: Number(m.bil_lanjut) || 0 } : null;
     if (o.status === 'Menunggu' && m) {
       // Amaran dikira semula (tempahan / kalibrasi mungkin berubah sejak dimohon)
@@ -1309,8 +1384,8 @@ function reserve_(ss, user, p) {
         if (pend && dateStr_(pend.tarikh_mohon) >= mula) amaran.push(label + ': peminjam semasa mohon lanjut hingga ' + dmy_(pend.tarikh_mohon) + ' (menunggu admin)');
         if (due < c.today) amaran.push(label + ': pinjaman semasa sudah lewat');
       }
-      var exp = dateStr_(a.calib_expiry);
-      if (validDate_(exp) && exp < akhir) amaran.push(label + ': kalibrasi luput ' + dmy_(exp));
+      var exp = calExp_(a);
+      if (exp && exp < akhir) amaran.push(label + ': kalibrasi luput ' + dmy_(exp));
     });
     var now = nowIso_();
     var kumpulan = '';

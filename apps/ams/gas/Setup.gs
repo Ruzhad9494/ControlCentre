@@ -47,6 +47,10 @@ function ensureSettings_(ss) {
     appendObj_(sh, t.header, { key: row[0], value: row[1], nota: row[2] });
     added.push(row[0]);
   });
+  t.rows.forEach(function (r) {
+    var nota = SETTINGS_LAMA[String(r.key)];
+    if (nota && String(r.nota) !== nota) updateRowObj_(sh, t.header, r._row, { nota: nota });
+  });
   return added;
 }
 
@@ -59,7 +63,7 @@ function formatTextColumns_(ss) {
     AuditKenderaan: ['audit_id', 'kenderaan_no', 'tarikh', 'photo_file_id'],
     CalibrationLog: ['log_id', 'asset_no', 'tarikh_kalibrasi', 'tarikh_luput', 'cert_file_id'],
     Audits: ['audit_id', 'asset_no', 'tarikh', 'photo_file_id'],
-    Movements: ['movement_id', 'kumpulan', 'asset_no', 'tarikh_pulang', 'return_photo_file_id', 'tarikh_mula', 'tarikh_jangka_pulang', 'tarikh_jangka_asal'],
+    Movements: ['movement_id', 'kumpulan', 'asset_no', 'tarikh_pulang', 'return_photo_file_id', 'tarikh_mula', 'tarikh_jangka_pulang', 'tarikh_jangka_asal', 'kalibrasi_luput'],
     Extensions: ['ext_id', 'kumpulan', 'movement_id', 'asset_no', 'tarikh_asal', 'tarikh_mohon', 'tarikh_lulus'],
     Reservations: ['res_id', 'kumpulan', 'asset_no', 'tarikh_mula', 'tarikh_akhir', 'movement_id'],
     RoadtaxLog: ['log_id', 'asset_no', 'tarikh_tamat', 'file_id'],
