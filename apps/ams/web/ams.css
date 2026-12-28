@@ -177,3 +177,13 @@ a.am-stat:hover, button.am-stat:hover { border-color: var(--solar-blue); }
 .am-akui.full { grid-column: 1 / -1; }
 .am-akui input { width: 20px; height: 20px; flex: none; margin: 1px 0 0; }
 .am-akui .hint { display: block; }
+
+/* 28/12/2026: maintenance kenderaan */
+.am-maint-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.am-maint { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); overflow-wrap: anywhere; }
+.am-maint.off { opacity: .7; }
+.am-maint-h { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.am-maint-h .grow { min-width: 0; }
+.am-maint-h .end { display: grid; justify-items: end; gap: 4px; flex: none; max-width: 50%; }
+.am-maint-h .chips { justify-content: flex-end; }
+.am-maint-list > li:not(.am-maint) { list-style: none; }

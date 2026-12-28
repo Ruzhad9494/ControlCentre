@@ -150,6 +150,16 @@ function notifyVehicleAudit_(ss, v, keadaan, catatan, masalah, user, auditId) {
     '\nStatus aset dalam sistem TIDAK diubah automatik. Semak dan ambil tindakan di: ' + portalLink_(s, '#/kenderaan/' + v.asset_no) + MAIL_FOOT);
 }
 
+/** PIC lapor masalah kenderaan -> admin aset (28/12/2026). */
+function notifyMaintenance_(ss, v, m, user) {
+  var s = settingsMap_(ss);
+  return mail_(s.admin_notify_emails, '[Voltake AMS] Masalah kenderaan ' + textVal_(v.serial_no) + ': ' + m.tahap,
+    String(user.nama || '-') + ' melaporkan masalah pada kenderaan ' + vehicleLabel_(v) + ' pada ' + dmy_(m.tarikh_lapor) + ' (' + m.maint_id + ').\n\n' +
+    'Tahap: ' + (m.tahap === 'Boleh guna' ? 'Masih boleh guna' : 'Perlu dibaiki') + '\n' + (m.komponen ? 'Komponen: ' + m.komponen + '\n' : '') + 'Masalah: ' + m.masalah + '\n' +
+    (m.odometer !== '' ? 'Odometer: ' + m.odometer + ' km\n' : '') + (m.gambar_file_id ? 'Gambar dilampirkan dalam portal.\n' : '') +
+    '\nRekod bengkel dan kos di: ' + portalLink_(s, '#/kenderaan/' + v.asset_no) + MAIL_FOOT);
+}
+
 /** Selang peringatan lewat (hari). Settings ulang_peringatan_lewat_hari, lalai 3, 1 hingga 30. */
 function lateEvery_(s) {
   var n = Number(s.ulang_peringatan_lewat_hari);

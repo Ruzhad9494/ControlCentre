@@ -15,6 +15,7 @@
  *   `roadtax`  HR: lihat kenderaan + kemas kini tarikh/dokumen roadtax SAHAJA (tak nampak peralatan)
  *   admin (Strategic Planning) urus kenderaan sepenuhnya; PIC kenderaan (staf) audit kenderaan sendiri;
  *   staf lain nampak paparan minimum kenderaan (plat, jenis, lokasi, nama PIC).
+ * 28/12/2026 maintenance kenderaan (Maintenance.gs): PIC lapor masalah kenderaan sendiri; admin urus rekod; kos untuk admin + auditor.
  */
 
 var ACTION_ROLES = {
@@ -43,7 +44,12 @@ var ACTION_ROLES = {
   // 21/12/2026: kenderaan. Audit kenderaan: semakan server = admin / auditor / PIC kenderaan itu.
   updateRoadtax:      ['admin', 'roadtax'],
   vehicleChecklist:   ['admin', 'auditor', 'staff', 'roadtax'],
-  recordVehicleAudit: ['admin', 'auditor', 'staff', 'roadtax']
+  recordVehicleAudit: ['admin', 'auditor', 'staff', 'roadtax'],
+  // 28/12/2026: maintenance kenderaan. reportMaintenance: semakan server = admin / PIC kenderaan itu.
+  reportMaintenance:  ['admin', 'auditor', 'staff', 'roadtax'],
+  listMaintenance:    ['admin', 'auditor'],
+  saveMaintenance:    ['admin'],
+  cancelMaintenance:  ['admin']
 };
 
 var LIMITS = { teks: 100, catatan: 500, sebab: 300, troli: 30, tempoh_max: 365, mundur_hari: 30, tempah_depan: 180, rak: 20, alias: 10, kandungan: 200 };
@@ -88,6 +94,10 @@ function routeAms_(req) {
     case 'updateRoadtax':      return updateRoadtax_(ss, user, p);
     case 'vehicleChecklist':   return vehicleChecklist_(ss, user, p);
     case 'recordVehicleAudit': return recordVehicleAudit_(ss, user, p);
+    case 'reportMaintenance':  return reportMaintenance_(ss, user, p);
+    case 'listMaintenance':    return listMaintenance_(ss, user);
+    case 'saveMaintenance':    return saveMaintenance_(ss, user, p);
+    case 'cancelMaintenance':  return cancelMaintenance_(ss, user, p);
   }
   throw httpError_(400, 'Action tidak dikenali');
 }
@@ -346,6 +356,7 @@ function listAssets_(ss, user) {
   if (ciri.kenderaan) {
     c.vIndex = vehicleIndex_(vrows);
     c.kandungan = contentsCount_(rows, c.vIndex);
+    if (ciri.maintenance) c.maint = maintMap_(ss);
   }
   // role roadtax sahaja (HR): kenderaan sahaja, tiada peralatan / lokasi peralatan
   var onlyV = vehiclesOnly_(user);
@@ -455,13 +466,15 @@ function getFile_(ss, user, p) {
     if (!m) throw httpError_(404, 'Rekod pinjaman tidak dijumpai');
     if (!isAdmin_(user) && String(m.peminjam_email) !== String(user.email)) { audit_(user.email, 'FORBIDDEN', 'getFile', 'pulang ' + m.movement_id); throw httpError_(403, 'Tiada kebenaran'); }
     fileId = String(m.return_photo_file_id || '');
+  } else if (jenis === 'maintenance') {
+    fileId = maintFileId_(ss, user, p, deny);
   } else {
     throw httpError_(400, 'Jenis fail tak sah');
   }
   if (!fileId) throw httpError_(404, 'Tiada fail');
   var f;
   try { f = readFile_(fileId); } catch (e) { throw httpError_(404, 'Fail tidak dapat dibuka (mungkin dipadam atau tiada akses dari sistem lama)'); }
-  audit_(user.email, 'VIEW_FILE', String(p.asset_no || p.movement_id || p.log_id || ''), jenis);
+  audit_(user.email, 'VIEW_FILE', String(p.asset_no || p.movement_id || p.log_id || p.maint_id || ''), jenis + (jenis === 'maintenance' ? ' ' + p.medan : ''));
   return f;
 }
 

@@ -164,7 +164,8 @@ function nextVehicleNo_(t) {
 function ciri_(ss, header) {
   var has = function (k) { return header.indexOf(k) >= 0; };
   var kenderaan = [VEHICLE_TAB, VEHICLE_AUDIT_TAB, 'RoadtaxLog', 'AuditKandungan'].every(function (n) { return !!ss.getSheetByName(n); });
-  return { kenderaan: kenderaan, rak: has('rak') && has('level'), audit_kenderaan: kenderaan, tak_perlu_kalibrasi: has('tak_perlu_kalibrasi') };
+  return { kenderaan: kenderaan, rak: has('rak') && has('level'), audit_kenderaan: kenderaan, tak_perlu_kalibrasi: has('tak_perlu_kalibrasi'),
+    maintenance: kenderaan && !!ss.getSheetByName(MAINT_TAB) };
 }
 
 function needKenderaan_(ss) {
@@ -223,6 +224,8 @@ function vehiclePublic_(r, user, ctx) {
     o.bil_kandungan = ctx.kandungan ? (ctx.kandungan[String(r.asset_no)] || 0) : null;
     o.boleh_audit = canAudit_(user) || mine;
   }
+  // Keadaan dari rekod maintenance (28/12/2026): admin, auditor dan PIC sahaja
+  if (ctx.maint && canSeeMaint_(r, user)) o.maint = ctx.maint[String(r.asset_no)] || maintState_([]);
   if (canRoadtax_(user)) {
     o.pic_email = normEmail_(r.pic_email);
     o.ada_roadtax = String(r.roadtax_file_id || '') !== '';
@@ -265,6 +268,9 @@ function vehicleDetail_(ss, user, r, eq, vrows, c) {
     out.kandungan = { dijangka: k.dijangka.map(itemPublic_), di_luar: k.di_luar.map(itemPublic_) };
     out.audit = vehicleAudits_(ss, no, live);
   }
+  var mt = vehicleMaint_(ss, r, user);
+  out.maintenance = mt ? mt.rekod : null;
+  if (mt) out.maint = mt.state;
   return out;
 }
 

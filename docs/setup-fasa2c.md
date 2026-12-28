@@ -234,3 +234,14 @@ Kotak **Barang dipinjam** di papan pemuka terus aktif selepas web di-deploy. Bah
 3. **Deploy > Manage deployments > Edit (pensel) > Version: New version > Deploy**. Jangan cipta deployment baharu: URL akan berubah.
 4. Portal: Aset > **Kalibrasi** > **Tak perlu kalibrasi**, pilih kategori yang berkenaan, Simpan. Satu aset sahaja: Kemaskini aset itu.
 5. Semak **Triggers**: `weeklyReport` dan `dailyReminders` ada. Tab Settings: `admin_notify_emails` berisi. Tanpanya emel peringatan lewat tidak sampai.
+
+## Kemas kini 28/12/2026: maintenance kenderaan
+
+Butang dan skrin Maintenance muncul hanya selepas langkah 1 hingga 4. Kod ini termasuk kemas kini 25/12/2026.
+
+1. Apps Script `VP-AMS`: **+ > Script**, namakan `Maintenance`, tampal isi `apps/ams/gas/Maintenance.gs`.
+2. Ganti isi `Schema.gs`, `Setup.gs`, `Files.gs`, `Actions.gs`, `Kenderaan.gs` dan `Notify.gs` dengan versi terkini, kemudian **Save**.
+3. Run **`setupSystem`** sekali. Log menunjukkan `Maintenance (baru)`.
+4. **Deploy > Manage deployments > Edit (pensel) > Version: New version > Deploy**.
+5. Rekod lama (pilihan): dalam Sheet `VP-AMS` sediakan tab `IMPORT_MAINTENANCE` (header `no_plat`, `tarikh`, `kos`), run **`importMaintenance`**, dan bandingkan jumlah RM dalam log dengan report lama. Plat mesti sudah didaftar dalam Kenderaan.
+6. Semak: PIC lapor masalah > admin aset terima emel > Hantar bengkel > Tanda siap > Report PDF.

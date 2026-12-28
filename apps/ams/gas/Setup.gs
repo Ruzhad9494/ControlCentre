@@ -68,6 +68,7 @@ function formatTextColumns_(ss) {
     Reservations: ['res_id', 'kumpulan', 'asset_no', 'tarikh_mula', 'tarikh_akhir', 'movement_id'],
     RoadtaxLog: ['log_id', 'asset_no', 'tarikh_tamat', 'file_id'],
     AuditKandungan: ['audit_id', 'kenderaan_no', 'asset_no'],
+    Maintenance: ['maint_id', 'kenderaan_no', 'tarikh_lapor', 'tarikh_hantar', 'tarikh_siap', 'no_invois', 'quotation_file_id', 'invois_file_id', 'gambar_file_id'],
     _SyncLama: ['no_lama', 'asset_no', 'data']
   };
   Object.keys(cols).forEach(function (tab) {
@@ -92,7 +93,7 @@ function applyValidation_(ss) {
   });
 }
 
-/** Folder BSD 5: VP-Files/AMS/Photos, Certs, Audits, Returns, Roadtax (21/12/2026). */
+/** Folder BSD 5: VP-Files/AMS/Photos, Certs, Audits, Returns, Roadtax (21/12/2026), Maintenance (28/12/2026). */
 function ensureFolders_() {
   var root = DriveApp.getFolderById(prop_('ROOT_FOLDER_ID'));
   var base = childFolder_(root, 'AMS');

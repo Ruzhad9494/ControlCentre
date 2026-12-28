@@ -60,6 +60,7 @@ Lajur "Data" merujuk tab dalam 05-BSD (format `Sheet.Tab`).
 | S-41 | Butiran / tambah aset | R-06 | F-40, F-41 | Borang aset, sejarah kalibrasi | Assets, CalibrationLog |
 | S-42 | Audit aset | R-06 (`auditor`) | F-42 | Rekod audit dengan gambar | Audits |
 | S-43 | Mobiliti | R-06, peminjam | F-43 | Pinjam, pulang, lulus pemulangan | Movements |
+| S-44 | Maintenance kenderaan (`#/kenderaan/maintenance` + bahagian dalam halaman kenderaan) | R-06, auditor, PIC kenderaan | F-44 | Lapor masalah (PIC), rekod repair + kos + invois (admin), report PDF / Excel | Maintenance |
 
 ### 2.6 ClaimPro
 
@@ -192,7 +193,7 @@ flowchart TD
 | hr | `hr_admin`: Pemohon, Jawatan · `interviewer`: Papan interview |
 | costcalc | `user`: Kalkulator, Simpanan · `admin`: + Kadar |
 | gwr | semua: Borang, Outbox, Dashboard (skop ikut tahap) |
-| ams | `admin`: Aset (+ Kalibrasi), Kenderaan, Mobiliti, Audit · `auditor`: + Audit (termasuk tab Kenderaan) · `staff`: Aset, Kenderaan (paparan minimum; PIC: audit kenderaan jagaan), Mobiliti (pinjaman sendiri) · `roadtax` (HR): skrin Kenderaan sahaja, kemas kini roadtax, tiada menu |
+| ams | `admin`: Aset (+ Kalibrasi), Kenderaan, Mobiliti, Audit · `auditor`: + Audit (termasuk tab Kenderaan), Maintenance kenderaan (baca + kos) · `staff`: Aset, Kenderaan (paparan minimum; PIC: audit kenderaan jagaan, lapor masalah, lihat status maintenance tanpa kos), Mobiliti (pinjaman sendiri) · `roadtax` (HR): skrin Kenderaan sahaja, kemas kini roadtax, tiada menu |
 | claimpro | `staff`: Tuntutan saya, Sahkan terima bayaran · `admin` (HR, Head of Strategic Planner): + Kelulusan, Laporan, senarai untuk bayaran |
 | compliance | `hr_admin`, `pss`: Dashboard, Chargeman, Sijil staf, Senarai Kerja (+ log) · `staff_self`: Sijil saya |
 | claimreport | `user`: Borang, Dashboard · `admin`: + edit/padam |

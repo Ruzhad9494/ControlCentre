@@ -12,12 +12,13 @@
 // Kemas kini 21/12/2026: kenderaan dipindah dari Compliance (tab Kenderaan: senarai, butiran, daftar, roadtax untuk HR,
 //   audit kenderaan dengan semakan barang Ada / Tiada / Rosak), Rak / Level peralatan, peralatan dipadankan ke kenderaan.
 //   Ciri baharu ikut `ciri` dari listAssets: Apps Script lama / Sheet belum setupSystem -> paparan lama kekal.
+// Kemas kini 28/12/2026: maintenance kenderaan (lapor masalah oleh PIC, rekod repair + kos + invois oleh admin, report PDF / Excel).
 //   Menu: bila tab Kenderaan aktif, Kalibrasi dipindah ke butang dalam Aset (menu modul maksimum 5 item).
 import '/shared/lib/host.js';   // alamat pages.dev -> portal.voltake.com (mesti pertama)
 import { bootModule } from '/shared/lib/page.js';
 import { api } from '/shared/lib/api.js';
 import { el, clear, append } from '/shared/lib/escape.js';
-import { formatDate, formatDateTime, todayIso } from '/shared/lib/format.js';
+import { formatDate, formatDateTime, formatRM, todayIso } from '/shared/lib/format.js';
 import { icon, toast, openModal, busy, badge, emptyState, renderModuleNav } from '/shared/ui/components.js';
 import { prepareFile } from '/shared/lib/fileprep.js';
 import { openFileViewer, b64ToBytes, downloadBytes } from '/shared/ui/fileviewer.js';
@@ -1671,6 +1672,7 @@ async function routeVehicles(v, h) {
   const rest = h.split('?')[0].slice('#/kenderaan'.length).replace(/^\//, '');
   if (!rest) return renderVehicles(v, new URLSearchParams(h.split('?')[1] || ''));
   if (rest === 'baru') return renderVehicleForm(v, null);
+  if (rest === 'maintenance') return renderMaintenance(v, new URLSearchParams(h.split('?')[1] || ''));
   if (rest.startsWith('ubah/')) return renderVehicleForm(v, decodeURIComponent(rest.slice(5)));
   if (rest.startsWith('audit/')) return renderVehicleAudit(v, decodeURIComponent(rest.slice(6)));
   return renderVehicleDetail(v, decodeURIComponent(rest));
@@ -1687,7 +1689,8 @@ function myVehicles(d) {
       el('div', { class: 'am-act am-act-static' },
         el('div', { class: 'grow' }, el('a', { href: hrefV(k.asset_no) }, el('strong', { class: 'am-plate' }, k.serial_no)),
           el('div', { class: 'caption' }, [k.kategori, vName(k), k.lokasi].filter(Boolean).join(' · '))),
-        el('div', { class: 'end' }, el('div', { class: 'chips' }, rtBadge(k), vAuditBadge(k)),
+        el('div', { class: 'end' }, el('div', { class: 'chips' }, maintBadge(k), rtBadge(k), vAuditBadge(k)),
+          canLapor(k) ? el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => laporModal(k, () => route()) }, icon('triangle-alert'), 'Lapor masalah') : null,
           !k.diaudit_bulan_ini && CIRI.audit_kenderaan ? el('a', { class: 'btn btn-sm', href: hrefV(k.asset_no, 'audit') }, icon('clipboard-check'), 'Audit sekarang') : null))))));
 }
 
@@ -1705,12 +1708,16 @@ function vehicleKpis(K, n) {
     kpi('Jumlah kenderaan', K.length, { href: '#/kenderaan' }),
     kpi('Roadtax tamat', n((k) => k.roadtax_status === 'Tamat'), { tone: 'bad', href: '#/kenderaan?f=tamat' }),
     kpi('Roadtax ≤ 30 hari', n((k) => k.roadtax_status === 'Hampir tamat'), { tone: 'warn', href: '#/kenderaan?f=hampir' }),
-    kpi('Belum audit bulan ini', n((k) => !k.diaudit_bulan_ini), { tone: 'warn', href: '#/kenderaan?f=belum_audit' }));
+    kpi('Belum audit bulan ini', n((k) => !k.diaudit_bulan_ini), { tone: 'warn', href: '#/kenderaan?f=belum_audit' }),
+    // keadaan dari rekod maintenance: admin + auditor sahaja
+    ...(CIRI.maintenance && canAudit() ? [['Good', 'good', 'tiada masalah direkod'], ['Satisfactory', 'info', 'ada masalah, boleh guna'], ['Need to repair', 'bad', 'belum dihantar'], ['Repairing', 'warn', 'di bengkel']]
+      .map(([x, tone, sub]) => kpi(x, n((k) => k.maint?.keadaan === x), { tone, sub, href: '#/kenderaan?f=' + encodeURIComponent('m:' + x) })) : []));
 }
 
 const V_FILTERS = [['', 'Semua kenderaan'], ['saya', 'Jagaan saya'], ['tamat', 'Roadtax tamat'], ['hampir', 'Roadtax tamat ≤ 30 hari'], ['rt90', 'Roadtax tamat ≤ 90 hari'],
   ['tiada_rt', 'Tiada tarikh roadtax'], ['belum_audit', 'Belum audit bulan ini'], ['tiada_pic', 'Tiada PIC']];
 function matchV(k, f) {
+  if (f.startsWith('m:')) return k.maint?.keadaan === f.slice(2);
   switch (f) {
     case 'saya': return k.pic_saya;
     case 'tamat': return k.roadtax_status === 'Tamat';
@@ -1732,7 +1739,7 @@ function vehicleCard(k) {
     el('dl', { class: 'am-mini' },
       el('div', null, el('dt', null, 'Lokasi'), el('dd', null, dash(k.lokasi))),
       el('div', null, el('dt', null, 'PIC'), el('dd', null, k.pic_nama || el('span', { class: 'am-warn' }, 'Tiada PIC')))),
-    fullV(k) ? el('div', { class: 'am-acard-foot' }, el('div', { class: 'chips' }, rtBadge(k), vAuditBadge(k)),
+    fullV(k) ? el('div', { class: 'am-acard-foot' }, el('div', { class: 'chips' }, maintBadge(k), rtBadge(k), vAuditBadge(k)),
       typeof k.bil_kandungan === 'number' ? el('span', { class: 'caption num' }, `${k.bil_kandungan} barang`) : null) : null);
   const open = () => { location.hash = hrefV(k.asset_no); };
   card.addEventListener('click', open);
@@ -1757,7 +1764,7 @@ async function renderVehicles(v, params) {
   const K = d.kenderaan;
   const full = canRoadtax() || canAudit();
   const n = (f) => K.filter(f).length;
-  const filters = full ? [...V_FILTERS, ...(canRoadtax() ? [['tanpa_emel', 'PIC tanpa emel']] : [])] : [['', 'Semua kenderaan'], ['saya', 'Jagaan saya'], ['tiada_pic', 'Tiada PIC']];
+  const filters = full ? [...V_FILTERS, ...(CIRI.maintenance && canAudit() ? Object.keys(KEADAAN_KIND).map((x) => ['m:' + x, 'Keadaan: ' + x]) : []), ...(canRoadtax() ? [['tanpa_emel', 'PIC tanpa emel']] : [])] : [['', 'Semua kenderaan'], ['saya', 'Jagaan saya'], ['tiada_pic', 'Tiada PIC']];
   const kats = [...new Set(K.map((k) => k.kategori).filter(Boolean))].sort();
   const q = inp({ type: 'search', placeholder: 'Cari no. plat, jenama, model, lokasi, PIC', 'aria-label': 'Cari kenderaan' });
   const kat = sel([['', 'Semua jenis'], ...kats.map((x) => [x, x])], params.get('jenis') || '');
@@ -1794,7 +1801,8 @@ async function renderVehicles(v, params) {
   append(clear(v),
     el('div', { class: 'row-between' },
       el('div', null, el('h2', { style: 'margin:0' }, 'Kenderaan'), el('p', { class: 'caption', style: 'margin:2px 0 0' }, full ? 'Roadtax, PIC dan audit kenderaan' : 'Kenderaan syarikat, lokasi dan PIC')),
-      el('div', { class: 'row' }, xls, isAdmin() ? el('a', { class: 'btn', href: '#/kenderaan/baru' }, icon('plus'), 'Tambah kenderaan') : null)),
+      el('div', { class: 'row' }, CIRI.maintenance && canAudit() ? el('a', { class: 'btn btn-secondary', href: '#/kenderaan/maintenance' }, icon('wrench'), 'Maintenance') : null, xls,
+        isAdmin() ? el('a', { class: 'btn', href: '#/kenderaan/baru' }, icon('plus'), 'Tambah kenderaan') : null)),
     full && K.length ? vehicleKpis(K, n) : null,
     // .alert ialah flex: bungkus dalam satu span supaya teks + pautan mengalir sebagai satu ayat
     full && noPic ? el('div', { class: 'alert alert-warning' }, el('span', null, `${noPic} kenderaan belum ada PIC. `,
@@ -1831,12 +1839,13 @@ async function renderVehicleDetail(v, no) {
     el('div', { class: 'row' }, el('a', { class: 'btn btn-ghost btn-sm', href: '#/kenderaan' }, icon('arrow-left'), 'Senarai kenderaan')),
     el('div', { class: 'row-between' },
       el('div', null, el('h2', { class: 'am-plate', style: 'margin:0' }, k.serial_no), el('p', { class: 'caption', style: 'margin:2px 0 0' }, [k.kategori, vName(k)].filter(Boolean).join(' · '))),
-      el('div', { class: 'chips' }, rtBadge(k), vAuditBadge(k), k.pic_saya ? badge('Jagaan anda', 'info') : null)),
+      el('div', { class: 'chips' }, maintBadge(k, true), rtBadge(k), vAuditBadge(k), k.pic_saya ? badge('Jagaan anda', 'info') : null)),
     el('section', { class: 'card stack' },
       el('div', { class: 'am-detail-page' },
         el('dl', { class: 'kv' },
           kv('No. aset', k.asset_no), kv('Jenis', k.kategori), kv('Jenama / model', vName(k)), kv('Lokasi', k.lokasi_asal),
           kv('PIC', k.pic_nama ? `${k.pic_nama}${k.pic_email ? ' · ' + k.pic_email : ''}` : el('span', { class: 'am-warn' }, 'Tiada PIC')),
+          ...(k.maint ? kv('Keadaan', k.maint.keadaan + (k.maint.nota ? ` (${k.maint.nota})` : '')) : []),
           ...(full ? [
             kv('Roadtax tamat', k.roadtax_expiry ? `${formatDate(k.roadtax_expiry)}${rtText(k) ? ' (' + rtText(k) + ')' : ''}` : null),
             kv('Audit terakhir', k.last_audit_date ? `${formatDate(k.last_audit_date)} · ${k.audit_status}${k.audit_remark ? ' · ' + k.audit_remark : ''}` : null),
@@ -1844,6 +1853,7 @@ async function renderVehicleDetail(v, no) {
             kv('Catatan', k.catatan)] : [])),
         photoBox(k, 'side')),
       btns.some(Boolean) ? el('div', { class: 'row' }, btns) : null),
+    maintSection(k, reload),
     k.roadtax_log ? el('section', { class: 'card stack' }, el('h3', null, 'Sejarah roadtax'),
       k.roadtax_log.length ? el('ol', { class: 'timeline' }, k.roadtax_log.map((l) => el('li', null,
         el('div', null, el('strong', null, l.tarikh_tamat ? 'Tamat ' + formatDate(l.tarikh_tamat) : 'Tiada tarikh'), ` · ${l.oleh_nama || '-'}`),
@@ -2131,6 +2141,340 @@ async function renderVehicleAudit(v, no) {
       el('h3', { style: 'margin:0' }, '3. Gambar kenderaan', el('span', { class: 'req' }, ' *')),
       pic.node),
     el('div', { class: 'row' }, submit, el('a', { class: 'btn btn-ghost', href: hrefV(no) }, 'Batal')));
+}
+
+// ------------------------------------------------------------------ maintenance kenderaan (28/12/2026)
+// Dilapor -> Di bengkel -> Siap (atau Dibatal). Peraturan & role di Apps Script (Maintenance.gs). Kos, invois dan quotation
+// hanya dihantar kepada admin + auditor. Keadaan kenderaan dikira di server dari rekod terbuka (k.maint).
+const MAINT_JENIS = ['Servis', 'Repair', 'Tayar', 'Kemalangan', 'Lain-lain'];
+const MAINT_KOMPONEN = ['Brek', 'Bush', 'Tayar', 'Bateri', 'Enjin', 'Minyak hitam', 'Oil cooler', 'Gearbox', 'Clutch', 'Suspension', 'Aircond', 'Radiator', 'Elektrik', 'Lampu', 'Badan kenderaan'];
+const KEADAAN_KIND = { Good: 'success', Satisfactory: 'info', 'Need to repair': 'danger', Repairing: 'warning' };
+const MSTATUS_KIND = { Dilapor: 'danger', 'Di bengkel': 'warning', Siap: 'success', Dibatal: '' };
+const TAHAP = [['Boleh guna', 'Masih boleh guna'], ['Perlu dibaiki', 'Perlu dibaiki']];
+const terbuka = (m) => m.status === 'Dilapor' || m.status === 'Di bengkel';
+const mTarikh = (m) => m.tarikh_siap || m.tarikh_hantar || m.tarikh_lapor;
+const mTahun = (m) => mTarikh(m).slice(0, 4);
+const jumlahKos = (rows) => Math.round(rows.reduce((n, m) => n + (m.status === 'Siap' ? Math.round((m.kos || 0) * 100) : 0), 0)) / 100;
+const canLapor = (k) => CIRI.maintenance && (isAdmin() || k.pic_saya);
+const km = (n) => (typeof n === 'number' ? `${n.toLocaleString('en-MY')} km` : '');
+/** Badge keadaan. Good tidak dipapar dalam kad (kurangkan bising) melainkan all. */
+function maintBadge(k, all = false) {
+  if (!k.maint || (!all && k.maint.keadaan === 'Good')) return null;
+  return badge(k.maint.keadaan, KEADAAN_KIND[k.maint.keadaan]);
+}
+const komponenList = () => el('datalist', { id: 'komp-list' }, MAINT_KOMPONEN.map((x) => el('option', { value: x })));
+
+/** PIC / admin: lapor masalah kenderaan. Admin aset terima emel. */
+function laporModal(k, done) {
+  let tahap = '';
+  const seg = segmented(TAHAP, '', (x) => { tahap = x; });
+  const komponen = inp({ maxlength: 100, list: 'komp-list', placeholder: 'Contoh: Brek' });
+  const masalah = el('textarea', { class: 'input', rows: 3, maxlength: 500, placeholder: 'Contoh: brek berbunyi dan kurang makan' });
+  const odo = inp({ inputmode: 'numeric', maxlength: 9, placeholder: 'Contoh: 125000' });
+  const gambar = filePicker({ label: 'Gambar masalah', accept: 'image/*', pdf: false, hint: 'Pilihan, tapi sangat membantu.' });
+  const err = errBox();
+  openModal({
+    title: 'Lapor masalah ' + k.serial_no,
+    body: el('div', { class: 'stack' }, komponenList(), err,
+      el('div', { class: 'field' }, el('span', { class: 'label' }, 'Kenderaan masih boleh guna?', el('span', { class: 'req' }, ' *')), seg.node),
+      field('Masalah', masalah, { required: true }), field('Komponen', komponen, { hint: 'Pilih atau taip sendiri.' }), field('Odometer (km)', odo),
+      el('div', { class: 'field' }, el('span', { class: 'label' }, 'Gambar masalah'), gambar.node)),
+    actions: [
+      { label: 'Batal', class: 'btn-secondary' },
+      { label: 'Hantar laporan', onClick: ({ close, button }) => busy(button, async () => {
+        err.hidden = true;
+        if (!tahap) { showErr(err, new Error('Pilih sama ada kenderaan masih boleh guna.')); return; }
+        if (masalah.value.trim().length < 3) { showErr(err, new Error('Nyatakan masalah kenderaan.')); return; }
+        try {
+          const r = await call('reportMaintenance', { kenderaan_no: k.asset_no, tahap, masalah: masalah.value, komponen: komponen.value, odometer: odo.value, gambar: upload(gambar) });
+          close(); invalidate(); toast(`Masalah ${k.serial_no} direkod.${r.emel_admin ? ' Admin aset dimaklumkan melalui emel.' : ''}`, 'success', 5000); done && done();
+        } catch (e) { showErr(err, e); }
+      }) },
+    ],
+  });
+}
+
+/**
+ * Admin: rekod repair baharu atau kemas kini. o: { k? kenderaan, list? pilihan kenderaan, m? rekod, status? status cadangan }.
+ * Medan ikut status: Di bengkel tambah bengkel + tarikh hantar; Siap tambah kerja, kos dan invois.
+ */
+function maintModal({ k, list = [], m, status }, done) {
+  const today = todayIso();
+  const pilih = k || m ? null : sel([['', 'Pilih kenderaan...'], ...list.map((x) => [x.asset_no, [x.serial_no, vName(x)].filter(Boolean).join(' · ')])]);
+  const f = {
+    jenis: sel(MAINT_JENIS.map((x) => [x, x]), m?.jenis || 'Repair'),
+    komponen: inp({ maxlength: 100, list: 'komp-list', value: m?.komponen || '', placeholder: 'Contoh: Brek' }),
+    masalah: el('textarea', { class: 'input', rows: 2, maxlength: 500, placeholder: 'Contoh: brek berbunyi' }),
+    odometer: inp({ inputmode: 'numeric', maxlength: 9, value: m?.odometer ?? '', placeholder: 'Contoh: 125000' }),
+    tarikh_lapor: inp({ type: 'date', max: today, value: m?.tarikh_lapor || '' }),
+    bengkel: inp({ maxlength: 100, value: m?.bengkel || '', placeholder: 'Nama bengkel' }),
+    tarikh_hantar: inp({ type: 'date', max: today, value: m?.tarikh_hantar || (m && status === 'Di bengkel' ? today : '') }),
+    tarikh_siap: inp({ type: 'date', max: today, value: m?.tarikh_siap || (m && status === 'Siap' ? today : '') }),
+    kerja_dibuat: el('textarea', { class: 'input', rows: 3, maxlength: 500, placeholder: 'Contoh: tukar brake pad depan, bush lower arm' }),
+    kos: inp({ inputmode: 'decimal', maxlength: 14, value: typeof m?.kos === 'number' ? m.kos.toFixed(2) : '', placeholder: 'Contoh: 1108.00' }),
+    no_invois: inp({ maxlength: 100, value: m?.no_invois || '' }),
+  };
+  f.masalah.value = m?.masalah || '';
+  f.kerja_dibuat.value = m?.kerja_dibuat || '';
+  let tahap = m?.tahap || '';
+  const tahapSeg = segmented(TAHAP, tahap, (x) => { tahap = x; });
+  const ada = (x) => (x ? 'Fail sedia ada disimpan. Pilih untuk ganti.' : null);
+  const gambar = filePicker({ label: 'Gambar', accept: 'image/*', pdf: false, hint: ada(m?.ada_gambar) || 'Pilihan.' });
+  const quotation = filePicker({ label: 'Quotation', hint: ada(m?.ada_quotation) || 'Pilihan: PDF atau gambar.' });
+  const invois = filePicker({ label: 'Invois', hint: ada(m?.ada_invois) || 'Digalakkan: PDF atau gambar. Rekod tanpa invois ditanda.' });
+  const file = (label, p) => el('div', { class: 'field full' }, el('span', { class: 'label' }, label), p.node);
+  const bengkelBox = el('div', { class: 'am-grid' });
+  const siapBox = el('div', { class: 'am-grid' });
+  const tahapBox = el('div', { class: 'field' }, el('span', { class: 'label' }, 'Kenderaan masih boleh guna?', el('span', { class: 'req' }, ' *')), tahapSeg.node);
+  append(bengkelBox, field('Bengkel', f.bengkel), field('Tarikh hantar', f.tarikh_hantar), file('Quotation', quotation));
+  append(siapBox, field('Tarikh siap', f.tarikh_siap, { required: true, hint: 'Kos dikira pada tarikh ini.' }), field('Kos (RM)', f.kos, { required: true, hint: 'Isi 0 jika percuma / warranty.' }),
+    field('Kerja dibuat', f.kerja_dibuat, { required: true, cls: 'full' }), field('No. invois', f.no_invois, { cls: 'full' }), file('Invois', invois));
+  const sync = (s) => { bengkelBox.hidden = s === 'Dilapor'; siapBox.hidden = s !== 'Siap'; tahapBox.hidden = s === 'Siap'; };
+  const st = segmented([['Dilapor', 'Dilapor'], ['Di bengkel', 'Di bengkel'], ['Siap', 'Siap']], status || m?.status || 'Siap', sync);
+  sync(st.get());
+  const err = errBox();
+  openModal({
+    title: m ? `${m.maint_id}${k ? ' · ' + k.serial_no : ''}` : `Rekod repair${k ? ' ' + k.serial_no : ''}`, wide: true,
+    body: el('div', { class: 'stack' }, komponenList(), err,
+      pilih ? field('Kenderaan', pilih, { required: true }) : null,
+      el('div', { class: 'field' }, el('span', { class: 'label' }, 'Status'), st.node),
+      el('div', { class: 'am-grid' }, field('Jenis', f.jenis, { required: true }), field('Komponen', f.komponen, { hint: 'Pilih atau taip sendiri.' }),
+        field('Masalah / sebab', f.masalah, { cls: 'full' }), field('Tarikh lapor', f.tarikh_lapor, { hint: 'Kosong = ikut tarikh hantar / siap.' }), field('Odometer (km)', f.odometer)),
+      tahapBox, bengkelBox, siapBox,
+      el('div', { class: 'field' }, el('span', { class: 'label' }, 'Gambar'), gambar.node)),
+    actions: [
+      { label: 'Tutup', class: 'btn-secondary' },
+      { label: 'Simpan', onClick: ({ close, button }) => busy(button, async () => {
+        err.hidden = true;
+        const s = st.get();
+        const no = k?.asset_no || pilih?.value;
+        const val = (x) => f[x].value.trim();
+        const miss = !m && !no ? 'Pilih kenderaan.'
+          : s !== 'Siap' && !tahap ? 'Pilih sama ada kenderaan masih boleh guna.'
+            : s !== 'Siap' && val('masalah').length < 3 ? 'Nyatakan masalah kenderaan.'
+              : s === 'Di bengkel' && !val('bengkel') ? 'Isi nama bengkel.'
+                : s === 'Di bengkel' && !val('tarikh_hantar') ? 'Pilih tarikh hantar.'
+                  : s === 'Siap' && !val('tarikh_siap') ? 'Pilih tarikh siap.'
+                    : s === 'Siap' && !val('kos') ? 'Isi kos (0 jika percuma / warranty).'
+                      : s === 'Siap' && val('kerja_dibuat').length < 3 ? 'Isi kerja yang dibuat.' : '';
+        if (miss) { showErr(err, new Error(miss)); return; }
+        const p = { maint_id: m?.maint_id, kenderaan_no: no, status: s, tahap, gambar: upload(gambar) };
+        ['jenis', 'komponen', 'masalah', 'odometer', 'tarikh_lapor'].forEach((x) => { p[x] = f[x].value; });
+        if (s !== 'Dilapor') { ['bengkel', 'tarikh_hantar'].forEach((x) => { p[x] = f[x].value; }); p.quotation = upload(quotation); }
+        if (s === 'Siap') { ['tarikh_siap', 'kerja_dibuat', 'kos', 'no_invois'].forEach((x) => { p[x] = f[x].value; }); p.invois = upload(invois); }
+        try {
+          const r = await call('saveMaintenance', p);
+          close(); invalidate(); toast(`${r.maint_id} disimpan (${r.status}).`, 'success'); done && done();
+        } catch (e) { showErr(err, e); }
+      }) },
+    ],
+  });
+}
+
+function batalMaintModal(m, done) {
+  const why = el('textarea', { class: 'input', rows: 3, maxlength: 300, placeholder: 'Contoh: tersalah kenderaan / rekod berganda' });
+  const err = errBox();
+  openModal({
+    title: 'Batalkan ' + m.maint_id,
+    body: el('div', { class: 'stack' }, err, el('p', { style: 'margin:0' }, 'Rekod kekal dalam sejarah sebagai Dibatal, tapi tidak dikira dalam kos dan keadaan kenderaan. Tindakan ini tak boleh dibuat asal.'),
+      field('Sebab', why, { required: true })),
+    actions: [
+      { label: 'Tutup', class: 'btn-secondary' },
+      { label: 'Batalkan rekod', class: 'btn-danger', onClick: ({ close, button }) => busy(button, async () => {
+        err.hidden = true;
+        try { await call('cancelMaintenance', { maint_id: m.maint_id, sebab: why.value }); close(); invalidate(); toast(m.maint_id + ' dibatalkan.', 'success'); done && done(); } catch (e) { showErr(err, e); }
+      }) },
+    ],
+  });
+}
+
+/** Satu rekod maintenance. veh: papar no. plat + pautan (skrin Maintenance). */
+function maintItem(m, k, reload, { veh = false } = {}) {
+  const fail = (medan, label) => el('button', { class: 'btn btn-ghost btn-sm', type: 'button',
+    onclick: (e) => busy(e.currentTarget, () => viewFile({ jenis: 'maintenance', maint_id: m.maint_id, medan }, `${label} · ${m.maint_id}`)) }, icon(medan === 'gambar' ? 'image' : 'file-text'), label);
+  const edit = (label, status, cls = 'btn-secondary') => el('button', { class: 'btn btn-sm ' + cls, type: 'button', onclick: () => maintModal({ k, m, status }, reload) }, label);
+  const tajuk = [m.jenis, m.komponen].filter(Boolean).join(' · ');
+  const tarikh = [m.status === 'Siap' ? 'Siap ' + dmy(m.tarikh_siap) : m.status === 'Di bengkel' ? 'Dihantar ' + dmy(m.tarikh_hantar) : 'Dilapor ' + dmy(m.tarikh_lapor), m.bengkel, km(m.odometer)];
+  const acts = [m.ada_gambar ? fail('gambar', 'Gambar') : null, m.ada_quotation ? fail('quotation', 'Quotation') : null, m.ada_invois ? fail('invois', 'Invois') : null];
+  if (isAdmin() && m.status !== 'Dibatal') {
+    acts.push(m.status === 'Dilapor' ? edit('Hantar bengkel', 'Di bengkel', '') : null, m.status === 'Di bengkel' ? edit('Tanda siap', 'Siap', '') : null, edit('Kemaskini'),
+      el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => batalMaintModal(m, reload) }, 'Batalkan'));
+  }
+  return el('li', { class: 'am-maint' + (m.status === 'Dibatal' ? ' off' : '') },
+    el('div', { class: 'am-maint-h' },
+      el('div', { class: 'grow' },
+        veh ? el('a', { href: hrefV(m.kenderaan_no) }, el('strong', { class: 'am-plate' }, k?.serial_no || m.kenderaan_no)) : null, veh ? ' · ' : null, el('strong', null, tajuk || 'Repair'),
+        el('div', { class: 'caption' }, tarikh.filter(Boolean).join(' · '))),
+      el('div', { class: 'end' }, typeof m.kos === 'number' && m.status === 'Siap' ? el('strong', { class: 'num' }, formatRM(m.kos)) : null,
+        el('div', { class: 'chips' }, badge(m.status, MSTATUS_KIND[m.status]),
+          terbuka(m) && m.tahap === 'Boleh guna' ? badge('Masih boleh guna', 'info') : null,
+          m.status === 'Siap' && m.ada_invois === false ? badge('Tiada invois', 'warning') : null))),
+    m.masalah ? el('div', null, m.masalah) : null,
+    m.kerja_dibuat ? el('div', null, el('span', { class: 'caption' }, 'Kerja: '), m.kerja_dibuat) : null,
+    m.status === 'Siap' && !m.masalah && !m.kerja_dibuat ? el('div', { class: 'caption am-warn' }, 'Butiran belum diisi') : null,
+    m.sebab_batal ? el('div', { class: 'am-warn' }, 'Dibatalkan: ' + m.sebab_batal) : null,
+    el('div', { class: 'caption' }, [m.maint_id, m.dilapor_nama ? 'direkod oleh ' + m.dilapor_nama : '', m.pic_nama ? 'PIC ' + m.pic_nama : '', m.no_invois ? 'invois ' + m.no_invois : ''].filter(Boolean).join(' · ')),
+    acts.some(Boolean) ? el('div', { class: 'row' }, acts) : null);
+}
+
+/** Audit terakhir Rosak tetapi tiada rekod maintenance terbuka / siap selepas audit itu. */
+const auditTergantung = (k, rekod) => k.audit_status === 'Rosak' && !rekod.some((m) => terbuka(m) || (m.status === 'Siap' && m.tarikh_siap >= k.last_audit_date));
+
+/** Halaman kenderaan: rekod maintenance + kos (admin / auditor) + butang lapor (PIC) / rekod (admin). */
+function maintSection(k, reload) {
+  const R = k.maintenance;
+  if (!R) return null;
+  const th = todayIso().slice(0, 4);
+  const siap = R.filter((m) => m.status === 'Siap');
+  const host = el('ul', { class: 'am-maint-list' });
+  let all = false;
+  const more = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', style: 'justify-self:start' });
+  const draw = () => { clear(host).append(...(all ? R : R.slice(0, 5)).map((m) => maintItem(m, k, reload))); more.hidden = all || R.length <= 5; clear(more).append(`Lihat semua (${R.length})`); };
+  more.addEventListener('click', () => { all = true; draw(); });
+  draw();
+  return el('section', { class: 'card stack' },
+    el('div', { class: 'row-between' }, el('h3', { style: 'margin:0' }, 'Maintenance'),
+      el('div', { class: 'row' },
+        canLapor(k) ? el('button', { class: 'btn btn-sm' + (isAdmin() ? ' btn-secondary' : ''), type: 'button', onclick: () => laporModal(k, reload) }, icon('triangle-alert'), 'Lapor masalah') : null,
+        isAdmin() ? el('button', { class: 'btn btn-sm', type: 'button', onclick: () => maintModal({ k }, reload) }, icon('plus'), 'Rekod repair') : null)),
+    auditTergantung(k, R) ? el('div', { class: 'alert alert-warning' }, `Audit ${dmy(k.last_audit_date)} menanda kenderaan ini Rosak, tapi belum ada masalah atau repair direkod.`) : null,
+    canAudit() && siap.length ? el('p', { style: 'margin:0' }, `Kos ${th}: `, el('strong', { class: 'num' }, formatRM(jumlahKos(siap.filter((m) => mTahun(m) === th)))),
+      el('span', { class: 'caption' }, ` · keseluruhan ${formatRM(jumlahKos(siap))} (${siap.length} repair)`)) : null,
+    R.length ? host : el('p', { class: 'muted', style: 'margin:0' }, 'Belum ada rekod maintenance.'), more);
+}
+
+/** Admin / auditor: semua repair, kos ikut tahun, report. */
+async function renderMaintenance(v, params) {
+  const back = el('div', { class: 'row' }, el('a', { class: 'btn btn-ghost btn-sm', href: '#/kenderaan' }, icon('arrow-left'), 'Senarai kenderaan'));
+  if (!canAudit()) { append(clear(v), back, el('div', { class: 'alert alert-danger' }, 'Halaman ini untuk admin aset dan auditor sahaja.')); return; }
+  const d = await loadAssets();
+  if (!CIRI.maintenance) { append(clear(v), back, el('h2', null, 'Maintenance'), notActive()); return; }
+  const r = await call('listMaintenance');
+  const reload = () => { invalidate(); route(); };
+  const V = new Map(r.kenderaan.map((x) => [x.kenderaan_no, { ...x, asset_no: x.kenderaan_no, serial_no: x.no_plat, kategori: x.jenis }]));
+  const R = r.rekod;
+  const kini = r.hari_ini.slice(0, 4);
+  const years = [...new Set([kini, ...R.map(mTahun)])].sort().reverse();
+  const year = sel([...years.map((y) => [y, 'Tahun ' + y]), ['', 'Semua tahun']], params.has('tahun') ? params.get('tahun') : kini);
+  const st = sel([['', 'Semua status'], ['terbuka', 'Belum siap'], ['Dilapor', 'Dilapor'], ['Di bengkel', 'Di bengkel'], ['Siap', 'Siap'], ['tiada_invois', 'Siap tanpa invois'], ['Dibatal', 'Dibatal']], params.get('f') || '');
+  const kend = sel([['', 'Semua kenderaan'], ...[...V.values()].map((x) => [x.kenderaan_no, x.no_plat + (x.dilupus ? ' (dilupus)' : '')])], params.get('k') || '');
+  const q = inp({ type: 'search', placeholder: 'Cari plat, bengkel, kerja, invois', 'aria-label': 'Cari maintenance' });
+  year.setAttribute('aria-label', 'Tahun'); st.setAttribute('aria-label', 'Status'); kend.setAttribute('aria-label', 'Kenderaan');
+  const kpis = el('div'), chart = el('div'), count = el('span', { class: 'caption' }), list = el('ul', { class: 'am-maint-list' }), pg = el('div');
+  let page = 1, shown = [];
+  const drawList = () => {
+    clear(pg);
+    clear(list).append(...(shown.length ? shown.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((m) => maintItem(m, V.get(m.kenderaan_no), reload, { veh: true }))
+      : [el('li', null, emptyState('wrench', R.length ? 'Tiada rekod sepadan.' : 'Belum ada rekod maintenance.'))]));
+    const x = pager(shown.length, page, (p) => { page = p; drawList(); list.scrollIntoView({ block: 'start', behavior: 'smooth' }); });
+    if (x) pg.append(x);
+  };
+  const draw = () => {
+    const y = year.value;
+    // rekod belum siap sentiasa dipapar, walaupun dilapor tahun lain
+    const base = R.filter((m) => (!y || mTahun(m) === y || terbuka(m)) && (!kend.value || m.kenderaan_no === kend.value));
+    const siap = base.filter((m) => m.status === 'Siap');
+    const n = (s) => base.filter((m) => m.status === s).length;
+    const kos = new Map();
+    siap.forEach((m) => kos.set(m.kenderaan_no, [...(kos.get(m.kenderaan_no) || []), m]));
+    const tanpa = siap.filter((m) => !m.ada_invois).length;
+    clear(kpis).append(kpiRow(
+      kpi('Kos ' + (y || 'semua tahun'), formatRM(jumlahKos(siap)), { sub: `${siap.length} repair siap` }), kpi('Dilapor', n('Dilapor'), { tone: 'bad', sub: 'belum dihantar' }),
+      kpi('Di bengkel', n('Di bengkel'), { tone: 'warn' }), kpi('Tanpa invois', tanpa, { tone: tanpa ? 'warn' : '' })));
+    clear(chart).append(rankBars({ title: 'Kos ikut kenderaan', fmt: formatRM, empty: 'Tiada kos dalam tempoh ini.',
+      rows: [...kos].map(([no, rows]) => ({ label: V.get(no)?.no_plat || no, n: jumlahKos(rows), sub: `${rows.length} repair`, href: hrefV(no) })).sort((a, b) => b.n - a.n) }));
+    const term = q.value.trim().toLowerCase(), f = st.value;
+    shown = base.filter((m) => (f === 'terbuka' ? terbuka(m) : f === 'tiada_invois' ? m.status === 'Siap' && !m.ada_invois : f ? m.status === f : m.status !== 'Dibatal')
+      && (!term || [V.get(m.kenderaan_no)?.no_plat, m.maint_id, m.jenis, m.komponen, m.masalah, m.kerja_dibuat, m.bengkel, m.no_invois, m.pic_nama].join(' ').toLowerCase().includes(term)));
+    shown.sort((a, b) => terbuka(b) - terbuka(a));   // belum siap di atas; susunan tarikh server kekal
+    clear(count).append(`${shown.length} rekod`);
+    page = 1; drawList();
+  };
+  [year, st, kend].forEach((x) => x.addEventListener('change', draw));
+  q.addEventListener('input', draw);
+  append(clear(v), back,
+    el('div', { class: 'row-between' },
+      el('div', null, el('h2', { style: 'margin:0' }, 'Maintenance kenderaan'), el('p', { class: 'caption', style: 'margin:2px 0 0' }, 'Servis, repair dan kos ikut tarikh siap')),
+      el('div', { class: 'row' }, el('button', { class: 'btn btn-secondary', type: 'button', onclick: () => maintReportModal(r, d, year.value || kini, years) }, icon('file-text'), 'Report'),
+        isAdmin() ? el('button', { class: 'btn', type: 'button', onclick: () => maintModal({ list: d.kenderaan }, reload) }, icon('plus'), 'Rekod repair') : null)),
+    kpis, chart, el('div', { class: 'am-filters' }, q, year, st, kend), count, list, pg);
+  draw();
+}
+
+/** Transport Condition Report (keadaan semasa) + Expenses (ikut tahun), PDF atau Excel. */
+function maintReportModal(r, d, tahun, years) {
+  const jenis = [...new Set(r.kenderaan.map((x) => x.jenis || 'Lain-lain'))].sort();
+  const ticks = jenis.map((x) => [x, el('input', { type: 'checkbox', checked: true })]);
+  const y = sel(years.map((x) => [x, x]), tahun);
+  const err = errBox();
+  const run = (fn) => ({ close, button }) => busy(button, async () => {
+    err.hidden = true;
+    const pilih = ticks.filter(([, t]) => t.checked).map(([x]) => x);
+    if (!pilih.length) { showErr(err, new Error('Pilih sekurang-kurangnya satu jenis kenderaan.')); return; }
+    try { await fn(maintReportData(r, d, y.value, pilih)); close(); } catch (e) { showErr(err, e); }
+  });
+  openModal({
+    title: 'Report maintenance',
+    body: el('div', { class: 'stack' }, err, field('Expenses tahun', y),
+      el('div', { class: 'field' }, el('span', { class: 'label' }, 'Jenis kenderaan'), el('div', { class: 'am-alias' }, ticks.map(([x, t]) => el('label', null, t, el('span', { class: 'grow' }, x))))),
+      el('p', { class: 'caption', style: 'margin:0' }, 'Keadaan kenderaan ikut rekod hari ini. Expenses ikut tarikh siap dalam tahun dipilih.')),
+    actions: [{ label: 'Tutup', class: 'btn-secondary' }, { label: 'Excel', class: 'btn-secondary', onClick: run(maintXlsx) }, { label: 'PDF', onClick: run(maintPdf) }],
+  });
+}
+
+function maintReportData(r, d, tahun, jenis) {
+  const K = r.kenderaan.filter((x) => jenis.includes(x.jenis || 'Lain-lain'));
+  const model = (x) => (x.model || x.make || '-').toUpperCase();
+  const pic = (x) => (x.pic_nama || '-').toUpperCase();
+  const cond = K.filter((x) => !x.dilupus).map((x) => {
+    const a = d.vByNo.get(x.kenderaan_no);
+    const gap = a && auditTergantung(a, r.rekod.filter((m) => m.kenderaan_no === x.kenderaan_no)) ? `AUDIT ${dmy(a.last_audit_date)}: ROSAK` : '';
+    const nota = [x.state.nota.toUpperCase(), gap].filter(Boolean).join('; ');
+    return [x.no_plat, model(x), pic(x), x.state.keadaan.toUpperCase() + (nota ? ` (${nota})` : '')];
+  });
+  const exp = K.map((x) => {
+    const rows = r.rekod.filter((m) => m.kenderaan_no === x.kenderaan_no && m.status === 'Siap' && mTahun(m) === tahun).sort((a, b) => a.tarikh_siap.localeCompare(b.tarikh_siap));
+    return { plat: x.no_plat, model: model(x), pic: pic(x), rows, jumlah: jumlahKos(rows) };
+  }).filter((x) => x.rows.length);
+  const by = new Map(K.map((x) => [x.kenderaan_no, x]));
+  const semua = r.rekod.filter((m) => by.has(m.kenderaan_no) && m.status !== 'Dibatal' && (mTahun(m) === tahun || terbuka(m)))
+    .sort((a, b) => mTarikh(a).localeCompare(mTarikh(b))).map((m) => ({ ...m, no_plat: by.get(m.kenderaan_no).no_plat }));
+  return { tahun, cond, exp, semua, jumlah: jumlahKos(exp.flatMap((x) => x.rows)) };
+}
+
+async function maintPdf(R) {
+  const { doc, logo } = await newReport({ orientation: 'landscape' });
+  const info = `Setakat ${formatDate(todayIso())} · dijana oleh ${myName() || '-'}`;
+  const opt = { theme: 'grid', styles: { fontSize: 10, halign: 'center', valign: 'middle' }, margin: { left: 14, right: 14 }, rowPageBreak: 'avoid' };
+  let y = brandHeader(doc, logo, { title: 'Transport Condition Report', lines: [info] });
+  table(doc, { ...opt, startY: y, head: [['NO', 'VEHICLE PLATE NO', 'MODEL', 'PIC', 'STATUS CONDITION']], body: R.cond.map((x, i) => [i + 1, ...x]),
+    columnStyles: { 0: { cellWidth: 14 }, 1: { cellWidth: 48 }, 2: { cellWidth: 45 }, 3: { cellWidth: 62 } } });
+  doc.addPage();
+  y = brandHeader(doc, logo, { title: 'Expenses ' + R.tahun, lines: [info] });
+  table(doc, { ...opt, startY: y, head: [['NO', 'VEHICLE PLATE NO', 'MODEL', 'PIC', 'DATE', 'REPAIR COST']],
+    body: R.exp.length ? R.exp.map((x, i) => [i + 1, x.plat, x.model, x.pic, x.rows.map((m) => `${formatDate(m.tarikh_siap)} - ${formatRM(m.kos)}`).join('\n'), formatRM(x.jumlah)])
+      : [[{ content: `Tiada expenses pada ${R.tahun}.`, colSpan: 6 }]],
+    foot: [[{ content: 'JUMLAH', colSpan: 5, styles: { halign: 'right' } }, formatRM(R.jumlah)]], showFoot: 'lastPage', footStyles: { fillColor: [232, 240, 254], textColor: [15, 27, 51], fontStyle: 'bold' },
+    columnStyles: { 0: { cellWidth: 14 }, 1: { cellWidth: 42 }, 2: { cellWidth: 40 }, 3: { cellWidth: 52 }, 5: { cellWidth: 44, fontStyle: 'bold' } } });
+  brandFooters(doc, 'Maintenance Kenderaan ' + R.tahun);
+  doc.save(`Maintenance_Kenderaan_${R.tahun}_${stamp()}.pdf`);
+  toast('Report PDF dimuat turun.', 'success');
+}
+
+function maintXlsx(R) {
+  const col = (list) => list.map(([header, width]) => ({ header, width }));
+  const t = (iso) => (iso ? formatDate(iso) : '-');
+  const bytes = buildXlsx([
+    { name: 'Condition', columns: col([['No', 6], ['No. Plat', 14], ['Model', 18], ['PIC', 24], ['Status Condition', 40]]), rows: R.cond.map((x, i) => [i + 1, ...x]) },
+    { name: 'Expenses ' + R.tahun, columns: col([['No', 6], ['No. Plat', 14], ['Model', 18], ['PIC', 24], ['Bil. Repair', 11], ['Jumlah Kos (RM)', 16]]),
+      rows: [...R.exp.map((x, i) => [i + 1, x.plat, x.model, x.pic, x.rows.length, x.jumlah]), ['', 'JUMLAH', '', '', R.exp.reduce((n, x) => n + x.rows.length, 0), R.jumlah]] },
+    { name: 'Senarai repair', columns: col([['No. Rekod', 18], ['No. Plat', 14], ['PIC', 22], ['Status', 12], ['Jenis', 12], ['Komponen', 18], ['Masalah', 36], ['Kerja Dibuat', 40], ['Bengkel', 24], ['Odometer', 11],
+      ['Tarikh Lapor', 13], ['Tarikh Hantar', 13], ['Tarikh Siap', 13], ['Kos (RM)', 12], ['No. Invois', 16], ['Fail Invois', 11]]),
+    rows: R.semua.map((m) => [m.maint_id, m.no_plat, dash(m.pic_nama), m.status, dash(m.jenis), dash(m.komponen), dash(m.masalah), dash(m.kerja_dibuat), dash(m.bengkel), m.odometer ?? '-',
+      t(m.tarikh_lapor), t(m.tarikh_hantar), t(m.tarikh_siap), typeof m.kos === 'number' && m.status === 'Siap' ? m.kos : '-', dash(m.no_invois), m.ada_invois ? 'Ada' : 'Tiada']) },
+  ]);
+  downloadBytes(bytes, XLSX_MIME, `Maintenance_Kenderaan_${R.tahun}_${stamp()}.xlsx`);
+  toast('Report Excel dimuat turun.', 'success');
 }
 
 // ------------------------------------------------------------------ mula

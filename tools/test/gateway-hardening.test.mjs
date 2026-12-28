@@ -95,7 +95,7 @@ test('api.js: senarai action baca vs tulis (semua ACTION_ROLES modul)', async ()
     'claimReport', 'listMealSessions', 'listAssets', 'getAsset', 'listMovements', 'listExtensions', 'listReservations', 'dashboard', 'getStaff',
     'senaraiData', 'listJobs', 'mySummary', 'listOpenPositions', 'listApplicants', 'getApplicant', 'listPositions', 'listReports', 'getReport',
     'getLink', 'searchDrafts', 'getSignRequest', 'getSignPdf', 'listDOs', 'getDO', 'listParties', 'listProjects', 'getProject',
-    'listStaff', 'listAccess', 'listLoginLog', 'listAccessChangeLog'];
+    'listStaff', 'listAccess', 'listLoginLog', 'listAccessChangeLog', 'listMaintenance'];
   assert.deepEqual([...reads].sort(), okReads.sort());
   for (const w of ['saveClaim', 'decideClaim', 'checkout', 'submitReport', 'clientApprove', 'submitApplication', 'zipPdfs', 'setAccess', 'regenerateLink']) assert.ok(writes.has(w), w);
 });

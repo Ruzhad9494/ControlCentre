@@ -81,6 +81,10 @@ var SCHEMA = {
   AuditKenderaan: ['audit_id', 'kenderaan_no', 'tarikh', 'keadaan', 'catatan', 'photo_file_id', 'auditor_email', 'auditor_nama'].concat(AUDIT_FIELDS),
   // 21/12/2026: semakan kandungan setiap audit kenderaan (satu baris setiap barang; audit_id = baris AuditKenderaan)
   AuditKandungan: ['audit_id', 'kenderaan_no', 'asset_no', 'status', 'catatan'].concat(AUDIT_FIELDS),
+  // 28/12/2026: servis & repair kenderaan, satu baris setiap repair (Maintenance.gs). pic_nama = PIC masa rekod dibuat;
+  //   kos dikira ikut tarikh_siap, status Siap sahaja. Keadaan kenderaan dikira dari rekod terbuka, tidak disimpan.
+  Maintenance: ['maint_id', 'kenderaan_no', 'pic_nama', 'status', 'tarikh_lapor', 'jenis', 'komponen', 'masalah', 'tahap', 'odometer', 'bengkel', 'tarikh_hantar',
+    'tarikh_siap', 'kerja_dibuat', 'kos', 'no_invois', 'quotation_file_id', 'invois_file_id', 'gambar_file_id', 'dilapor_nama', 'dilapor_email', 'sebab_batal'].concat(AUDIT_FIELDS),
   // 21/12/2026: salinan terakhir setiap baris sistem lama yang disync (asas perbandingan 3 hala). Jangan edit.
   _SyncLama: ['no_lama', 'asset_no', 'data', 'synced_at'],
   Settings: ['key', 'value', 'nota'],
@@ -100,6 +104,9 @@ var RES_STATUS = ['Aktif', 'Diambil', 'Dibatal', 'Luput'];
 var JENIS_ASET = ['Peralatan', 'Kenderaan'];
 var KEADAAN_KENDERAAN = ['Baik', 'Rosak'];
 var STATUS_KANDUNGAN = ['Ada', 'Tiada', 'Rosak'];
+var MAINT_STATUS = ['Dilapor', 'Di bengkel', 'Siap', 'Dibatal'];
+var MAINT_JENIS = ['Servis', 'Repair', 'Tayar', 'Kemalangan', 'Lain-lain'];
+var MAINT_TAHAP = ['Boleh guna', 'Perlu dibaiki'];
 
 var SETTINGS_SEED = [
   ['portal_url', '', 'Alamat portal untuk pautan dalam emel, contoh https://portal.voltake.com'],
@@ -122,6 +129,9 @@ var VALIDATIONS = [
   ['Kenderaan', 'deleted', ['TRUE', 'FALSE']],
   ['AuditKenderaan', 'keadaan', KEADAAN_KENDERAAN],
   ['AuditKandungan', 'status', STATUS_KANDUNGAN],
+  ['Maintenance', 'status', MAINT_STATUS],
+  ['Maintenance', 'jenis', MAINT_JENIS],
+  ['Maintenance', 'tahap', [''].concat(MAINT_TAHAP)],
   ['Audits', 'keadaan', AUDIT_KEADAAN],
   ['Movements', 'status', MOVEMENT_STATUS],
   ['Extensions', 'status', EXT_STATUS],
