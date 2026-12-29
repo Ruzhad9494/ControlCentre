@@ -56,6 +56,11 @@ for f in _headers _redirects _routes.json manifest.webmanifest sw.js robots.txt;
   [ -f "$ROOT/$f" ] && cp "$ROOT/$f" "$OUT/$f"
 done
 
+# 5b. Percubaan Checklist Chargeman: HANYA untuk preview branch cuba-checklist, tak pernah untuk production
+if [ "${CF_PAGES_BRANCH:-}" = "cuba-checklist" ] && [ -f "$ROOT/percubaan/checklist/bina.sh" ]; then
+  bash "$ROOT/percubaan/checklist/bina.sh" "$OUT"
+fi
+
 # 6. Jaring keselamatan: gagal jika fail sensitif tersalin
 if find "$OUT" \( -name '*.gs' -o -name '.clasp*' -o -name '*.md' -o -name '.env*' -o -name '*.key' -o -name 'appsscript.json' \) -print | grep -q .; then
   echo "RALAT: fail backend/dokumen/secret dijumpai dalam $OUT" >&2

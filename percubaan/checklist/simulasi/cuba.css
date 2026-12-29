@@ -1,0 +1,7 @@
+.cuba-bar { background: #FFF4E2; border-bottom: 1px solid #F0C27A; }
+.cuba-bar .container { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding-top: 6px; padding-bottom: 6px; }
+.cuba-bar strong { color: #8C4D00; font-size: 13px; letter-spacing: .06em; }
+.cuba-bar .input { width: auto; min-height: 40px; padding-top: 6px; padding-bottom: 6px; }
+.cuba-bar .check { min-height: 40px; font-size: 14px; }
+.cuba-emel { white-space: pre-wrap; overflow-wrap: anywhere; font: 500 14px/21px var(--font); background: var(--mist); border-radius: 12px; padding: 12px 14px; margin: 8px 0; }
+@media (max-width: 599px) { .cuba-bar strong { display: none; } }
