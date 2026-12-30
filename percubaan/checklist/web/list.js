@@ -6,6 +6,7 @@ import { buildXlsx, XLSX_MIME } from '/shared/lib/xlsx.js';
 import { downloadBytes } from '/shared/ui/fileviewer.js';
 import { buatKatalog, slotFoto, mingguIso, tambahHari } from './fields.js';
 import { KOD_LABEL } from './rules.js';
+import { grafRekod } from './grafoil.js';
 import { b64KeBuf, imgBuf } from './foto.js';
 import { draftBetul, TONA_KOD } from './form.js';
 import { drafts } from './store.js';
@@ -114,6 +115,7 @@ export async function renderButiran(view, app, id, versi) {
     el('section', { class: 'card' }, el('dl', { class: 'ck-kv' }, kv('Tarikh', `${formatDate(r.tarikh)} (minggu ${w.minggu}, ${w.tahun})`), kv('Chargeman In-Charge', r.pic), kv('Witnessed By', r.saksi), kv('Siap diisi', formatDateTime(r.diisi_pada)), kv('Diterima server', formatDateTime(r.diterima_pada)), kv('Dibanding dengan', r.lepas ? el('a', { href: '#/rekod/' + r.lepas.checklist_id }, formatDate(r.lepas.tarikh)) : 'Tiada checklist terdahulu'))),
     el('section', { class: 'card ck-kad' }, el('h3', null, `Bertanda (${r.tanda.length})`), r.tanda.length ? el('ul', { class: 'ck-tandaan' }, r.tanda.map((t) => el('li', null, badge(KOD_LABEL[t.kod], TONA_KOD[t.kod]), el('div', { class: 'grow' }, el('strong', null, t.label), t.nilai ? `: ${t.nilai}` : '', t.had ? el('span', { class: 'caption' }, ` (${t.had})`) : null, el('div', null, t.catatan))))) : el('p', { class: 'muted' }, 'Tiada perkara luar biasa.')),
     r.isu.length ? el('section', { class: 'card ck-kad' }, el('h3', null, `Isu semasa pemeriksaan (${r.isu.length})`), el('ul', { class: 'ck-tandaan' }, r.isu.map((i) => el('li', null, badge(i.jenis, i.jenis === 'New' ? 'info' : ''), badge(i.criticality, { High: 'danger', Medium: 'warning' }[i.criticality] || ''), el('div', { class: 'grow' }, i.butiran, el('div', { class: 'caption' }, `${i.issue_id}, ${i.status}${i.catatan ? ': ' + i.catatan : ''}`)))))) : null,
+    el('section', { class: 'card ck-kad' }, el('h3', null, 'Oil level transformer'), el('div', { class: 'ck-dua' }, grafRekod(r.config, r.data))),
     gambarSection(app, r),
     el('section', { class: 'card ck-kad' }, el('h3', null, 'Bacaan'), konteks.map((k) => {
       const fs = kat.filter((f) => f.konteks === k), n = fs.filter((f) => tanda.has(f.key)).length;

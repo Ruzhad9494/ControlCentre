@@ -6,6 +6,7 @@ import { icon, toast, openModal, confirmDialog, busy, badge } from '/shared/ui/c
 import { buatKatalog, slotFoto, fotoPerlu, mingguIso, tarikhSah, CUACA, SEBAB_TAK_DIAMBIL } from './fields.js';
 import { semakBorang, semakNilai, tandaMedan, tandaCukup, jalurOil, KOD_LABEL, MAKS_CATATAN } from './rules.js';
 import { drafts, photos, fotoDraf, buangDraf, uid, ruangHampirPenuh } from './store.js';
+import { grafOil } from './grafoil.js';
 import { sediaFoto, pilihFoto, imgBuf } from './foto.js';
 import { masukBarisan, dataBersih } from './outbox.js';
 
@@ -184,12 +185,14 @@ export async function renderIsi(view, app, id, params) {
     const tubuh = el('div');
     const ralat = el('div', { class: 'err', role: 'alert' });
     const nota = el('div', { class: 'caption' });
+    const graf = f.oil ? el('div') : null;
     const komen = f.komen ? komenPilihan(f) : null;
     const { box, lukis } = kotakTanda(f, (t) => {
       wrap.classList.toggle('bertanda', !!t && t.kod !== 'TAK_DIAMBIL');
       if (komen && document.activeElement !== komen.firstChild) komen.firstChild.value = d.data[f.key]?.c || '';
       if (f.oil) {
         const j = jalurOil(d.config, d.data[f.oil]?.v), v = d.data[f.key]?.v;
+        clear(graf).append(grafOil(d.config, [{ label: f.konteks, suhu: d.data[f.oil]?.v, level: v }]));
         nota.textContent = j ? `Jalur graf pada suhu ini: ${j.min} hingga ${j.max}${j.aktif ? '' : ' (anggaran, belum disahkan)'}${!j.aktif && v !== undefined && (v < j.min || v > j.max) ? '. Bacaan di luar jalur' : ''}` : '';
       }
     });
@@ -235,6 +238,7 @@ export async function renderIsi(view, app, id, params) {
       tubuh, ralat, nota,
       el('div', { class: 'ck-bawah' }, el('span', { class: 'caption' }, lepasTeks(f, lepas)), el('button', { type: 'button', class: 'ck-pautan', onclick: () => { m = takAmbil(); } }, 'Tak dapat diambil')),
       box,
+      graf,
       komen,
       slot.filter((w) => w.key === f.key).map((w) => el('div', { class: 'ck-slot', id: 'm-foto-' + w.id }, el('strong', null, icon('image'), 'Gambar wajib'), petakSlot(w))));
     lukisInput();

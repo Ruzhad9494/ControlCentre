@@ -46,6 +46,10 @@ Empat perkara: Tx Oil Temperature, Oil Level, Silica gel decolorization dan SF6 
 - Gambar tambahan: sehingga 10 setiap checklist dengan kapsyen, dan sehingga 5 untuk setiap perkara wajib.
 - Admin boleh ubah semua ini di Plant > Gambar wajib.
 
+## Graf oil level
+
+Bacaan ditanda terus pada graf plat: garis dari suhu ke titik, kemudian ke skala oil level. Dalam borang graf berubah semasa PIC menaip; ada juga dalam butiran rekod dan PDF. Graf tak pernah mengisi oil level untuk PIC, sebab graf beri julat yang patut, bukan bacaan sebenar pada gauge.
+
 ## PDF
 
 Lima muka ikut borang asal. Beza yang disengajakan: "Charger 1 Current" kedua jadi "Charger 2 Current", "3QA3" jadi "2QA3", Lamp Test 1 dan 2, Power SCADA dalam kW, dan status MCCB dikotakkan (bukan dipotong). Sel bertanda berwarna merah muda; catatan dan gambar dalam lampiran.

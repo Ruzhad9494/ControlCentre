@@ -168,3 +168,21 @@
 .ck-slot > strong { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; font-size: 14px; color: var(--navy); }
 .ck-slot > strong .icon { width: 18px; height: 18px; }
 .ck-rmu + .ck-tajuk { margin-top: var(--sp-5); }
+
+/* Graf oil level */
+.ck-oil { display: block; width: 100%; max-width: 440px; height: auto; background: #fff; border: 1px solid var(--border); border-radius: 12px; }
+.ck-oil text { font: 600 10px var(--font); fill: var(--muted); }
+.ck-oil .grid { stroke: #D5DEEA; stroke-width: .7; }
+.ck-oil .jalur { fill: #DDEFE3; }
+.ck-oil .tepi { fill: none; stroke: #4B6B58; stroke-width: 1; }
+.ck-oil .tengah { fill: none; stroke: var(--navy); stroke-width: 2; }
+.ck-oil .pandu { fill: none; stroke-width: 2; stroke-dasharray: 5 3; }
+.ck-oil .a, .ck-kunci.a { --w: #0B4FE6; }
+.ck-oil .b, .ck-kunci.b { --w: #D97706; }
+.ck-oil .pandu { stroke: var(--w); }
+.ck-oil .titik { fill: var(--w); stroke: #fff; stroke-width: 2; }
+.ck-medan .ck-oil { margin-top: 8px; }
+.ck-oilkad { margin: 0; }
+.ck-oilkad figcaption { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; }
+.ck-kunci { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 50%; background: var(--w); }
+.ck-kunci.b { border-radius: 2px; }

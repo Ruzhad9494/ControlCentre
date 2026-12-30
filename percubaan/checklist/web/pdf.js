@@ -5,6 +5,7 @@ import { loadJsPdf, logoDataUrl } from '/shared/lib/pdfreport.js';
 import { formatDate } from '/shared/lib/format.js';
 import { downloadBytes } from '/shared/ui/fileviewer.js';
 import { buatKatalog } from './fields.js';
+import { dalamGraf } from './grafoil.js';
 import { jalurOil, KOD_LABEL } from './rules.js';
 import { namaFoto } from './list.js';
 
@@ -213,7 +214,13 @@ export async function binaPdf(app, r) {
       const b = `stn.${st.id}.tx.`, T = r.data[b + 'temp']?.v, L = r.data[b + 'level']?.v, warna = [[11, 79, 230], [217, 119, 6]][i];
       if (typeof T !== 'number' || typeof L !== 'number') return;
       const titik = (cx, cy) => { doc.setFillColor(...warna); doc.setDrawColor(255, 255, 255); doc.setLineWidth(0.3); if (i) doc.rect(cx - 1.2, cy - 1.2, 2.4, 2.4, 'FD'); else doc.circle(cx, cy, 1.4, 'FD'); };
-      titik(X(T), Y(L)); titik(x + w + 8, ly - 1);
+      if (dalamGraf(T, L)) { // garis dari suhu ke titik, kemudian ke skala oil level
+        doc.setDrawColor(...warna); doc.setLineWidth(0.6); doc.setLineDashPattern([1.6, 1], 0);
+        doc.line(X(T), py + ph, X(T), Y(L)); doc.line(X(T), Y(L), px, Y(L));
+        doc.setLineDashPattern([], 0);
+        titik(X(T), Y(L));
+      }
+      titik(x + w + 8, ly - 1);
       doc.setTextColor(...HITAM); doc.text(latin(`${st.label}: ${T} \u00B0C, oil level ${L}`), x + w + 12, ly);
       ly += 6;
     });
