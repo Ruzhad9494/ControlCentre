@@ -576,7 +576,7 @@ function addPhotos_(ss, user, p) {
   if (!REQ_RE.test(String(p.batch_id || ''))) throw httpError_(400, 'batch_id tak sah');
   if (!Array.isArray(p.foto) || !p.foto.length || p.foto.length > FOTO_BATCH_MAX) throw httpError_(400, 'Hantar 1 hingga ' + FOTO_BATCH_MAX + ' gambar sekali');
 
-  var cfg = config_(ss, r.config_id);
+  var slot = slotFoto_(config_(ss, r.config_id));
   var sh = sheet_(ss, 'Photos');
   var t = readTable_(sh);
   var sedia = t.rows.filter(function (f) { return String(f.checklist_id) === String(r.checklist_id) && !isDeleted_(f); });
@@ -588,7 +588,7 @@ function addPhotos_(ss, user, p) {
     var label = 'Gambar ' + (i + 1);
     if (!f || !REQ_RE.test(String(f.client_photo_id || ''))) throw httpError_(400, label + ': ID tak sah');
     if (JENIS_FOTO.indexOf(f.jenis) < 0) throw httpError_(400, label + ': jenis tak sah');
-    if (f.jenis === 'wajib' && !cfg.foto_wajib.some(function (w) { return w.id === f.slot; })) throw httpError_(400, label + ': perkara gambar tak sah');
+    if (f.jenis === 'wajib' && !slot.some(function (w) { return w.id === f.slot; })) throw httpError_(400, label + ': perkara gambar tak sah');
     if (f.jenis === 'isu' && !isu['_' + f.issue_id]) throw httpError_(400, label + ': isu tak dijumpai');
     return { client_photo_id: String(f.client_photo_id), jenis: f.jenis, slot: f.jenis === 'wajib' ? f.slot : '', issue_id: f.jenis === 'isu' ? String(f.issue_id) : '',
       kapsyen: ambilTeks_(f.kapsyen, 'Kapsyen', 200, false), bytes: bacaFoto_(f.data, label) };
@@ -613,8 +613,8 @@ function finishChecklist_(ss, user, p) {
     var x = rekod_(ss, p.checklist_id), r = x.r;
     if (normEmail_(r.pic_email) !== normEmail_(user.email) && !(String(r.status) === 'Dibetulkan' && pentadbir_(user))) throw httpError_(403, 'Rekod ini milik staf lain');
     var foto = barisHidup_(ss, 'Photos').filter(function (f) { return String(f.checklist_id) === String(r.checklist_id); });
-    var cfg = config_(ss, r.config_id);
-    cfg.foto_wajib.forEach(function (w) {
+    // Ikut data versi 1: pembetulan tak boleh tiba-tiba menuntut gambar yang tak diperlukan semasa submit
+    fotoPerlu_(config_(ss, r.config_id), dataVersi_(indeksData_(ss), r.checklist_id, 1)).forEach(function (w) {
       var n = foto.filter(function (f) { return String(f.jenis) === 'wajib' && teks_(f.slot) === w.id; }).length;
       if (n < w.min) throw httpError_(422, 'Gambar wajib belum lengkap: ' + w.label);
     });

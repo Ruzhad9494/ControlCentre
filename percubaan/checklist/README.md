@@ -36,6 +36,20 @@ Buka `http://localhost:8080/cuba-checklist/`. Di Cloudflare Pages, `tools/build.
 - Bacaan lepas = checklist terakhir sebelum atau pada tarikh borang.
 - Hanya isu High baharu hantar emel; pembetulan tak hantar emel semula.
 
+## Gambar wajib (Q-90, dijawab 30/12/2026)
+
+Empat perkara: Tx Oil Temperature, Oil Level, Silica gel decolorization dan SF6 Pressure. Setiap satu diikat pada bacaannya melalui `medan` dalam `foto_wajib`, jadi diminta di **setiap station** (2 station = 8 gambar).
+
+- Butang kamera ada di bawah bacaan itu sendiri; langkah Gambar kumpulkan semua.
+- Tanpa `medan`, perkara itu diminta sekali sahaja untuk seluruh checklist (cara asal BSD).
+- Bacaan yang ditanda "Tak dapat diambil" tak menuntut gambar.
+- Gambar tambahan: sehingga 10 setiap checklist dengan kapsyen, dan sehingga 5 untuk setiap perkara wajib.
+- Admin boleh ubah semua ini di Plant > Gambar wajib.
+
+## PDF
+
+Lima muka ikut borang asal. Beza yang disengajakan: "Charger 1 Current" kedua jadi "Charger 2 Current", "3QA3" jadi "2QA3", Lamp Test 1 dan 2, Power SCADA dalam kW, dan status MCCB dikotakkan (bukan dipotong). Sel bertanda berwarna merah muda; catatan dan gambar dalam lampiran.
+
 ## Untuk masuk portal sebenar (belum dibuat)
 
 1. Pindah `gas/` dan `web/` ke `apps/checklist/`; buang `simulasi/`, `bina.sh` dan langkah 5b dalam `tools/build.sh`.

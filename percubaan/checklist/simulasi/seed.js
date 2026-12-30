@@ -1,6 +1,6 @@
 // seed.js - data REKAAN untuk percubaan: dua plant, enam minggu checklist (satu terlepas), beberapa tanda dan isu.
 import { CONFIG_CONTOH, dataContoh } from './contoh.js';
-import { mingguIso, tambahHari } from '../web/fields.js';
+import { mingguIso, slotFoto, tambahHari } from '../web/fields.js';
 import { todayIso } from '/shared/lib/format.js';
 
 export const PENGGUNA = {
@@ -30,14 +30,14 @@ async function gambar(teks, hue) {
   return btoa(s);
 }
 
-/** Config plant kedua: satu station, dua perkara bergambar. Tunjuk borang ikut config, bukan ikut kod. */
+/** Config plant kedua: satu station, satu gambar wajib yang bukan ikut station. Tunjuk borang ikut config, bukan ikut kod. */
 function configKecil() {
   const c = structuredClone(CONFIG_CONTOH);
   c.station = [c.station[0]];
   c.station[0].panel[1].mccb.bilangan = 12;
   c.switchgear.feeder[1].label = 'Incoming dari Station 1';
   c.laluan_kabel.label = 'Loji Contoh Selatan - PPU Contoh';
-  c.foto_wajib = c.foto_wajib.slice(0, 2);
+  c.foto_wajib.push({ id: 'W5', label: 'Contoh: bilik switchgear', min: 1 });
   return c;
 }
 
@@ -56,14 +56,14 @@ export async function isiContoh(B) {
     cfg[kod] = { id: (await B.panggil('savePlantConfig', { plant_code: kod, config: c }, adm)).config_id, c };
     await B.panggil('savePlant', { ...p, status: 'aktif' }, adm);
   }
-  const foto = await Promise.all([['Bilik switchgear', 210], ['Transformer', 28], ['Laluan kabel', 130], ['Label MCCB', 350]].map(([t, h]) => gambar(t, h)));
+  const foto = await Promise.all([['Tx Oil Temperature', 210], ['Oil Level', 28], ['Silica gel', 40], ['SF6 Pressure', 130], ['Bilik switchgear', 260], ['Label MCCB', 350]].map(([t, h]) => gambar(t, h)));
 
   async function hantar(kod, minggu, n, lebih, isu = [], log = []) {
     const tarikh = tambahHari(mg(minggu), 1);
     B.pada(tarikh + 'T03:30:00Z');
     const r = await B.panggil('submitChecklist', { client_req_id: rid(), plant_code: kod, config_id: cfg[kod].id, tarikh, saksi: n % 2 ? 'Saksi Contoh' : '', diisi_pada: tarikh + 'T03:10:00Z', data: dataContoh(cfg[kod].c, n, lebih), isu_baharu: isu, isu_log: log }, pic);
-    const g = cfg[kod].c.foto_wajib.map((w, i) => ({ client_photo_id: rid(), jenis: 'wajib', slot: w.id, data: foto[i] }));
-    isu.forEach((i) => g.push({ client_photo_id: rid(), jenis: 'isu', issue_id: r.isu[i.client_req_id], data: foto[3] }));
+    const g = slotFoto(cfg[kod].c).map((w) => ({ client_photo_id: rid(), jenis: 'wajib', slot: w.id, data: foto[Number(w.id[1]) - 1] }));
+    isu.forEach((i) => g.push({ client_photo_id: rid(), jenis: 'isu', issue_id: r.isu[i.client_req_id], data: foto[5] }));
     for (let i = 0; i < g.length; i += 3) await B.panggil('addPhotos', { checklist_id: r.checklist_id, batch_id: rid(), foto: g.slice(i, i + 3) }, pic);
     await B.panggil('finishChecklist', { checklist_id: r.checklist_id, foto_ids: g.map((x) => x.client_photo_id) }, pic);
     return r;

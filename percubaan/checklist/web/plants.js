@@ -3,7 +3,7 @@ import { el, clear, append } from '/shared/lib/escape.js';
 import { formatDateTime, formatDate, todayIso } from '/shared/lib/format.js';
 import { icon, toast, openModal, busy, badge, emptyState } from '/shared/ui/components.js';
 import { downloadBytes } from '/shared/ui/fileviewer.js';
-import { buatKatalog, semakConfig, fotoBelumDitetap } from './fields.js';
+import { MEDAN_FOTO, slotFoto, buatKatalog, semakConfig, fotoBelumDitetap } from './fields.js';
 
 const NAMA_STATUS = { draf: ['Draf', 'warning'], aktif: ['Aktif', 'success'], tidak_aktif: ['Tidak aktif', ''] };
 const medan = (label, node, hint) => el('div', { class: 'field' }, el('label', null, label, node), hint ? el('span', { class: 'hint' }, hint) : null);
@@ -114,7 +114,13 @@ export async function renderPlant(view, app, code) {
     const grid = (...x) => el('div', { class: 'form-grid two' }, x);
     const had = cfg.had || (cfg.had = {});
     const dua = (nama, k) => { const h = had[k] || (had[k] = { min: 0, max: 0 }); return [medan(nama + ' minimum', teks(h.min, set(h, 'min', true), { inputmode: 'decimal' })), medan(nama + ' maksimum', teks(h.max, set(h, 'max', true), { inputmode: 'decimal' }))]; };
-    const gambar = kump('Gambar wajib', cfg.foto_wajib.map((w, i) => el('div', { class: 'row' }, el('div', { class: 'grow' }, medan('Perkara ' + (i + 1), teks(w.label, set(w, 'label')))), el('div', { style: 'width:90px' }, medan('Minimum', teks(w.min, set(w, 'min', true), { inputmode: 'numeric' }))),
+    const diMana = (w) => {
+      const s = el('select', { class: 'input' }, el('option', { value: '' }, 'Sekali sahaja, langkah Gambar'), MEDAN_FOTO.map(([k, l]) => el('option', { value: k }, 'Setiap station: ' + l)));
+      s.value = w.medan || '';
+      s.addEventListener('change', () => { if (s.value) w.medan = s.value; else delete w.medan; if (s.value && !w.label.trim()) w.label = MEDAN_FOTO.find((m) => m[0] === s.value)[1]; lukis(); semak(); });
+      return s;
+    };
+    const gambar = kump('Gambar wajib', el('p', { class: 'caption' }, `Perkara yang diikat pada bacaan diminta di setiap station. Jumlah sekarang: ${bilGambar(cfg)} gambar setiap checklist.`), cfg.foto_wajib.map((w, i) => el('div', { class: 'row' }, el('div', { class: 'grow' }, medan('Perkara ' + (i + 1), teks(w.label, set(w, 'label')))), el('div', { class: 'grow' }, medan('Diambil di', diMana(w))), el('div', { style: 'width:90px' }, medan('Minimum', teks(w.min, set(w, 'min', true), { inputmode: 'numeric' }))),
       cfg.foto_wajib.length > 1 ? el('button', { type: 'button', class: 'btn btn-ghost icon-btn', 'aria-label': 'Buang perkara', onclick: () => { cfg.foto_wajib.splice(i, 1); lukis(); } }, icon('x')) : null)),
     el('button', { type: 'button', class: 'btn btn-secondary btn-sm', onclick: () => { let n = 1; while (cfg.foto_wajib.some((w) => w.id === 'W' + n)) n++; cfg.foto_wajib.push({ id: 'W' + n, label: '', min: 1 }); lukis(); } }, icon('plus'), 'Tambah perkara'));
     gambar.open = true;
@@ -123,7 +129,7 @@ export async function renderPlant(view, app, code) {
       kump('Had amaran', grid(...dua('Voltage 33 kV (kV)', 'volt_kv'), ...dua('SF6 (bar)', 'sf6_bar')), oil ? el('label', { class: 'check' }, (() => { const c = el('input', { type: 'checkbox' }); c.checked = oil.aktif === true; c.addEventListener('change', () => { oil.aktif = c.checked; }); return c; })(), 'Aktifkan had oil level (hanya selepas engineer sahkan jalur graf)') : null),
       kump('Switchgear, charger dan laluan', grid(medan('Tajuk switchgear', teks(cfg.switchgear.tajuk, set(cfg.switchgear, 'tajuk'))), cfg.switchgear.feeder.map((f) => medan('Feeder ' + f.id, teks(f.label, set(f, 'label')))), medan('Tajuk charger', teks(cfg.charger.tajuk, set(cfg.charger, 'tajuk'))), medan('Laluan kabel', teks(cfg.laluan_kabel.label, set(cfg.laluan_kabel, 'label'))), cfg.fap.lamp_test.map((l, i) => medan('Lamp test ' + (i + 1), teks(l, (v) => { cfg.fap.lamp_test[i] = v; semak(); }))))),
       kump(`General Inspection (${cfg.am.length})`, grid(cfg.am.map((a, i) => medan('Item ' + (i + 1), teks(a[1], (v) => { a[1] = v; semak(); }))))),
-      cfg.station.map((s, i) => kump(s.label || 'Station ' + s.id, grid(medan('Label', teks(s.label, set(s, 'label'))), medan('Model', teks(s.model, set(s, 'model')))),
+      cfg.station.map((s, i) => kump(s.label || 'Station ' + s.id, grid(medan('Label', teks(s.label, set(s, 'label'))), medan('Model', teks(s.model, set(s, 'model'))), medan('Inverter nominal output (V AC, pilihan)', teks(s.inverter_vac, (v) => { if (v.trim()) s.inverter_vac = Number(v); else delete s.inverter_vac; semak(); }, { inputmode: 'numeric' }))),
         s.panel.map((q) => el('div', { class: 'form-grid ck-tigalajur' }, medan(`${q.label}: awalan MCCB`, teks(q.mccb.awalan, set(q.mccb, 'awalan'), { maxlength: 8 })), medan('Bilangan MCCB', teks(q.mccb.bilangan, set(q.mccb, 'bilangan', true), { inputmode: 'numeric' })),
           medan('Spare (nombor, koma)', teks((q.mccb.spare || []).join(', '), (v) => { q.mccb.spare = v.split(/[,\s]+/).filter(Boolean).map(Number); semak(); })))),
         cfg.station.length > 1 ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => { cfg.station.splice(i, 1); lukis(); } }, icon('x'), 'Buang station') : null)),
@@ -134,9 +140,11 @@ export async function renderPlant(view, app, code) {
 }
 const buatKatalogSelamat = (c) => { try { return buatKatalog(c).length; } catch { return '-'; } };
 
+const bilGambar = (c) => { try { return slotFoto(c).reduce((n, w) => n + (Number(w.min) || 0), 0); } catch { return '-'; } };
+
 function pratonton(cfg) {
   const kat = buatKatalog(cfg), konteks = [...new Set(kat.map((f) => f.konteks))];
-  openModal({ title: `Pratonton: ${kat.length} medan`, wide: true, body: el('div', { class: 'stack' }, el('p', { class: 'caption' }, `${kat.filter((f) => f.spare).length} MCCB spare dikunci, ${kat.filter((f) => !f.wajib).length} medan pilihan, ${cfg.foto_wajib.length} perkara bergambar.`),
+  openModal({ title: `Pratonton: ${kat.length} medan`, wide: true, body: el('div', { class: 'stack' }, el('p', { class: 'caption' }, `${kat.filter((f) => f.spare).length} MCCB spare dikunci, ${kat.filter((f) => !f.wajib).length} medan pilihan, ${bilGambar(cfg)} gambar wajib.`),
     konteks.map((k) => { const fs = kat.filter((f) => f.konteks === k); return el('details', { class: 'ck-buka' }, el('summary', null, el('span', { class: 'grow' }, k), badge(String(fs.length))), el('dl', { class: 'ck-kv' }, fs.map((f) => [el('dt', null, f.label), el('dd', null, f.spare ? 'Spare' : (f.pilihan ? f.pilihan.join(' / ') : f.jenis === 'masa' ? 'HH:MM' : f.unit || 'nombor') + (f.had ? `, had ${f.had.min} hingga ${f.had.max}` : '') + (f.wajib ? '' : ' (pilihan)'))]))); }),
-    el('p', null, el('strong', null, 'Gambar wajib: '), cfg.foto_wajib.map((w) => `${w.label} (${w.min})`).join(', '))) });
+    el('p', null, el('strong', null, 'Gambar wajib: '), slotFoto(cfg).map((w) => `${w.label} (${w.min})`).join(', '))) });
 }

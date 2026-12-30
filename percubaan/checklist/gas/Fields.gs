@@ -14,6 +14,9 @@ var P_MCCB = ['On', 'Off', 'Trip'];
 var CUACA = ['Cerah', 'Mendung', 'Hujan'];
 var SEBAB_TAK_DIAMBIL = ['Paparan meter tak berfungsi', 'Tiada meter', 'Peralatan berkunci', 'Tak selamat untuk diambil', 'Lain-lain'];
 var LABEL_FOTO_KOSONG = 'BELUM DITETAPKAN';
+/** Bacaan station yang boleh diikat dengan gambar wajib: [hujung kunci, label]. */
+var MEDAN_FOTO = [['tx.temp', 'Tx Oil Temperature'], ['tx.level', 'Oil Level'], ['tx.silica', 'Silica gel decolorization'], ['sf6', 'SF6 Pressure'],
+  ['tx.breather', 'Tx Breather'], ['tx.buchholz', 'Buchholz Relay'], ['tx.leak', 'Sign Of Leaks'], ['tx.tap', 'Tap Position'], ['tx.cablebox', 'Cable Box'], ['relay', 'Protection Relay OCEF'], ['mvroom', 'MV Room Status']];
 
 var RMU_MEDAN = ['cb', 'ds', 'es', 'vind', 'amp'];
 
@@ -66,7 +69,7 @@ function buatKatalog_(cfg) {
   }
   chg.push(medanPilih_('chg.mcb', 'All AC/DC MCB Closed', ['All closed', 'Not all closed'], ['Not all closed']));
   chg.push(medanPilih_('chg.mode', 'Boost/Float', ['Float', 'Boost']));
-  chg.push(medanPilih_('chg.led', 'LED Test', P_OK, ['Not OK']));
+  chg.push(medanPilih_('chg.led', 'Charger LED Test', P_OK, ['Not OK']));
   chg.push(medanPilih_('chg.batt', 'Battery Condition', P_OK, ['Not OK']));
   tambah('main', cfg.charger.tajuk, chg);
 
@@ -91,7 +94,7 @@ function buatKatalog_(cfg) {
     tambah(lk, st.label + ' MV', [
       medanPilih_(b + 'sf6', 'SF6 Pressure', ['Green', 'Red'], ['Red']),
       medanNombor_(b + 'sf6_bar', 'SF6 bacaan', 'bar', { had: had.sf6_bar || null, wajib: false }),
-      medanPilih_(b + 'relay', 'Relay OCEF', P_OK, ['Not OK']),
+      medanPilih_(b + 'relay', 'Protection Relay OCEF', P_OK, ['Not OK']),
       medanPilih_(b + 'mvroom', 'MV Room Status', P_OK, ['Not OK'])
     ]);
     st.panel.forEach(function (p) {
@@ -105,7 +108,7 @@ function buatKatalog_(cfg) {
         { key: k + 'time', label: 'Masa bacaan', jenis: 'masa', wajib: true },
         medanNombor_(k + 'irr', 'Irradiance', 'W/m2', { wajib: false }),
         medanNombor_(k + 'kw', 'Power SCADA', 'kW', { siri: 'kw' }),
-        medanPilih_(k + 'spd', 'SPD', ['Good', 'Not good'], ['Not good'])
+        medanPilih_(k + 'spd', 'Surge Protective Device (SPD)', ['Good', 'Not good'], ['Not good'])
       ];
       for (var m = 1; m <= p.mccb.bilangan; m++) {
         var id = p.mccb.awalan + m;
@@ -117,12 +120,12 @@ function buatKatalog_(cfg) {
     tambah(lk, st.label + ' Transformer', [
       { key: t + 'time', label: 'Time', jenis: 'masa', wajib: true },
       medanPilih_(t + 'cuaca', 'Weather', CUACA),
-      medanNombor_(t + 'temp', 'Oil Temperature (semasa)', '\u00B0C', { siri: 'suhu', julat: { min: -20, max: 250 } }),
-      medanNombor_(t + 'temp_max', 'Oil Temperature (maksimum)', '\u00B0C', { siri: 'suhu', julat: { min: -20, max: 250 } }),
+      medanNombor_(t + 'temp', 'Tx Oil Temperature (semasa)', '\u00B0C', { siri: 'suhu', julat: { min: -20, max: 250 } }),
+      medanNombor_(t + 'temp_max', 'Tx Oil Temperature (maksimum)', '\u00B0C', { siri: 'suhu', julat: { min: -20, max: 250 } }),
       medanNombor_(t + 'level', 'Oil Level', '(0 hingga 10)', { siri: 'oil', julat: { min: 0, max: 10 }, oil: t + 'temp' }),
-      medanPilih_(t + 'silica', 'Silica gel', ['Orange', 'Bertukar warna'], ['Bertukar warna']),
-      medanPilih_(t + 'breather', 'Breather', P_OK, ['Not OK']),
-      medanPilih_(t + 'buchholz', 'Buchholz', P_OK, ['Not OK']),
+      medanPilih_(t + 'silica', 'Silica gel decolorization', ['Orange', 'Bertukar warna'], ['Bertukar warna']),
+      medanPilih_(t + 'breather', 'Tx Breather', P_OK, ['Not OK']),
+      medanPilih_(t + 'buchholz', 'Buchholz Relay', P_OK, ['Not OK']),
       medanPilih_(t + 'cablebox', 'Cable Box', P_OK, ['Not OK']),
       medanPilih_(t + 'leak', 'Sign Of Leaks', ['No leaks', 'Ada leak'], ['Ada leak']),
       medanNombor_(t + 'tap', 'Tap Position', '', { jenis: 'integer', berubah: 'BERUBAH' })
@@ -160,6 +163,26 @@ function buatNota_(cfg) {
 function labelPenuh_(f) { return f.konteks + ' - ' + f.label; }
 
 /** Label foto masih kosong / "BELUM DITETAPKAN": plant tak boleh diaktifkan. */
+/**
+ * Petak gambar wajib sebenar. Perkara dengan `medan` (contoh 'tx.temp') diminta SETIAP station, melekat pada bacaan itu;
+ * tanpa `medan` = sekali untuk seluruh checklist.
+ */
+function slotFoto_(cfg) {
+  var out = [];
+  (cfg.foto_wajib || []).forEach(function (w) {
+    if (!w.medan) { out.push({ id: w.id, label: w.label, min: w.min, key: '', langkah: 'foto' }); return; }
+    cfg.station.forEach(function (st) {
+      out.push({ id: w.id + '_' + st.id, label: w.label + ' - ' + st.label, min: w.min, key: 'stn.' + st.id + '.' + w.medan, langkah: 'stn:' + st.id });
+    });
+  });
+  return out;
+}
+
+/** Gambar yang benar-benar perlu: bacaan bertanda "Tak dapat diambil" (contoh peralatan berkunci) tak perlukan gambar. */
+function fotoPerlu_(cfg, data) {
+  return slotFoto_(cfg).filter(function (s) { return !(s.key && data && data[s.key] && data[s.key].x); });
+}
+
 function fotoBelumDitetap_(cfg) {
   return (cfg.foto_wajib || []).filter(function (w) {
     var l = String((w && w.label) || '').trim();
@@ -215,6 +238,7 @@ function semakConfig_(cfg) {
       if (!objek(s)) { e.push('Station tak sah'); return; }
       var nm = 'Station ' + s.id;
       teks(s.label, 'Label ' + nm);
+      if (s.inverter_vac !== undefined && !bulat_(s.inverter_vac, 1, 5000)) e.push(nm + ': voltage inverter mesti 1 hingga 5000');
       if (senarai(s.rmu, nm + ' RMU', 1, 8)) {
         unik(s.rmu.map(function (g) { return g && g.id; }), nm + ' RMU');
         s.rmu.forEach(function (g) {
@@ -269,7 +293,12 @@ function semakConfig_(cfg) {
       if (!objek(w)) { e.push('Gambar wajib tak sah'); return; }
       teks(w.label, 'Label gambar ' + w.id);
       if (!bulat_(w.min, 1, 5)) e.push('Gambar ' + w.id + ': minimum mesti 1 hingga 5');
+      if (w.medan && !MEDAN_FOTO.some(function (m) { return m[0] === w.medan; })) e.push('Gambar ' + w.id + ': medan "' + w.medan + '" tak dikenali');
     });
+    if (!e.length) {
+      var slot = {};
+      slotFoto_(cfg).forEach(function (s) { if (slot['_' + s.id]) e.push('Gambar wajib: ID "' + s.id + '" bertindih'); slot['_' + s.id] = true; });
+    }
   }
   return e;
 }

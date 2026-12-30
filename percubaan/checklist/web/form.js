@@ -3,7 +3,7 @@
 import { el, clear, append } from '/shared/lib/escape.js';
 import { formatDate, todayIso } from '/shared/lib/format.js';
 import { icon, toast, openModal, confirmDialog, busy, badge } from '/shared/ui/components.js';
-import { buatKatalog, mingguIso, tarikhSah, CUACA, SEBAB_TAK_DIAMBIL } from './fields.js';
+import { buatKatalog, slotFoto, fotoPerlu, mingguIso, tarikhSah, CUACA, SEBAB_TAK_DIAMBIL } from './fields.js';
 import { semakBorang, semakNilai, tandaMedan, tandaCukup, jalurOil, KOD_LABEL, MAKS_CATATAN } from './rules.js';
 import { drafts, photos, fotoDraf, buangDraf, uid, ruangHampirPenuh } from './store.js';
 import { sediaFoto, pilihFoto, imgBuf } from './foto.js';
@@ -38,6 +38,8 @@ export function langkahDraf(d) {
   return out;
 }
 
+const cukupFoto = (foto, w) => foto.filter((f) => f.jenis === 'wajib' && f.slot === w.id).length >= w.min;
+
 /** Semakan penuh draf di peranti. Sama peraturan dengan server, ditambah teks nombor yang tak sah, gambar dan isu. */
 export function semakDraf(d, foto) {
   const kat = buatKatalog(d.config);
@@ -47,7 +49,7 @@ export function semakDraf(d, foto) {
   const mentah = Object.keys(d.mentah || {}).filter((k) => by[k]);
   h.ralat.push(...mentah.map((k) => ({ key: k, label: by[k].konteks + ' - ' + by[k].label, mesej: `"${d.mentah[k]}" bukan nombor yang sah` })));
   h.kosong = h.kosong.filter((k) => !mentah.includes(k));
-  h.foto = d.mod === 'betul' ? [] : d.config.foto_wajib.filter((w) => foto.filter((f) => f.jenis === 'wajib' && f.slot === w.id).length < w.min);
+  h.foto = d.mod === 'betul' ? [] : fotoPerlu(d.config, d.data).filter((w) => !cukupFoto(foto, w));
   h.isu = d.isu_baharu.filter((i) => !i.butiran.trim() || !i.criticality);
   h.info = [];
   if (!tarikhSah(d.tarikh)) h.info.push('Tarikh belum sah');
@@ -135,6 +137,8 @@ export async function renderIsi(view, app, id, params) {
   const simpanInfo = el('span', { class: 'caption', role: 'status' }, 'Disimpan dalam peranti');
   const simpan = penyimpan(d, (t, ralat) => { simpanInfo.textContent = t; simpanInfo.classList.toggle('ck-ralat', !!ralat); });
   const lepas = pilihLepas(d.lepas, d.tarikh);
+  const slot = d.mod === 'betul' ? [] : slotFoto(d.config);
+  const segarFoto = new Map();     // id petak -> { key, lukis } gambar wajib yang melekat pada medan
   const segar = new Map();          // key -> fungsi lukis semula tanda medan itu
 
   function tetap(key, patch) {
@@ -143,6 +147,7 @@ export async function renderIsi(view, app, id, params) {
     if (Object.keys(n).length) d.data[key] = n; else delete d.data[key];
     simpan();
     segar.get(key)?.();
+    if ('x' in patch) segarFoto.forEach((s) => { if (s.key === key) s.lukis(); });
     kat.forEach((f) => { if (f.oil === key) segar.get(f.key)?.(); });
     bar.kira();
   }
@@ -230,7 +235,8 @@ export async function renderIsi(view, app, id, params) {
       tubuh, ralat, nota,
       el('div', { class: 'ck-bawah' }, el('span', { class: 'caption' }, lepasTeks(f, lepas)), el('button', { type: 'button', class: 'ck-pautan', onclick: () => { m = takAmbil(); } }, 'Tak dapat diambil')),
       box,
-      komen);
+      komen,
+      slot.filter((w) => w.key === f.key).map((w) => el('div', { class: 'ck-slot', id: 'm-foto-' + w.id }, el('strong', null, icon('image'), 'Gambar wajib'), petakSlot(w))));
     lukisInput();
     lukis();
     return wrap;
@@ -400,24 +406,30 @@ export async function renderIsi(view, app, id, params) {
     }
     return el('div', { class: 'ck-foto' }, imgBuf(f.buf, f.kapsyen || 'Gambar checklist'), k, buang);
   }
+  /** Galeri + kamera untuk satu gambar wajib. Dipakai di bawah medan (langkah station) dan dalam langkah Gambar. */
+  function petakSlot(w) {
+    const isi = el('div', { class: 'stack' });
+    const lukis = () => {
+      const ada = foto.filter((f) => f.jenis === 'wajib' && f.slot === w.id);
+      clear(isi);
+      append(isi, ada.length ? el('div', { class: 'ck-galeri' }, ada.map((f) => kadGambar(f, lukis))) : null,
+        ada.length < FOTO_SLOT ? pilihFoto({ label: w.label, onFile: (x) => tambahFoto(x.slice(0, 1), { jenis: 'wajib', slot: w.id }, lukis) }) : null,
+        el('span', { class: 'caption' }, !w.key || !d.data[w.key]?.x ? (ada.length >= w.min ? 'Lengkap' : `Perlu ${w.min - ada.length} gambar lagi`) : 'Tak wajib: bacaan ini tak dapat diambil'));
+    };
+    lukis();
+    if (w.key) segarFoto.set(w.id, { key: w.key, lukis });
+    return isi;
+  }
   function langkahFoto() {
     const out = [];
-    if (d.mod !== 'betul') {
-      const slot = (w) => {
-        const isi = el('div', { class: 'stack' });
-        const lukis = () => {
-          const ada = foto.filter((f) => f.jenis === 'wajib' && f.slot === w.id);
-          clear(isi);
-          append(isi, ada.length ? el('div', { class: 'ck-galeri' }, ada.map((f) => kadGambar(f, lukis))) : null,
-            ada.length < FOTO_SLOT ? pilihFoto({ label: w.label, onFile: (x) => tambahFoto(x.slice(0, 1), { jenis: 'wajib', slot: w.id }, lukis) }) : null,
-            el('span', { class: 'caption' }, ada.length >= w.min ? 'Lengkap' : `Perlu ${w.min - ada.length} gambar lagi`));
-        };
-        lukis();
-        const k = kad(w.label, isi);
-        k.id = 'm-foto-' + w.id;
-        return k;
-      };
-      out.push(el('p', { class: 'muted' }, 'Ambil gambar peralatan sahaja. Elak wajah orang.'), el('div', { class: 'ck-rmu' }, d.config.foto_wajib.map(slot)));
+    if (slot.length) {
+      const kump = [...new Set(slot.map((w) => w.langkah))];
+      out.push(el('p', { class: 'muted' }, 'Gambar yang diambil di sebelah bacaan dalam langkah station muncul di sini juga. Ambil gambar peralatan sahaja, elak wajah orang.'),
+        kump.map((l) => [l === 'foto' ? null : el('h3', { class: 'ck-tajuk' }, steps.find((s) => s.id === l)?.nama), el('div', { class: 'ck-rmu' }, slot.filter((w) => w.langkah === l).map((w) => {
+          const k = kad(w.key ? w.label.slice(0, w.label.lastIndexOf(' - ')) : w.label, petakSlot(w));
+          k.id = 'm-foto-' + w.id;
+          return k;
+        }))]));
     }
     const isi = el('div', { class: 'stack' });
     const had = FOTO_TAMBAHAN - (d.foto_sedia || 0);
@@ -481,7 +493,8 @@ export async function renderIsi(view, app, id, params) {
         const fs = kat.filter((f) => f.langkah === s.id && !f.spare);
         let t = '', siap = false;
         if (fs.length) { const n = fs.filter((f) => d.data[f.key]?.v !== undefined || d.data[f.key]?.x).length; t = `${n}/${fs.length} diisi`; siap = fs.every((f) => !f.wajib || d.data[f.key]?.v !== undefined || d.data[f.key]?.x); }
-        if (s.id === 'foto' && d.mod !== 'betul') { const w = d.config.foto_wajib, n = w.filter((x) => foto.filter((f) => f.slot === x.id).length >= x.min).length; t = `${n}/${w.length} wajib`; siap = n === w.length; }
+        const perlu = slot.length ? fotoPerlu(d.config, d.data) : [], w = s.id === 'foto' ? perlu : perlu.filter((x) => x.langkah === s.id), n = w.filter((x) => cukupFoto(foto, x)).length;
+        if (w.length) { t = s.id === 'foto' ? `${n}/${w.length} wajib` : `${t}, ${n}/${w.length} gambar`; siap = (siap || s.id === 'foto') && n === w.length; }
         if (s.id === 'isu') t = `${d.isu_lama.length + d.isu_baharu.length} isu`;
         const a = nav.children[i];
         clear(a).append(el('strong', null, siap ? icon('check') : null, s.nama), el('span', null, t || ' '));
@@ -555,7 +568,7 @@ export async function renderSemak(view, app, id) {
     blok('Nilai tak sah', h.ralat.map((r) => [r.label, ke(r.key), r.mesej])),
     kosong,
     blok('Perlu catatan', h.tiada_catatan.map((k) => { const t = h.tanda.find((x) => x.key === k); return [nama(k), ke(k), t.sebab]; })),
-    blok('Gambar wajib', h.foto.map((w) => [w.label, ke('foto-' + w.id, 'foto')])),
+    blok('Gambar wajib', h.foto.map((w) => [w.label, ke('foto-' + w.id, w.langkah)])),
     blok('Isu belum lengkap', h.isu.map((i) => [i.butiran || 'Isu tanpa butiran', ke('isu-' + i.client_req_id, 'isu')])),
     h.tanda.length ? el('section', { class: 'card ck-kad' }, el('h3', null, `Bertanda (${h.tanda.length})`), el('ul', { class: 'ck-tandaan' }, h.tanda.map((t) => el('li', null, badge(KOD_LABEL[t.kod], TONA_KOD[t.kod]), el('div', { class: 'grow' }, t.label, t.nilai ? `: ${t.nilai}` : '', el('div', { class: 'caption' }, t.catatan || 'Tiada catatan')))))) : null,
     baharu ? el('p', { class: 'caption' }, 'Selepas submit, rekod dikunci. Pembetulan perlukan sebab dan versi asal disimpan.') : null,

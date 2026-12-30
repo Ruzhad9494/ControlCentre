@@ -11,6 +11,7 @@ const station = (id, spareB) => ({
   ],
   panel: [panel('A', '1QA', [6]), panel('B', '2QA', spareB)],
   tx: { kva: 6600 },
+  inverter_vac: 800,
 });
 
 /** Bentuk sama dengan borang asal: 212 medan, 5 MCCB spare. */
@@ -29,7 +30,10 @@ export const CONFIG_CONTOH = {
   laluan_kabel: { label: 'Loji Contoh - PPU Contoh', item: [['kabel', '33 kV Power Cable'], ['fiber', 'Fiber Optic'], ['aktiviti', 'Potential Activities Along Route']] },
   fap: { lamp_test: ['Lamp Test 1', 'Lamp Test 2'] },
   had: { volt_kv: { min: 31.35, max: 34.65 }, sf6_bar: { min: 1.2, max: 1.6 }, oil_level: { kecerunan: 0.064, bawah_pada_0C: 1.4, atas_pada_0C: 3.6, aktif: false } },
-  foto_wajib: [{ id: 'W1', label: 'Contoh: bilik switchgear', min: 1 }, { id: 'W2', label: 'Contoh: transformer', min: 1 }, { id: 'W3', label: 'Contoh: laluan kabel', min: 1 }],
+  foto_wajib: [
+    { id: 'W1', label: 'Tx Oil Temperature', min: 1, medan: 'tx.temp' }, { id: 'W2', label: 'Oil Level', min: 1, medan: 'tx.level' },
+    { id: 'W3', label: 'Silica gel decolorization', min: 1, medan: 'tx.silica' }, { id: 'W4', label: 'SF6 Pressure', min: 1, medan: 'sf6' },
+  ],
 };
 
 /** Isian lengkap tanpa masalah. n = nombor minggu (nilai berubah sedikit), lebih = { key: {v,c,x} } menindih. */

@@ -4,7 +4,7 @@ import { formatDate, formatDateTime, todayIso } from '/shared/lib/format.js';
 import { icon, toast, openModal, busy, badge, emptyState } from '/shared/ui/components.js';
 import { buildXlsx, XLSX_MIME } from '/shared/lib/xlsx.js';
 import { downloadBytes } from '/shared/ui/fileviewer.js';
-import { buatKatalog, mingguIso, tambahHari } from './fields.js';
+import { buatKatalog, slotFoto, mingguIso, tambahHari } from './fields.js';
 import { KOD_LABEL } from './rules.js';
 import { b64KeBuf, imgBuf } from './foto.js';
 import { draftBetul, TONA_KOD } from './form.js';
@@ -125,7 +125,10 @@ export async function renderButiran(view, app, id, versi) {
 }
 
 export function namaFoto(r, f) {
-  if (f.jenis === 'wajib') return r.config.foto_wajib.find((w) => w.id === f.slot)?.label || f.slot;
+  if (f.jenis === 'wajib') {
+    const w = slotFoto(r.config).find((x) => x.id === f.slot), d = w && r.data?.[w.key];
+    return w ? w.label + (d ? ': ' + nilaiTeks(buatKatalog(r.config).find((x) => x.key === w.key), d) : '') : f.slot;
+  }
   if (f.jenis === 'isu') return 'Isu ' + f.issue_id;
   return f.kapsyen || 'Gambar tambahan';
 }

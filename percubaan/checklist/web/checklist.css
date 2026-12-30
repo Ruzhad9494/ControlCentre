@@ -162,3 +162,9 @@
   body.ck-borang .page { padding-bottom: 0; }
   body.ck-borang .vp-footer { display: none; }
 }
+
+/* Gambar wajib yang melekat pada bacaan */
+.ck-slot { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--mist); scroll-margin: 120px; }
+.ck-slot > strong { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; font-size: 14px; color: var(--navy); }
+.ck-slot > strong .icon { width: 18px; height: 18px; }
+.ck-rmu + .ck-tajuk { margin-top: var(--sp-5); }
