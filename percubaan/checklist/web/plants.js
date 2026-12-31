@@ -3,7 +3,7 @@ import { el, clear, append } from '/shared/lib/escape.js';
 import { formatDateTime, formatDate, todayIso } from '/shared/lib/format.js';
 import { icon, toast, openModal, busy, badge, emptyState } from '/shared/ui/components.js';
 import { downloadBytes } from '/shared/ui/fileviewer.js';
-import { pilihanMedanFoto, slotFoto, buatKatalog, semakConfig, fotoBelumDitetap } from './fields.js';
+import { lalaiEs, pilihanMedanFoto, slotFoto, buatKatalog, semakConfig, fotoBelumDitetap } from './fields.js';
 
 const NAMA_STATUS = { draf: ['Draf', 'warning'], aktif: ['Aktif', 'success'], tidak_aktif: ['Tidak aktif', ''] };
 const medan = (label, node, hint) => el('div', { class: 'field' }, el('label', null, label, node), hint ? el('span', { class: 'hint' }, hint) : null);
@@ -114,6 +114,12 @@ export async function renderPlant(view, app, code) {
     const grid = (...x) => el('div', { class: 'form-grid two' }, x);
     const had = cfg.had || (cfg.had = {});
     const dua = (nama, k) => { const h = had[k] || (had[k] = { min: 0, max: 0 }); return [medan(nama + ' minimum', teks(h.min, set(h, 'min', true), { inputmode: 'decimal' })), medan(nama + ' maksimum', teks(h.max, set(h, 'max', true), { inputmode: 'decimal' }))]; };
+    const pilihEs = (g) => {
+      const s = el('select', { class: 'input' }, [['', 'Tiada, PIC pilih sendiri'], ['Open', 'Open'], ['Closed', 'Closed']].map(([v, t]) => el('option', { value: v }, t)));
+      s.value = lalaiEs(g);
+      s.addEventListener('change', () => { g.lalai_es = s.value; semak(); });
+      return s;
+    };
     const diMana = (w) => {
       const s = el('select', { class: 'input' }, el('option', { value: '' }, 'Sekali sahaja, langkah Gambar'), pilihanMedanFoto(cfg).map(([k, l, st]) => el('option', { value: k }, (st ? 'Setiap station: ' : 'Laluan kabel: ') + l)));
       s.value = w.medan || '';
@@ -130,6 +136,7 @@ export async function renderPlant(view, app, code) {
       kump('Switchgear, charger dan laluan', grid(medan('Tajuk switchgear', teks(cfg.switchgear.tajuk, set(cfg.switchgear, 'tajuk'))), cfg.switchgear.feeder.map((f) => medan('Feeder ' + f.id, teks(f.label, set(f, 'label')))), medan('Tajuk charger', teks(cfg.charger.tajuk, set(cfg.charger, 'tajuk'))), medan('Laluan kabel', teks(cfg.laluan_kabel.label, set(cfg.laluan_kabel, 'label'))), cfg.fap.lamp_test.map((l, i) => medan('Lamp test ' + (i + 1), teks(l, (v) => { cfg.fap.lamp_test[i] = v; semak(); }))))),
       kump(`General Inspection (${cfg.am.length})`, grid(cfg.am.map((a, i) => medan('Item ' + (i + 1), teks(a[1], (v) => { a[1] = v; semak(); }))))),
       cfg.station.map((s, i) => kump(s.label || 'Station ' + s.id, grid(medan('Label', teks(s.label, set(s, 'label'))), medan('Model', teks(s.model, set(s, 'model'))), medan('Inverter nominal output (V AC, pilihan)', teks(s.inverter_vac, (v) => { if (v.trim()) s.inverter_vac = Number(v); else delete s.inverter_vac; semak(); }, { inputmode: 'numeric' }))),
+        s.rmu.filter((g) => g.ukur.includes('es')).map((g) => medan(`${g.label}: E/Switch dipilih awal`, pilihEs(g))),
         s.panel.map((q) => el('div', { class: 'form-grid ck-tigalajur' }, medan(`${q.label}: awalan MCCB`, teks(q.mccb.awalan, set(q.mccb, 'awalan'), { maxlength: 8 })), medan('Bilangan MCCB', teks(q.mccb.bilangan, set(q.mccb, 'bilangan', true), { inputmode: 'numeric' })),
           medan('Spare (nombor, koma)', teks((q.mccb.spare || []).join(', '), (v) => { q.mccb.spare = v.split(/[,\s]+/).filter(Boolean).map(Number); semak(); })))),
         cfg.station.length > 1 ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => { cfg.station.splice(i, 1); lukis(); } }, icon('x'), 'Buang station') : null)),

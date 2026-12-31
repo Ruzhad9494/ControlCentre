@@ -27,6 +27,10 @@ function medanPilih_(key, label, pilihan, takOk, lebih) {
 function medanNombor_(key, label, unit, lebih) {
   return gabung_({ key: key, label: label, jenis: 'nombor', unit: unit, julat: { min: 0, max: 10000000 }, wajib: true }, lebih);
 }
+/** Pilihan awal E/Switch. Config menang ('' = tiada); jika tak ditetapkan, feeder yang ada CB (TX feeder) mula dengan Open. */
+function lalaiEs_(g) {
+  return g.lalai_es !== undefined ? g.lalai_es : g.ukur.indexOf('cb') >= 0 ? 'Open' : '';
+}
 function gabung_(a, b) {
   Object.keys(b || {}).forEach(function (k) { a[k] = b[k]; });
   return a;
@@ -87,7 +91,7 @@ function buatKatalog_(cfg) {
       tambah(lk, st.label + ' RMU ' + g.label, g.ukur.map(function (u) {
         if (u === 'cb') return medanPilih_(k + 'cb', 'CB Status', P_CB, [], { berubah: 'SUIS_BERUBAH' });
         if (u === 'ds') return medanPilih_(k + 'ds', 'Disconnector', P_CB, [], { berubah: 'SUIS_BERUBAH' });
-        if (u === 'es') return medanPilih_(k + 'es', 'E/Switch', P_CB, [], { berubah: 'SUIS_BERUBAH' });
+        if (u === 'es') return medanPilih_(k + 'es', 'E/Switch', P_CB, [], { berubah: 'SUIS_BERUBAH', lalai: lalaiEs_(g) });
         if (u === 'vind') return medanPilih_(k + 'vind', 'Voltage Ind.', P_OK, ['Not OK']);
         return medanNombor_(k + 'amp', 'Current', 'A', { siri: 'rmu_a' });
       }));
@@ -252,6 +256,7 @@ function semakConfig_(cfg) {
         s.rmu.forEach(function (g) {
           if (!objek(g)) { e.push(nm + ' RMU tak sah'); return; }
           teks(g.label, nm + ' label RMU ' + g.id);
+          if (g.lalai_es !== undefined && ['', 'Open', 'Closed'].indexOf(g.lalai_es) < 0) e.push(nm + ' RMU ' + g.id + ': pilihan awal E/Switch mesti Open, Closed atau kosong');
           if (senarai(g.ukur, nm + ' RMU ' + g.id + ' ukur', 1, 5)) {
             unik(g.ukur, nm + ' RMU ' + g.id);
             g.ukur.forEach(function (u) { if (RMU_MEDAN.indexOf(u) < 0) e.push(nm + ' RMU ' + g.id + ': medan "' + u + '" tak dikenali'); });
@@ -337,4 +342,4 @@ function tarikhSah_(s) {
   var d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2]));
   return d.toISOString().slice(0, 10) === s;
 }
-export { P_OK, P_CB, P_MCCB, CUACA, SEBAB_TAK_DIAMBIL, LABEL_FOTO_KOSONG, MEDAN_FOTO, RMU_MEDAN, medanPilih_ as medanPilih, medanNombor_ as medanNombor, gabung_ as gabung, buatKatalog_ as buatKatalog, buatNota_ as buatNota, labelPenuh_ as labelPenuh, slotFoto_ as slotFoto, fotoPerlu_ as fotoPerlu, pilihanMedanFoto_ as pilihanMedanFoto, fotoBelumDitetap_ as fotoBelumDitetap, semakConfig_ as semakConfig, nombor_ as nombor, bulat_ as bulat, mingguIso_ as mingguIso, tambahHari_ as tambahHari, tarikhSah_ as tarikhSah };
+export { P_OK, P_CB, P_MCCB, CUACA, SEBAB_TAK_DIAMBIL, LABEL_FOTO_KOSONG, MEDAN_FOTO, RMU_MEDAN, medanPilih_ as medanPilih, medanNombor_ as medanNombor, lalaiEs_ as lalaiEs, gabung_ as gabung, buatKatalog_ as buatKatalog, buatNota_ as buatNota, labelPenuh_ as labelPenuh, slotFoto_ as slotFoto, fotoPerlu_ as fotoPerlu, pilihanMedanFoto_ as pilihanMedanFoto, fotoBelumDitetap_ as fotoBelumDitetap, semakConfig_ as semakConfig, nombor_ as nombor, bulat_ as bulat, mingguIso_ as mingguIso, tambahHari_ as tambahHari, tarikhSah_ as tarikhSah };

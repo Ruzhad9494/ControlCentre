@@ -66,6 +66,7 @@ export async function draftBaharu(app, pek) {
     id: uid(), client_req_id: uid(), user_key: app.userKey, mod: 'baharu', status: 'draf', plant_code: pek.plant.plant_code, plant_nama: pek.plant.nama,
     config_id: pek.config_id, config: pek.config, lepas: pek.lepas, isu_lama: pek.isu, tarikh: todayIso(), saksi: '', cuaca: '', data: {}, mentah: {}, isu_baharu: [], isu_log: {}, dicipta: Date.now(), diubah: Date.now(),
   };
+  buatKatalog(pek.config).forEach((f) => { if (f.lalai) d.data[f.key] = { v: f.lalai }; });
   await drafts.put(d);
   return d;
 }
@@ -184,7 +185,7 @@ export async function renderIsi(view, app, id, params) {
     const wrap = el('div', { class: 'ck-medan', id: 'm-' + f.key, dataset: { key: f.key } });
     const tubuh = el('div');
     const ralat = el('div', { class: 'err', role: 'alert' });
-    const nota = el('div', { class: 'caption' });
+    const nota = el('div', { class: 'caption' }, f.lalai && d.mod !== 'betul' ? `Dipilih awal: ${f.lalai}. Tukar jika keadaan sebenar lain.` : null);
     const graf = f.oil ? el('div') : null;
     const komen = f.komen ? komenPilihan(f) : null;
     const { box, lukis } = kotakTanda(f, (t) => {

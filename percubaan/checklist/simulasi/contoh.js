@@ -42,6 +42,7 @@ export const CONFIG_CONTOH = {
 export function dataContoh(cfg = CONFIG_CONTOH, n = 0, lebih = {}) {
   const g = Math.sin(n * 1.7);
   const nilai = (f) => {
+    if (f.key.endsWith('.es')) return 'Open'; // earthing switch biasanya Open semasa feeder hidup
     if (f.jenis === 'pilih') return f.pilihan.find((p) => !f.tak_ok.includes(p));
     if (f.jenis === 'masa') return '10:' + String((n * 7) % 60).padStart(2, '0');
     if (f.menaik) return 120;

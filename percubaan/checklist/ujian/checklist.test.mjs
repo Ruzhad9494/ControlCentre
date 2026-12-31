@@ -382,3 +382,16 @@ test('config gambar: medan tak dikenali dan ID bertindih ditolak; config lama ta
   assert.deepEqual(F.semakConfig(c), []);
   assert.deepEqual(F.slotFoto(c).map((x) => [x.id, x.langkah]), [['W1', 'foto']]);
 });
+
+test('E/Switch: TX feeder mula dengan Open; config boleh tukar atau kosongkan; Closed ditanda bila berubah', () => {
+  const lalai = (c) => Object.fromEntries(F.buatKatalog(c).filter((f) => f.key.endsWith('.es')).map((f) => [f.key, f.lalai]));
+  assert.deepEqual(lalai(CONFIG_CONTOH), { 'stn.1.rmu.G2.es': 'Open', 'stn.1.rmu.G3.es': '', 'stn.2.rmu.G2.es': 'Open', 'stn.2.rmu.G3.es': '' });
+  const c = klon(CONFIG_CONTOH);
+  c.station[0].rmu[1].lalai_es = ''; c.station[1].rmu[2].lalai_es = 'Closed';
+  assert.deepEqual(F.semakConfig(c), []);
+  assert.deepEqual([lalai(c)['stn.1.rmu.G2.es'], lalai(c)['stn.2.rmu.G3.es']], ['', 'Closed']);
+  c.station[0].rmu[1].lalai_es = 'Entah';
+  assert.match(F.semakConfig(c).join(), /pilihan awal E\/Switch/);
+  const h = R.semakBorang(CONFIG_CONTOH, F.buatKatalog(CONFIG_CONTOH), dataContoh(CONFIG_CONTOH, 0, { 'stn.1.rmu.G2.es': { v: 'Closed' } }), dataContoh());
+  assert.deepEqual(h.tanda.map((t) => t.kod), ['SUIS_BERUBAH']);
+});

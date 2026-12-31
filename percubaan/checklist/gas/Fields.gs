@@ -26,6 +26,10 @@ function medanPilih_(key, label, pilihan, takOk, lebih) {
 function medanNombor_(key, label, unit, lebih) {
   return gabung_({ key: key, label: label, jenis: 'nombor', unit: unit, julat: { min: 0, max: 10000000 }, wajib: true }, lebih);
 }
+/** Pilihan awal E/Switch. Config menang ('' = tiada); jika tak ditetapkan, feeder yang ada CB (TX feeder) mula dengan Open. */
+function lalaiEs_(g) {
+  return g.lalai_es !== undefined ? g.lalai_es : g.ukur.indexOf('cb') >= 0 ? 'Open' : '';
+}
 function gabung_(a, b) {
   Object.keys(b || {}).forEach(function (k) { a[k] = b[k]; });
   return a;
@@ -86,7 +90,7 @@ function buatKatalog_(cfg) {
       tambah(lk, st.label + ' RMU ' + g.label, g.ukur.map(function (u) {
         if (u === 'cb') return medanPilih_(k + 'cb', 'CB Status', P_CB, [], { berubah: 'SUIS_BERUBAH' });
         if (u === 'ds') return medanPilih_(k + 'ds', 'Disconnector', P_CB, [], { berubah: 'SUIS_BERUBAH' });
-        if (u === 'es') return medanPilih_(k + 'es', 'E/Switch', P_CB, [], { berubah: 'SUIS_BERUBAH' });
+        if (u === 'es') return medanPilih_(k + 'es', 'E/Switch', P_CB, [], { berubah: 'SUIS_BERUBAH', lalai: lalaiEs_(g) });
         if (u === 'vind') return medanPilih_(k + 'vind', 'Voltage Ind.', P_OK, ['Not OK']);
         return medanNombor_(k + 'amp', 'Current', 'A', { siri: 'rmu_a' });
       }));
@@ -251,6 +255,7 @@ function semakConfig_(cfg) {
         s.rmu.forEach(function (g) {
           if (!objek(g)) { e.push(nm + ' RMU tak sah'); return; }
           teks(g.label, nm + ' label RMU ' + g.id);
+          if (g.lalai_es !== undefined && ['', 'Open', 'Closed'].indexOf(g.lalai_es) < 0) e.push(nm + ' RMU ' + g.id + ': pilihan awal E/Switch mesti Open, Closed atau kosong');
           if (senarai(g.ukur, nm + ' RMU ' + g.id + ' ukur', 1, 5)) {
             unik(g.ukur, nm + ' RMU ' + g.id);
             g.ukur.forEach(function (u) { if (RMU_MEDAN.indexOf(u) < 0) e.push(nm + ' RMU ' + g.id + ': medan "' + u + '" tak dikenali'); });

@@ -49,6 +49,10 @@ Setiap satu diikat pada bacaannya melalui `medan` dalam `foto_wajib` (`tx.temp`,
 - Gambar tambahan: sehingga 10 setiap checklist dengan kapsyen, dan sehingga 5 untuk setiap perkara wajib.
 - Admin boleh ubah semua ini di Plant > Gambar wajib.
 
+## E/Switch dipilih awal
+
+E/Switch pada feeder yang ada CB (TX feeder, G2) mula dengan Open dalam checklist baharu. G3 tiada pilihan awal sebab borang November 2026 tunjuk keadaan berbeza antara station. Admin boleh ubah setiap satu di Plant > Station (`lalai_es` dalam config RMU).
+
 ## Graf oil level
 
 Bacaan ditanda terus pada graf plat: garis dari suhu ke titik, kemudian ke skala oil level. Dalam borang graf berubah semasa PIC menaip; ada juga dalam butiran rekod dan PDF. Graf tak pernah mengisi oil level untuk PIC, sebab graf beri julat yang patut, bukan bacaan sebenar pada gauge.
