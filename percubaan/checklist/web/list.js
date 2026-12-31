@@ -126,6 +126,12 @@ export async function renderButiran(view, app, id, versi) {
       el('ul', { class: 'ck-tandaan' }, r.versi_list.map((v) => el('li', null, badge('v' + v.versi), el('div', { class: 'grow' }, v.sebab || 'Dihantar', el('div', { class: 'caption' }, `${v.oleh}, ${formatDateTime(v.pada)}`)))))));
 }
 
+/** Gambar disusun ikut borang: setiap station, laluan kabel, umum, tambahan, isu. Dalam kumpulan sama kekal ikut masa. */
+export function susunFoto(r) {
+  const langkah = [...r.config.station.map((s) => 'stn:' + s.id), 'kabel', 'foto'], slot = slotFoto(r.config);
+  const urut = (f) => { const n = f.jenis === 'wajib' ? slot.findIndex((w) => w.id === f.slot) : -1; return n >= 0 ? langkah.indexOf(slot[n].langkah) * 1000 + n : f.jenis === 'isu' ? 9e6 : 8e6; };
+  return [...r.foto].sort((a, b) => urut(a) - urut(b));
+}
 export function namaFoto(r, f) {
   if (f.jenis === 'wajib') {
     const w = slotFoto(r.config).find((x) => x.id === f.slot), d = w && r.data?.[w.key];
@@ -152,7 +158,7 @@ export function petakFoto(app, f, nama) {
   return el('figure', { class: 'ck-foto' }, bekas, el('figcaption', { class: 'caption' }, nama));
 }
 function gambarSection(app, r) {
-  return el('section', { class: 'card ck-kad' }, el('h3', null, `Gambar (${r.foto.length})`), r.foto.length ? el('div', { class: 'ck-galeri' }, r.foto.map((f) => petakFoto(app, f, namaFoto(r, f)))) : el('p', { class: 'muted' }, 'Tiada gambar.'));
+  return el('section', { class: 'card ck-kad' }, el('h3', null, `Gambar (${r.foto.length})`), r.foto.length ? el('div', { class: 'ck-galeri' }, susunFoto(r).map((f) => petakFoto(app, f, namaFoto(r, f)))) : el('p', { class: 'muted' }, 'Tiada gambar.'));
 }
 
 function padamModal(app, r) {

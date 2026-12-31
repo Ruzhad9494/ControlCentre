@@ -7,7 +7,7 @@ import { downloadBytes } from '/shared/ui/fileviewer.js';
 import { buatKatalog } from './fields.js';
 import { dalamGraf } from './grafoil.js';
 import { jalurOil, KOD_LABEL } from './rules.js';
-import { namaFoto } from './list.js';
+import { namaFoto, susunFoto } from './list.js';
 
 const M = 20;                         // margin kiri/kanan
 const ATAS = 28;                      // mula kandungan
@@ -253,7 +253,7 @@ export async function binaPdf(app, r) {
       { kolum: { 0: { cellWidth: 9, halign: 'center' }, 1: { cellWidth: 80 }, 2: { cellWidth: 28 }, 3: { cellWidth: 24 }, 4: { cellWidth: 36 } } });
   }
   const gambar = [];
-  for (const f of r.foto) {
+  for (const f of susunFoto(r)) {
     try { gambar.push({ nama: namaFoto(r, f), url: 'data:image/jpeg;base64,' + (await app.call('getFile', { photo_id: f.photo_id })).data }); } catch { gambar.push({ nama: namaFoto(r, f) + ' (gambar gagal dimuat)' }); }
   }
   const gw = (W - 2 * M - 12) / 3, gy = ATAS + 5, gh = (H - gy - BAWAH - 6) / 2;
