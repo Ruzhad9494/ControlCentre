@@ -45,7 +45,7 @@ async function sedia({ emel = 'alert@example.test', plant = 'UJIAN', mula = '202
 }
 const badan = (s, tarikh, n, lebih, extra = {}) => ({ client_req_id: rid(), plant_code: 'UJIAN', config_id: s.config_id, tarikh, diisi_pada: tarikh + 'T02:00:00Z', data: dataContoh(CONFIG_CONTOH, n, lebih), ...extra });
 const foto = (jenis, x = {}) => ({ client_photo_id: rid(), jenis, data: JPG, ...x });
-const SLOT = ['W1_1', 'W1_2', 'W2_1', 'W2_2', 'W3_1', 'W3_2', 'W4_1', 'W4_2'];
+const SLOT = ['W1_1', 'W1_2', 'W2_1', 'W2_2', 'W3_1', 'W3_2', 'W4_1', 'W4_2', 'W5', 'W6', 'W7'];
 const WAJIB = () => SLOT.map((slot) => foto('wajib', { slot }));
 async function hantar(s, user, b, gambar = WAJIB()) {
   const r = ok(await call(s.gas, user, 'submitChecklist', b));
@@ -137,7 +137,7 @@ test('set normal: tiada tanda, tiada emel; 212 medan boleh dibaca balik', async 
   assert.equal(s.gas.mails.length, 0);
   const d = ok(await call(s.gas, U.mgr, 'getChecklist', { checklist_id: r.checklist_id }));
   assert.deepEqual(d.data, b.data);
-  assert.deepEqual([d.tahun, d.minggu, d.bil_flag, d.bil_gambar, d.pic, d.milik, d.boleh_betul], [2026, 45, 0, 8, 'Pic Ujian', false, false]);
+  assert.deepEqual([d.tahun, d.minggu, d.bil_flag, d.bil_gambar, d.pic, d.milik, d.boleh_betul], [2026, 45, 0, 11, 'Pic Ujian', false, false]);
   assert.ok(JSON.stringify(b.data).length < 12000);
 });
 
@@ -170,13 +170,14 @@ test('putus semasa hantar: data, gambar dan selesai boleh diulang tanpa pendua',
   assert.deepEqual(a2.isu, a.isu);
   gagal(await call(s.gas, U.pic, 'finishChecklist', { checklist_id: a.checklist_id }), 422, /Gambar wajib belum lengkap/);
   const kump = { checklist_id: a.checklist_id, batch_id: rid(), foto: WAJIB() };
-  const kump2 = { ...kump, batch_id: rid(), foto: kump.foto.splice(3, 3) }, kump3 = { ...kump, batch_id: rid(), foto: kump.foto.splice(3) };
-  for (const k of [kump, kump, kump2, kump3]) ok(await call(s.gas, U.pic, 'addPhotos', k));
+  const baki = kump.foto.splice(3), lain = [];
+  while (baki.length) lain.push({ ...kump, batch_id: rid(), foto: baki.splice(0, 3) });
+  for (const k of [kump, kump, ...lain]) ok(await call(s.gas, U.pic, 'addPhotos', k));
   const fi = foto('isu', { issue_id: a.isu[isu.client_req_id] });
   gagal(await call(s.gas, U.pic, 'finishChecklist', { checklist_id: a.checklist_id, foto_ids: [fi.client_photo_id] }), 503);
   ok(await call(s.gas, U.pic, 'addPhotos', { checklist_id: a.checklist_id, batch_id: rid(), foto: [fi, foto('tambahan', { kapsyen: 'Pandangan am' })] }));
   ok(await call(s.gas, U.pic, 'finishChecklist', { checklist_id: a.checklist_id }));
-  assert.deepEqual([tab(s, 'Checklists').length, tab(s, 'ChecklistData').length, tab(s, 'Photos').length, tab(s, 'Issues').length, tab(s, 'IssueLog').length], [1, 1, 10, 1, 1]);
+  assert.deepEqual([tab(s, 'Checklists').length, tab(s, 'ChecklistData').length, tab(s, 'Photos').length, tab(s, 'Issues').length, tab(s, 'IssueLog').length], [1, 1, 13, 1, 1]);
   assert.equal(s.gas.mails.length, 1, 'isu High hantar alert');
   // Baris isu hilang di tengah (contoh pelaksanaan terputus): dihantar semula, disambung sekali
   const b2 = badan(s, '2026-11-10', 0, {}, { isu_baharu: [{ client_req_id: rid(), butiran: 'Lampu', criticality: 'Low' }] });
@@ -206,7 +207,7 @@ test('gambar: hanya JPEG tanpa EXIF; had bilangan; ID Drive tak pernah keluar', 
   ok(await call(s.gas, U.pic, 'finishChecklist', { checklist_id: r.checklist_id }));
   gagal(await tambah([foto('tambahan')]), 409, /dikunci/);
   const d = ok(await call(s.gas, U.pic, 'getChecklist', { checklist_id: r.checklist_id }));
-  assert.equal(d.foto.length, 18);
+  assert.equal(d.foto.length, 21);
   assert.ok(!JSON.stringify(d).includes('file-'), 'file_id tak didedah');
   assert.equal(ok(await call(s.gas, U.pic, 'getFile', { photo_id: d.foto[0].photo_id })).data, JPG);
 });
@@ -348,7 +349,7 @@ test('padam lembut: sebab wajib; minggu jadi terbuka semula; hantar semula tak h
   assert.equal(ok(await call(s.gas, U.mgr, 'listIssues', {})).isu.length, 0);
 });
 
-test('gambar wajib ikut station: 4 perkara x 2 station; bacaan yang tak dapat diambil tak perlukan gambar', async () => {
+test('gambar wajib: 4 perkara x 2 station + 3 laluan kabel; bacaan yang tak dapat diambil tak perlukan gambar', async () => {
   const s = await sedia();
   assert.deepEqual(F.slotFoto(CONFIG_CONTOH).map((x) => x.id).sort(), [...SLOT].sort());
   assert.equal(F.slotFoto(CONFIG_CONTOH)[1].label, 'Tx Oil Temperature - Station 2');
@@ -359,6 +360,8 @@ test('gambar wajib ikut station: 4 perkara x 2 station; bacaan yang tak dapat di
   ok(await tambah(['W1_1', 'W2_1', 'W3_1'])); ok(await tambah(['W4_1', 'W1_2', 'W2_2']));
   gagal(await siap(), 422, /Silica gel decolorization - Station 2/);
   ok(await tambah(['W3_2']));
+  gagal(await siap(), 422, /33 kV Power Cable - Laluan kabel/);
+  ok(await tambah(['W5', 'W6', 'W7']));
   ok(await siap());
   // Pembetulan yang isi semula bacaan itu tak boleh menuntut gambar yang tiada semasa submit
   const d = ok(await call(s.gas, U.pic, 'getChecklist', { checklist_id: r.checklist_id }));
@@ -370,6 +373,8 @@ test('gambar wajib ikut station: 4 perkara x 2 station; bacaan yang tak dapat di
 test('config gambar: medan tak dikenali dan ID bertindih ditolak; config lama tanpa medan kekal sekali sahaja', () => {
   const c = klon(CONFIG_CONTOH);
   c.foto_wajib[0].medan = 'tx.entah';
+  assert.match(F.semakConfig(c).join(), /tak dikenali/);
+  c.foto_wajib[0].medan = 'kabel.tiada';
   assert.match(F.semakConfig(c).join(), /tak dikenali/);
   c.foto_wajib = [{ id: 'W1', label: 'A', min: 1, medan: 'sf6' }, { id: 'W1_1', label: 'B', min: 1 }];
   assert.match(F.semakConfig(c).join(), /bertindih/);

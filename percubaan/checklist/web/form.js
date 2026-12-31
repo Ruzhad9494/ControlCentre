@@ -417,8 +417,8 @@ export async function renderIsi(view, app, id, params) {
       const ada = foto.filter((f) => f.jenis === 'wajib' && f.slot === w.id);
       clear(isi);
       append(isi, ada.length ? el('div', { class: 'ck-galeri' }, ada.map((f) => kadGambar(f, lukis))) : null,
-        ada.length < FOTO_SLOT ? pilihFoto({ label: w.label, onFile: (x) => tambahFoto(x.slice(0, 1), { jenis: 'wajib', slot: w.id }, lukis) }) : null,
-        el('span', { class: 'caption' }, !w.key || !d.data[w.key]?.x ? (ada.length >= w.min ? 'Lengkap' : `Perlu ${w.min - ada.length} gambar lagi`) : 'Tak wajib: bacaan ini tak dapat diambil'));
+        ada.length < FOTO_SLOT ? pilihFoto({ label: w.label, banyak: true, onFile: (x) => tambahFoto(x.slice(0, FOTO_SLOT - ada.length), { jenis: 'wajib', slot: w.id }, lukis) }) : null,
+        el('span', { class: 'caption' }, !w.key || !d.data[w.key]?.x ? (ada.length >= w.min ? `Lengkap. Boleh tambah hingga ${FOTO_SLOT} gambar` : `Perlu ${w.min - ada.length} gambar lagi`) : 'Tak wajib: bacaan ini tak dapat diambil'));
     };
     lukis();
     if (w.key) segarFoto.set(w.id, { key: w.key, lukis });
@@ -428,9 +428,9 @@ export async function renderIsi(view, app, id, params) {
     const out = [];
     if (slot.length) {
       const kump = [...new Set(slot.map((w) => w.langkah))];
-      out.push(el('p', { class: 'muted' }, 'Gambar yang diambil di sebelah bacaan dalam langkah station muncul di sini juga. Ambil gambar peralatan sahaja, elak wajah orang.'),
+      out.push(el('p', { class: 'muted' }, 'Gambar yang diambil di sebelah bacaan (station dan laluan kabel) muncul di sini juga. Ambil gambar peralatan sahaja, elak wajah orang.'),
         kump.map((l) => [l === 'foto' ? null : el('h3', { class: 'ck-tajuk' }, steps.find((s) => s.id === l)?.nama), el('div', { class: 'ck-rmu' }, slot.filter((w) => w.langkah === l).map((w) => {
-          const k = kad(w.key ? w.label.slice(0, w.label.lastIndexOf(' - ')) : w.label, petakSlot(w));
+          const k = kad(w.nama, petakSlot(w));
           k.id = 'm-foto-' + w.id;
           return k;
         }))]));

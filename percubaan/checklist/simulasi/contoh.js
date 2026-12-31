@@ -33,6 +33,8 @@ export const CONFIG_CONTOH = {
   foto_wajib: [
     { id: 'W1', label: 'Tx Oil Temperature', min: 1, medan: 'tx.temp' }, { id: 'W2', label: 'Oil Level', min: 1, medan: 'tx.level' },
     { id: 'W3', label: 'Silica gel decolorization', min: 1, medan: 'tx.silica' }, { id: 'W4', label: 'SF6 Pressure', min: 1, medan: 'sf6' },
+    { id: 'W5', label: '33 kV Power Cable', min: 1, medan: 'kabel.kabel' }, { id: 'W6', label: 'Fiber Optic', min: 1, medan: 'kabel.fiber' },
+    { id: 'W7', label: 'Potential Activities Along Route', min: 1, medan: 'kabel.aktiviti' },
   ],
 };
 

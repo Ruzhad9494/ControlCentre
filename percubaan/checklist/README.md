@@ -36,9 +36,12 @@ Buka `http://localhost:8080/cuba-checklist/`. Di Cloudflare Pages, `tools/build.
 - Bacaan lepas = checklist terakhir sebelum atau pada tarikh borang.
 - Hanya isu High baharu hantar emel; pembetulan tak hantar emel semula.
 
-## Gambar wajib (Q-90, dijawab 30/12/2026)
+## Gambar wajib (Q-90, dijawab 30 dan 31/12/2026)
 
-Empat perkara: Tx Oil Temperature, Oil Level, Silica gel decolorization dan SF6 Pressure. Setiap satu diikat pada bacaannya melalui `medan` dalam `foto_wajib`, jadi diminta di **setiap station** (2 station = 8 gambar).
+- **Setiap station:** Tx Oil Temperature, Oil Level, Silica gel decolorization, SF6 Pressure.
+- **Laluan kabel:** 33 kV Power Cable, Fiber Optic, Potential Activities Along Route.
+
+Setiap satu diikat pada bacaannya melalui `medan` dalam `foto_wajib` (`tx.temp`, `kabel.fiber` dan sebagainya). Dua station = 8 + 3 = 11 gambar.
 
 - Butang kamera ada di bawah bacaan itu sendiri; langkah Gambar kumpulkan semua.
 - Tanpa `medan`, perkara itu diminta sekali sahaja untuk seluruh checklist (cara asal BSD).

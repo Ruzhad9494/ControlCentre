@@ -165,15 +165,16 @@ function labelPenuh_(f) { return f.konteks + ' - ' + f.label; }
 
 /** Label foto masih kosong / "BELUM DITETAPKAN": plant tak boleh diaktifkan. */
 /**
- * Petak gambar wajib sebenar. Perkara dengan `medan` (contoh 'tx.temp') diminta SETIAP station, melekat pada bacaan itu;
- * tanpa `medan` = sekali untuk seluruh checklist.
+ * Petak gambar wajib sebenar. `medan` station (contoh 'tx.temp') diminta SETIAP station, melekat pada bacaan itu;
+ * `medan` 'kabel.<id>' melekat pada item laluan kabel; tanpa `medan` = sekali untuk seluruh checklist.
  */
 function slotFoto_(cfg) {
   var out = [];
   (cfg.foto_wajib || []).forEach(function (w) {
-    if (!w.medan) { out.push({ id: w.id, label: w.label, min: w.min, key: '', langkah: 'foto' }); return; }
+    if (!w.medan) { out.push({ id: w.id, nama: w.label, label: w.label, min: w.min, key: '', langkah: 'foto' }); return; }
+    if (w.medan.indexOf('kabel.') === 0) { out.push({ id: w.id, nama: w.label, label: w.label + ' - Laluan kabel', min: w.min, key: w.medan, langkah: 'kabel' }); return; }
     cfg.station.forEach(function (st) {
-      out.push({ id: w.id + '_' + st.id, label: w.label + ' - ' + st.label, min: w.min, key: 'stn.' + st.id + '.' + w.medan, langkah: 'stn:' + st.id });
+      out.push({ id: w.id + '_' + st.id, nama: w.label, label: w.label + ' - ' + st.label, min: w.min, key: 'stn.' + st.id + '.' + w.medan, langkah: 'stn:' + st.id });
     });
   });
   return out;
@@ -182,6 +183,12 @@ function slotFoto_(cfg) {
 /** Gambar yang benar-benar perlu: bacaan bertanda "Tak dapat diambil" (contoh peralatan berkunci) tak perlukan gambar. */
 function fotoPerlu_(cfg, data) {
   return slotFoto_(cfg).filter(function (s) { return !(s.key && data && data[s.key] && data[s.key].x); });
+}
+
+/** Semua bacaan yang boleh diikat dengan gambar bagi config ini: [medan, label, setiap station?]. */
+function pilihanMedanFoto_(cfg) {
+  var kabel = ((cfg.laluan_kabel || {}).item || []).filter(function (a) { return Array.isArray(a); });
+  return MEDAN_FOTO.map(function (m) { return [m[0], m[1], true]; }).concat(kabel.map(function (a) { return ['kabel.' + a[0], a[1], false]; }));
 }
 
 function fotoBelumDitetap_(cfg) {
@@ -294,7 +301,7 @@ function semakConfig_(cfg) {
       if (!objek(w)) { e.push('Gambar wajib tak sah'); return; }
       teks(w.label, 'Label gambar ' + w.id);
       if (!bulat_(w.min, 1, 5)) e.push('Gambar ' + w.id + ': minimum mesti 1 hingga 5');
-      if (w.medan && !MEDAN_FOTO.some(function (m) { return m[0] === w.medan; })) e.push('Gambar ' + w.id + ': medan "' + w.medan + '" tak dikenali');
+      if (w.medan !== undefined && !pilihanMedanFoto_(cfg).some(function (m) { return m[0] === w.medan; })) e.push('Gambar ' + w.id + ': medan "' + w.medan + '" tak dikenali');
     });
     if (!e.length) {
       var slot = {};
@@ -330,4 +337,4 @@ function tarikhSah_(s) {
   var d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2]));
   return d.toISOString().slice(0, 10) === s;
 }
-export { P_OK, P_CB, P_MCCB, CUACA, SEBAB_TAK_DIAMBIL, LABEL_FOTO_KOSONG, MEDAN_FOTO, RMU_MEDAN, medanPilih_ as medanPilih, medanNombor_ as medanNombor, gabung_ as gabung, buatKatalog_ as buatKatalog, buatNota_ as buatNota, labelPenuh_ as labelPenuh, slotFoto_ as slotFoto, fotoPerlu_ as fotoPerlu, fotoBelumDitetap_ as fotoBelumDitetap, semakConfig_ as semakConfig, nombor_ as nombor, bulat_ as bulat, mingguIso_ as mingguIso, tambahHari_ as tambahHari, tarikhSah_ as tarikhSah };
+export { P_OK, P_CB, P_MCCB, CUACA, SEBAB_TAK_DIAMBIL, LABEL_FOTO_KOSONG, MEDAN_FOTO, RMU_MEDAN, medanPilih_ as medanPilih, medanNombor_ as medanNombor, gabung_ as gabung, buatKatalog_ as buatKatalog, buatNota_ as buatNota, labelPenuh_ as labelPenuh, slotFoto_ as slotFoto, fotoPerlu_ as fotoPerlu, pilihanMedanFoto_ as pilihanMedanFoto, fotoBelumDitetap_ as fotoBelumDitetap, semakConfig_ as semakConfig, nombor_ as nombor, bulat_ as bulat, mingguIso_ as mingguIso, tambahHari_ as tambahHari, tarikhSah_ as tarikhSah };
